@@ -1,0 +1,5 @@
+# Container that owns the PX4 ROS 2 transport.
+XRCE_CONTAINER_NAME=ros2_humble_main
+
+# PX4 uXRCE-DDS UDP listen port.
+PX4_XRCE_UDP_PORT=8888

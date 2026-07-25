@@ -45,6 +45,41 @@ The legacy local image and `uav_test` workspace remain usable until the new NUC
 image has been built and hardware transport has been revalidated. They are not
 the baseline for new machines.
 
+## Persistent real-PX4 DDS Agent
+
+The legacy `ros2_humble_main` container does not have a Docker restart policy
+and normally starts an interactive shell. Install the project systemd service
+so one process owns the real-PX4 UDP Agent across NUC boots, container restarts
+and Agent failures:
+
+```bash
+cd /home/zjutdeus/docker_ws/2026-autonomous-uav-racing
+sudo ./scripts/install_xrce_agent_service.sh
+```
+
+The service starts the existing container when needed, removes a stale
+`MicroXRCEAgent` instance, and supervises this foreground process:
+
+```text
+MicroXRCEAgent udp4 -p 8888
+```
+
+It does not launch the Offboard controller, arm the aircraft or publish any
+PX4 command topic. Do not manually start a second Agent while the service is
+enabled.
+
+Inspect or restart the owner with:
+
+```bash
+systemctl status racing-xrce-agent.service
+journalctl -u racing-xrce-agent.service -f
+sudo systemctl restart racing-xrce-agent.service
+```
+
+Site-specific settings live in `/etc/default/racing-xrce-agent`. The installer
+creates that file only when it is absent, so reinstalling an updated service
+does not overwrite the selected container name or UDP port.
+
 ## Gazebo GUI authorization
 
 The simulation image runs as the same numeric UID as the NUC desktop user.
