@@ -80,6 +80,32 @@ Site-specific settings live in `/etc/default/racing-xrce-agent`. The installer
 creates that file only when it is absent, so reinstalling an updated service
 does not overwrite the selected container name or UDP port.
 
+## QGroundControl through the NUC
+
+When QGroundControl is on a Wi-Fi workstation rather than the PX4 Ethernet
+subnet, install the bidirectional UDP proxy:
+
+```bash
+cd /home/zjutdeus/docker_ws/2026-autonomous-uav-racing
+sudo ./scripts/install_mavlink_proxy_service.sh
+```
+
+The default endpoint is the NUC Wi-Fi address on UDP 14550. It forwards each
+QGC client session to the PX4 GCS endpoint at `10.41.10.2:14550`. Restrict the
+listener to the current workstation in UFW rather than exposing MAVLink to the
+whole Wi-Fi network:
+
+```bash
+sudo ufw allow in on wlo1 proto udp \
+  from <GCS_WIFI_IP> to any port 14550 \
+  comment 'QGroundControl MAVLink'
+```
+
+In QGroundControl, add a UDP communication link with local port 14550 and the
+NUC Wi-Fi address as a remote host on port 14550. The proxy does not arm the
+aircraft or send commands by itself, but an attached ground station can issue
+MAVLink commands and must be treated as a control authority.
+
 ## Gazebo GUI authorization
 
 The simulation image runs as the same numeric UID as the NUC desktop user.
