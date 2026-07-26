@@ -20,4 +20,9 @@ setup(
     maintainer_email="486rem22@users.noreply.github.com",
     description="Vendor-neutral camera configuration and topic normalization.",
     license="Apache-2.0",
+    entry_points={
+        "console_scripts": [
+            "px4_imu_bridge = racing_camera.px4_imu_bridge_node:main",
+        ],
+    },
 )
