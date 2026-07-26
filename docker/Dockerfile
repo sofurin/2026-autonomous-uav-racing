@@ -34,6 +34,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       ros-humble-cv-bridge \
       ros-humble-image-transport \
       ros-humble-robot-state-publisher \
+      ros-humble-realsense2-camera \
       ros-humble-ros-gz-bridge \
       ros-humble-xacro \
       software-properties-common \

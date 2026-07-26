@@ -1,0 +1,101 @@
+from pathlib import Path
+import sys
+
+import pytest
+
+
+PACKAGE_ROOT = Path("ros2_ws/src/racing_camera")
+sys.path.insert(0, str(PACKAGE_ROOT))
+try:
+    from racing_camera.vio_config import validate_openvins_config
+finally:
+    sys.path.pop(0)
+
+
+def _write_valid_config(directory: Path) -> Path:
+    estimator = directory / "estimator_config.yaml"
+    estimator.write_text(
+        '%YAML:1.0\n'
+        'relative_config_imu: "kalibr_imu_chain.yaml"\n'
+        'relative_config_imucam: "kalibr_imucam_chain.yaml"\n',
+        encoding="utf-8",
+    )
+    (directory / "kalibr_imu_chain.yaml").write_text(
+        '%YAML:1.0\n'
+        'rostopic: "/vio/imu"\n',
+        encoding="utf-8",
+    )
+    (directory / "kalibr_imucam_chain.yaml").write_text(
+        '%YAML:1.0\n'
+        'cam0:\n'
+        '  rostopic: "/camera/camera/infra1/image_rect_raw"\n'
+        'cam1:\n'
+        '  rostopic: "/camera/camera/infra2/image_rect_raw"\n',
+        encoding="utf-8",
+    )
+    return estimator
+
+
+def test_reviewed_openvins_config_with_expected_topics_is_accepted(
+    tmp_path: Path,
+) -> None:
+    estimator = _write_valid_config(tmp_path)
+
+    assert validate_openvins_config(str(estimator), approved=True) == estimator
+
+
+def test_openvins_config_requires_explicit_calibration_approval(
+    tmp_path: Path,
+) -> None:
+    estimator = _write_valid_config(tmp_path)
+
+    with pytest.raises(ValueError, match="approved"):
+        validate_openvins_config(str(estimator), approved=False)
+
+
+def test_openvins_config_requires_referenced_calibration_files(
+    tmp_path: Path,
+) -> None:
+    estimator = _write_valid_config(tmp_path)
+    (tmp_path / "kalibr_imucam_chain.yaml").unlink()
+
+    with pytest.raises(ValueError, match="kalibr_imucam_chain.yaml"):
+        validate_openvins_config(str(estimator), approved=True)
+
+
+def test_openvins_config_rejects_topics_outside_the_hardware_contract(
+    tmp_path: Path,
+) -> None:
+    estimator = _write_valid_config(tmp_path)
+    (tmp_path / "kalibr_imu_chain.yaml").write_text(
+        'rostopic: "/imu0"\n', encoding="utf-8"
+    )
+
+    with pytest.raises(ValueError, match="/vio/imu"):
+        validate_openvins_config(str(estimator), approved=True)
+
+
+def test_hardware_launch_keeps_vio_and_fusion_opt_in() -> None:
+    hardware_launch = Path(
+        "ros2_ws/src/racing_bringup/launch/hardware.launch.py"
+    ).read_text(encoding="utf-8")
+
+    assert 'DeclareLaunchArgument("start_vio_inputs", default_value="false")' in (
+        hardware_launch
+    )
+    assert 'DeclareLaunchArgument("start_openvins", default_value="false")' in (
+        hardware_launch
+    )
+    assert '"calibration_approved": calibration_approved' in hardware_launch
+
+
+def test_d435_launch_uses_stereo_infra_and_does_not_enable_px4_fusion() -> None:
+    launch_file = Path(
+        "ros2_ws/src/racing_camera/launch/d435_vio.launch.py"
+    ).read_text(encoding="utf-8")
+
+    assert '"enable_infra1": "true"' in launch_file
+    assert '"enable_infra2": "true"' in launch_file
+    assert '"enable_color": "false"' in launch_file
+    assert "px4_imu_bridge" in launch_file
+    assert "/fmu/in/" not in launch_file

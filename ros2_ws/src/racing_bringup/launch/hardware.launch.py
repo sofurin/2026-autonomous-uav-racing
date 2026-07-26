@@ -54,8 +54,13 @@ def _start_xrce_agent(context):
 def generate_launch_description():
     description_share = Path(get_package_share_directory("racing_description"))
     control_share = Path(get_package_share_directory("racing_px4_control"))
+    camera_share = Path(get_package_share_directory("racing_camera"))
     start_offboard_controller = LaunchConfiguration("start_offboard_controller")
     allow_mission_start = LaunchConfiguration("allow_mission_start")
+    start_vio_inputs = LaunchConfiguration("start_vio_inputs")
+    start_openvins = LaunchConfiguration("start_openvins")
+    calibration_approved = LaunchConfiguration("calibration_approved")
+    openvins_config_path = LaunchConfiguration("openvins_config_path")
 
     return LaunchDescription(
         [
@@ -88,6 +93,12 @@ def generate_launch_description():
                 "start_offboard_controller", default_value="false"
             ),
             DeclareLaunchArgument("allow_mission_start", default_value="false"),
+            DeclareLaunchArgument("start_vio_inputs", default_value="false"),
+            DeclareLaunchArgument("start_openvins", default_value="false"),
+            DeclareLaunchArgument(
+                "calibration_approved", default_value="false"
+            ),
+            DeclareLaunchArgument("openvins_config_path", default_value=""),
             IncludeLaunchDescription(
                 PythonLaunchDescriptionSource(
                     str(description_share / "launch" / "description.launch.py")
@@ -95,6 +106,17 @@ def generate_launch_description():
                 launch_arguments={"use_sim_time": "false"}.items(),
             ),
             OpaqueFunction(function=_start_xrce_agent),
+            IncludeLaunchDescription(
+                PythonLaunchDescriptionSource(
+                    str(camera_share / "launch" / "d435_vio.launch.py")
+                ),
+                condition=IfCondition(start_vio_inputs),
+                launch_arguments={
+                    "start_openvins": start_openvins,
+                    "calibration_approved": calibration_approved,
+                    "openvins_config_path": openvins_config_path,
+                }.items(),
+            ),
             IncludeLaunchDescription(
                 PythonLaunchDescriptionSource(
                     str(control_share / "launch" / "offboard_mission.launch.py")
