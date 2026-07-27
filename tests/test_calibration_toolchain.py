@@ -31,6 +31,13 @@ def test_calibration_image_pins_official_kalibr_and_allan_sources() -> None:
     assert "libsuitesparse-dev" in dockerfile
     assert "python3-wxgtk4.0" in dockerfile
 
+    entrypoint = Path("docker/calibration/entrypoint.sh").read_text(
+        encoding="utf-8"
+    )
+    assert 'command_args=("$@")' in entrypoint
+    assert "set --" in entrypoint
+    assert 'exec "${command_args[@]}"' in entrypoint
+
 
 def test_rosbag_converter_only_exports_profile_standard_topics() -> None:
     script = Path(
