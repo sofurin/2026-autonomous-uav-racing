@@ -80,6 +80,44 @@ Site-specific settings live in `/etc/default/racing-xrce-agent`. The installer
 creates that file only when it is absent, so reinstalling an updated service
 does not overwrite the selected container name or UDP port.
 
+The installer also adds a persistent, interface-scoped UFW rule for DDS
+discovery reflected back to the NUC:
+
+```text
+in on enp86s0
+UDP 7400:7500
+source 10.41.10.1
+destination 239.255.0.1
+```
+
+This deliberately does not allow DDS from arbitrary Wi-Fi or Ethernet peers.
+It permits only the NUC's own static PX4-interface address, which is sufficient
+for the host-networked Agent and ROS 2 processes to discover each other.
+Change `DDS_INTERFACE` or `DDS_LOCAL_ADDRESS` in
+`/etc/default/racing-xrce-agent` if the PX4 interface changes. Set
+`XRCE_CONFIGURE_UFW=0` before reinstalling only when another firewall manager
+already provides an equivalent rule.
+
+`systemctl is-active` proves only that the Agent process exists. Verify the
+complete PX4-to-ROS path with:
+
+```bash
+racing-xrce-health
+```
+
+The check requires all of the following without publishing any command:
+
+1. the systemd service is active
+2. the ROS 2 container and `MicroXRCEAgent` process are running
+3. `10.41.10.2` responds on the dedicated Ethernet link
+4. DDS discovery completes without the ROS 2 CLI daemon
+5. `/fmu/out/vehicle_status_v1` is visible
+
+If an interactive `ros2 topic list` hangs after a network or container restart,
+terminate only that CLI command and its ROS 2 daemon, then use
+`racing-xrce-health`. Do not restart the flight controller or a running
+Offboard/controller process merely to refresh ROS 2 CLI discovery.
+
 ## QGroundControl through the NUC
 
 When QGroundControl is on a Wi-Fi workstation rather than the PX4 Ethernet
