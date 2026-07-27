@@ -22,12 +22,12 @@ def test_calibration_image_pins_official_kalibr_and_allan_sources() -> None:
     assert "osrf/ros:noetic-desktop-full" in dockerfile
     assert "1f60227442d25e36365ef5f72cd80b9666d73467" in dockerfile
     assert "1d54b602ee7f2ba0427865d63afe4945d913ed24" in dockerfile
-    assert "remote add origin https://github.com/ethz-asl/kalibr.git" in dockerfile
-    assert (
-        "remote add origin https://github.com/ori-drs/allan_variance_ros.git"
-        in dockerfile
+    build_script = Path("scripts/calibration/build_toolchain.sh").read_text(
+        encoding="utf-8"
     )
-    assert "git fetch --depth 1" in dockerfile
+    assert "https://codeload.github.com/ethz-asl/kalibr" in build_script
+    assert "https://codeload.github.com/ori-drs/allan_variance_ros" in build_script
+    assert "sha256sum --check --status" in build_script
     assert "libsuitesparse-dev" in dockerfile
     assert "python3-wxgtk4.0" in dockerfile
 

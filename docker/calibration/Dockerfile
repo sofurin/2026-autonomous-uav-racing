@@ -42,28 +42,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /catkin_ws/src
-RUN mkdir kalibr \
-    && cd kalibr \
-    && git init \
-    && git remote add origin https://github.com/ethz-asl/kalibr.git \
-    && for attempt in 1 2 3 4 5; do \
-         git fetch --depth 1 origin "${KALIBR_REF}" \
-           && git checkout --detach FETCH_HEAD \
-           && break; \
-         if [ "${attempt}" = 5 ]; then exit 1; fi; \
-         sleep "$((attempt * 5))"; \
-       done
-RUN mkdir allan_variance_ros \
-    && cd allan_variance_ros \
-    && git init \
-    && git remote add origin https://github.com/ori-drs/allan_variance_ros.git \
-    && for attempt in 1 2 3 4 5; do \
-         git fetch --depth 1 origin "${ALLAN_VARIANCE_REF}" \
-           && git checkout --detach FETCH_HEAD \
-           && break; \
-         if [ "${attempt}" = 5 ]; then exit 1; fi; \
-         sleep "$((attempt * 5))"; \
-       done
+COPY docker/calibration/.sources/kalibr.tar.gz /tmp/kalibr.tar.gz
+COPY docker/calibration/.sources/allan_variance_ros.tar.gz /tmp/allan_variance_ros.tar.gz
+RUN mkdir kalibr allan_variance_ros \
+    && tar --extract --gzip --strip-components=1 \
+      --file /tmp/kalibr.tar.gz --directory kalibr \
+    && tar --extract --gzip --strip-components=1 \
+      --file /tmp/allan_variance_ros.tar.gz --directory allan_variance_ros \
+    && rm /tmp/kalibr.tar.gz /tmp/allan_variance_ros.tar.gz
 
 WORKDIR /catkin_ws
 RUN source /opt/ros/noetic/setup.bash \
