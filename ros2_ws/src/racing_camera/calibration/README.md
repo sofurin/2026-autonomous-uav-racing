@@ -50,3 +50,7 @@ tagSpacing = measured clear gap / measured black tag edge
 
 Do not calibrate with nominal YAML values until the physical print has been
 measured.
+
+The complete recording, conversion, Kalibr/Allan, validation and OpenVINS
+staging procedure is documented in
+[`docs/calibration-workflow.md`](../../../../docs/calibration-workflow.md).

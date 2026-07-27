@@ -7,18 +7,38 @@ ENV DEBIAN_FRONTEND=noninteractive
 SHELL ["/bin/bash", "-c"]
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
+      autoconf \
+      automake \
+      doxygen \
       git \
+      ipython3 \
+      libblas-dev \
+      libboost-all-dev \
+      libeigen3-dev \
+      liblapack-dev \
+      libopencv-dev \
+      libpoco-dev \
+      libsuitesparse-dev \
+      libtbb-dev \
+      libv4l-dev \
       libyaml-cpp-dev \
       python3-catkin-tools \
+      python3-dev \
+      python3-igraph \
       python3-matplotlib \
       python3-numpy \
+      python3-osrf-pycommon \
       python3-pip \
+      python3-pyx \
       python3-scipy \
+      python3-tk \
+      python3-wxgtk4.0 \
       python3-yaml \
       ros-noetic-cv-bridge \
       ros-noetic-image-transport \
       ros-noetic-rosbag \
       ros-noetic-tf2-ros \
+      wget \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /catkin_ws/src

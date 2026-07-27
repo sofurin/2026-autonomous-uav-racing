@@ -24,6 +24,8 @@ def test_calibration_image_pins_official_kalibr_and_allan_sources() -> None:
     assert "1d54b602ee7f2ba0427865d63afe4945d913ed24" in dockerfile
     assert "https://github.com/ethz-asl/kalibr.git" in dockerfile
     assert "https://github.com/ori-drs/allan_variance_ros.git" in dockerfile
+    assert "libsuitesparse-dev" in dockerfile
+    assert "python3-wxgtk4.0" in dockerfile
 
 
 def test_rosbag_converter_only_exports_profile_standard_topics() -> None:
@@ -49,6 +51,17 @@ def test_bag_tool_setup_has_a_pinned_container_fallback() -> None:
     assert "python3 -m venv" in script
     assert "virtualenv==21.7.0" in script
     assert "run inside the ROS2 container" in script
+
+
+def test_dynamic_recorder_requires_physical_esc_power_confirmation() -> None:
+    script = Path("scripts/calibration/record_target_bag.sh").read_text(
+        encoding="utf-8"
+    )
+
+    assert "CALIBRATION_ESC_POWER_CONFIRMED_OFF" in script
+    assert "/fmu/out/vehicle_status_v1" in script
+    assert 'grep -q "^arming_state: 1$"' in script
+    assert "/fmu/in/" not in script
 
 
 def test_kalibr_wrappers_use_documented_commands_and_read_only_mounts() -> None:
