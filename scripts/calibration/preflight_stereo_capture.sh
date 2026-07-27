@@ -6,6 +6,9 @@ source /opt/ros/humble/setup.bash
 if [[ -f "${repo_root}/ros2_ws/install/setup.bash" ]]; then
   source "${repo_root}/ros2_ws/install/setup.bash"
 fi
+if [[ -z "${ROS_DOMAIN_ID:-}" ]]; then
+  export ROS_DOMAIN_ID=0
+fi
 set -u
 
 status="$(

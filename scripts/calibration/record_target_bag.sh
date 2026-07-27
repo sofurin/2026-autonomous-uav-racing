@@ -14,6 +14,10 @@ profile="$1"
 duration_seconds="${2:-120}"
 output_root="${3:-${VIO_BAG_ROOT:-$PWD/bags}}"
 
+if [[ -z "${ROS_DOMAIN_ID:-}" ]]; then
+  export ROS_DOMAIN_ID=0
+fi
+
 if ! [[ "${duration_seconds}" =~ ^[0-9]+$ ]] \
   || (( duration_seconds < 30 || duration_seconds > 600 )); then
   echo "Duration must be an integer between 30 and 600 seconds." >&2
@@ -60,8 +64,8 @@ done
 mkdir -p "${output_root}"
 output_path="${output_root}/${profile}-$(date +%Y%m%d-%H%M%S)"
 echo "Recording ${profile} calibration data for ${duration_seconds}s."
-timeout --signal=INT --kill-after=15s "${duration_seconds}s" \
-  ros2 bag record --output "${output_path}" "${topics[@]}" || {
+timeout --signal=INT --kill-after=60s "${duration_seconds}s" \
+  ros2 bag record --output "${output_path}" "${topics[@]}" </dev/null || {
     status=$?
     (( status == 124 || status == 130 )) || exit "${status}"
   }

@@ -73,6 +73,10 @@ def test_dynamic_recorder_requires_physical_esc_power_confirmation() -> None:
     assert "/fmu/out/vehicle_status_v1" in script
     assert 'grep -q "^arming_state: 1$"' in script
     assert "/fmu/in/" not in script
+    assert '[[ -z "${ROS_DOMAIN_ID:-}" ]]' in script
+    assert "export ROS_DOMAIN_ID=0" in script
+    assert "--kill-after=60s" in script
+    assert "</dev/null" in script
 
 
 def test_stereo_preflight_is_input_only_and_checks_both_cameras() -> None:
@@ -80,6 +84,8 @@ def test_stereo_preflight_is_input_only_and_checks_both_cameras() -> None:
         "scripts/calibration/preflight_stereo_capture.sh"
     ).read_text(encoding="utf-8")
 
+    assert '[[ -z "${ROS_DOMAIN_ID:-}" ]]' in script
+    assert "export ROS_DOMAIN_ID=0" in script
     assert 'grep -q "^arming_state: 1$"' in script
     assert "/camera/camera/infra1/image_rect_raw" in script
     assert "/camera/camera/infra2/image_rect_raw" in script
