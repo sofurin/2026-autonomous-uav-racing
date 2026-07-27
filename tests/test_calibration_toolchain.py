@@ -82,6 +82,8 @@ def test_kalibr_wrappers_use_documented_commands_and_read_only_mounts() -> None:
 
     assert "kalibr_calibrate_cameras" in script
     assert "kalibr_calibrate_imu_camera" in script
+    assert "rosrun kalibr" in script
+    assert '--cams "/data/${camchain_yaml}"' in script
     assert "--models pinhole-radtan pinhole-radtan" in script
     assert "--topics /camera/camera/infra1/image_rect_raw" in script
     assert "/camera/camera/infra2/image_rect_raw" in script

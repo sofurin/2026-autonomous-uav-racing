@@ -39,7 +39,7 @@ case "${mode}" in
     bag_file="$2"
     target_yaml="$3"
     bag_freq="${4:-10}"
-    run_container "${data_dir}" kalibr_calibrate_cameras \
+    run_container "${data_dir}" rosrun kalibr kalibr_calibrate_cameras \
       --bag "/data/${bag_file}" \
       --target "/data/${target_yaml}" \
       --models pinhole-radtan pinhole-radtan \
@@ -58,9 +58,9 @@ case "${mode}" in
     camchain_yaml="$3"
     imu_yaml="$4"
     target_yaml="$5"
-    run_container "${data_dir}" kalibr_calibrate_imu_camera \
+    run_container "${data_dir}" rosrun kalibr kalibr_calibrate_imu_camera \
       --bag "/data/${bag_file}" \
-      --cam "/data/${camchain_yaml}" \
+      --cams "/data/${camchain_yaml}" \
       --imu "/data/${imu_yaml}" \
       --target "/data/${target_yaml}" \
       --imu-models calibrated \
