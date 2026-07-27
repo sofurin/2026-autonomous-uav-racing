@@ -4,7 +4,8 @@ set -euo pipefail
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 venv_dir="${UAV_CALIBRATION_VENV:-${XDG_CACHE_HOME:-$HOME/.cache}/uav-calibration/venv}"
 
-if [[ ! -x "${venv_dir}/bin/python" ]]; then
+if [[ ! -x "${venv_dir}/bin/python" ]] \
+  || ! "${venv_dir}/bin/python" -m pip --version >/dev/null 2>&1; then
   if ! python3 -m venv "${venv_dir}"; then
     if ! python3 -m pip --version >/dev/null 2>&1; then
       echo "Failed to create a venv: install python3-venv or run inside the ROS2 container." >&2
