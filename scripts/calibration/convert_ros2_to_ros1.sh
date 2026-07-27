@@ -49,7 +49,7 @@ if [[ -e "${destination_bag}" ]]; then
 fi
 
 set +e
-python3 "${script_dir}/bag_quality.py" "${profile}" "${source_bag}"
+python3 "${script_dir}/bag_quality.py" "${source_bag}" --profile "${profile}"
 quality_status=$?
 set -e
 if (( quality_status == 2 )); then
@@ -63,12 +63,11 @@ mkdir -p "${destination_parent}"
 venv_dir="$("${script_dir}/setup_bag_tools.sh" | tail -n 1)"
 
 convert_args=(
-  "${source_bag}"
+  --src "${source_bag}"
   --dst "${destination_bag}"
+  --include-topic
 )
-for topic in "${topics[@]}"; do
-  convert_args+=(--include-topic "${topic}")
-done
+convert_args+=("${topics[@]}")
 
 "${venv_dir}/bin/rosbags-convert" "${convert_args[@]}"
 test -s "${destination_bag}" || {

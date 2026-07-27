@@ -36,6 +36,7 @@ def test_rosbag_converter_only_exports_profile_standard_topics() -> None:
     ).read_text(encoding="utf-8")
     assert "rosbags-convert" in script
     assert "--include-topic" in script
+    assert '"${source_bag}" --profile "${profile}"' in script
     assert "/fmu/out/timesync_status" not in script
     assert "bag_quality.py" in script
 
