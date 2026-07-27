@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-set -euo pipefail
+set -eo pipefail
 
 repo_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
 source /opt/ros/humble/setup.bash
 if [[ -f "${repo_root}/ros2_ws/install/setup.bash" ]]; then
   source "${repo_root}/ros2_ws/install/setup.bash"
 fi
+set -u
 
 status="$(
   timeout 5s ros2 topic echo --once /fmu/out/vehicle_status_v1 2>/dev/null || true
