@@ -4,6 +4,7 @@ from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import (
     DeclareLaunchArgument,
+    GroupAction,
     IncludeLaunchDescription,
     LogInfo,
     OpaqueFunction,
@@ -78,19 +79,28 @@ def generate_launch_description():
                 "calibration_approved", default_value="false"
             ),
             DeclareLaunchArgument("openvins_config_path", default_value=""),
-            IncludeLaunchDescription(
-                PythonLaunchDescriptionSource(
-                    str(realsense_share / "launch" / "rs_launch.py")
-                ),
+            GroupAction(
                 condition=IfCondition(LaunchConfiguration("start_camera")),
-                launch_arguments={
-                    "enable_color": "false",
-                    "enable_depth": "true",
-                    "enable_infra1": "true",
-                    "enable_infra2": "true",
-                    "depth_module.depth_profile": "848x480x30",
-                    "depth_module.infra_profile": "848x480x30",
-                }.items(),
+                forwarding=False,
+                actions=[
+                    IncludeLaunchDescription(
+                        PythonLaunchDescriptionSource(
+                            str(
+                                realsense_share
+                                / "launch"
+                                / "rs_launch.py"
+                            )
+                        ),
+                        launch_arguments={
+                            "enable_color": "false",
+                            "enable_depth": "true",
+                            "enable_infra1": "true",
+                            "enable_infra2": "true",
+                            "depth_module.depth_profile": "848x480x30",
+                            "depth_module.infra_profile": "848x480x30",
+                        }.items(),
+                    )
+                ],
             ),
             Node(
                 package="racing_camera",

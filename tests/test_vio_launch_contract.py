@@ -99,3 +99,12 @@ def test_d435_launch_uses_stereo_infra_and_does_not_enable_px4_fusion() -> None:
     assert '"enable_color": "false"' in launch_file
     assert "px4_imu_bridge" in launch_file
     assert "/fmu/in/" not in launch_file
+
+
+def test_d435_launch_isolates_realsense_from_parent_launch_arguments() -> None:
+    launch_file = Path(
+        "ros2_ws/src/racing_camera/launch/d435_vio.launch.py"
+    ).read_text(encoding="utf-8")
+
+    assert "GroupAction" in launch_file
+    assert "forwarding=False" in launch_file
