@@ -12,7 +12,14 @@ status="$(
   timeout 5s ros2 topic echo --once /fmu/out/vehicle_status_v1 2>/dev/null || true
 )"
 if ! grep -q "^arming_state: 1$" <<<"${status}"; then
-  echo "FAIL: PX4 is not confirmed disarmed (arming_state: 1)." >&2
+  observed="$(
+    grep -E "^arming_state:|^failsafe:" <<<"${status}" || true
+  )"
+  if [[ -z "${observed}" ]]; then
+    observed="no vehicle_status sample received"
+  fi
+  echo "FAIL: PX4 is not confirmed disarmed (expected arming_state: 1)." >&2
+  echo "Observed: ${observed}" >&2
   exit 3
 fi
 
