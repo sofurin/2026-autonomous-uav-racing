@@ -41,6 +41,16 @@ def test_rosbag_converter_only_exports_profile_standard_topics() -> None:
     assert "bag_quality.py" in script
 
 
+def test_bag_tool_setup_has_a_pinned_container_fallback() -> None:
+    script = Path("scripts/calibration/setup_bag_tools.sh").read_text(
+        encoding="utf-8"
+    )
+
+    assert "python3 -m venv" in script
+    assert "virtualenv==21.7.0" in script
+    assert "run inside the ROS2 container" in script
+
+
 def test_kalibr_wrappers_use_documented_commands_and_read_only_mounts() -> None:
     script = Path("scripts/calibration/run_kalibr.sh").read_text(
         encoding="utf-8"
