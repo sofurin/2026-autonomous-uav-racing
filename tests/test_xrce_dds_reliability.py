@@ -130,4 +130,16 @@ def test_service_installer_persists_firewall_and_health_tools() -> None:
 
     assert "racing-xrce-dds-firewall" in installer
     assert "racing-xrce-health" in installer
+    assert "/etc/racing/racing-ros-environment.sh" in installer
     assert "/usr/local/sbin/racing-xrce-dds-firewall install" in installer
+
+
+def test_container_shell_defaults_do_not_override_explicit_ros_settings() -> None:
+    environment = (
+        REPOSITORY_ROOT / "systemd" / "racing-ros-environment.sh"
+    ).read_text(encoding="utf-8")
+
+    assert '[ -z "${ROS_DOMAIN_ID:-}" ]' in environment
+    assert "export ROS_DOMAIN_ID=0" in environment
+    assert '[ -z "${RMW_IMPLEMENTATION:-}" ]' in environment
+    assert "export RMW_IMPLEMENTATION=rmw_cyclonedds_cpp" in environment

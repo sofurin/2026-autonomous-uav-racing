@@ -20,6 +20,10 @@ install -m 0755 \
 install -m 0755 \
   "$repository_root/scripts/check_xrce_agent_health.sh" \
   /usr/local/bin/racing-xrce-health
+install -d -m 0755 /etc/racing
+install -m 0644 \
+  "$repository_root/systemd/racing-ros-environment.sh" \
+  /etc/racing/racing-ros-environment.sh
 install -m 0644 \
   "$repository_root/systemd/racing-xrce-agent.service" \
   /etc/systemd/system/racing-xrce-agent.service

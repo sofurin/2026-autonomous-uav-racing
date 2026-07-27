@@ -28,6 +28,9 @@ def test_xrce_service_runner_prepares_one_legacy_container_owner(
     environment = os.environ.copy()
     environment["PATH"] = f"{fake_bin}:{environment['PATH']}"
     environment["DOCKER_LOG"] = str(docker_log)
+    ros_environment = tmp_path / "racing-ros-environment.sh"
+    ros_environment.write_text("export ROS_DOMAIN_ID=0\n", encoding="utf-8")
+    environment["XRCE_ROS_ENVIRONMENT_FILE"] = str(ros_environment)
 
     result = subprocess.run(
         ["bash", str(runner), "prepare"],
@@ -41,6 +44,10 @@ def test_xrce_service_runner_prepares_one_legacy_container_owner(
     assert docker_log.read_text(encoding="utf-8").splitlines() == [
         "inspect ros2_humble_main",
         "start ros2_humble_main",
+        (
+            f"cp {ros_environment} "
+            "ros2_humble_main:/etc/profile.d/racing-ros-environment.sh"
+        ),
         "exec ros2_humble_main sh -c pkill -x MicroXRCEAgent || true",
     ]
 

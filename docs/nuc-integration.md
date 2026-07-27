@@ -118,6 +118,13 @@ terminate only that CLI command and its ROS 2 daemon, then use
 `racing-xrce-health`. Do not restart the flight controller or a running
 Offboard/controller process merely to refresh ROS 2 CLI discovery.
 
+The installer copies `/etc/racing/racing-ros-environment.sh` into the legacy
+container's `/etc/profile.d/`. New login and interactive Bash shells therefore
+repair an empty legacy `ROS_DOMAIN_ID` to `0` and default to
+`rmw_cyclonedds_cpp`. A non-empty value explicitly selected by an operator is
+never overwritten. This prevents the ROS 2 CLI from failing before discovery
+with `ValueError: invalid literal for int() with base 10: ''`.
+
 ## QGroundControl through the NUC
 
 When QGroundControl is on a Wi-Fi workstation rather than the PX4 Ethernet
