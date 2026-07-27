@@ -42,12 +42,28 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /catkin_ws/src
-RUN git clone https://github.com/ethz-asl/kalibr.git kalibr \
+RUN mkdir kalibr \
     && cd kalibr \
-    && git checkout "${KALIBR_REF}"
-RUN git clone https://github.com/ori-drs/allan_variance_ros.git allan_variance_ros \
+    && git init \
+    && git remote add origin https://github.com/ethz-asl/kalibr.git \
+    && for attempt in 1 2 3 4 5; do \
+         git fetch --depth 1 origin "${KALIBR_REF}" \
+           && git checkout --detach FETCH_HEAD \
+           && break; \
+         if [ "${attempt}" = 5 ]; then exit 1; fi; \
+         sleep "$((attempt * 5))"; \
+       done
+RUN mkdir allan_variance_ros \
     && cd allan_variance_ros \
-    && git checkout "${ALLAN_VARIANCE_REF}"
+    && git init \
+    && git remote add origin https://github.com/ori-drs/allan_variance_ros.git \
+    && for attempt in 1 2 3 4 5; do \
+         git fetch --depth 1 origin "${ALLAN_VARIANCE_REF}" \
+           && git checkout --detach FETCH_HEAD \
+           && break; \
+         if [ "${attempt}" = 5 ]; then exit 1; fi; \
+         sleep "$((attempt * 5))"; \
+       done
 
 WORKDIR /catkin_ws
 RUN source /opt/ros/noetic/setup.bash \
