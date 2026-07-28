@@ -31,14 +31,39 @@ docker run --rm --network none \
   "${image}" bash -lc "
     set -euo pipefail
     mkdir -p /data/allan-results
+
+    export ROS_MASTER_URI=http://127.0.0.1:11311
+    export ROS_HOSTNAME=127.0.0.1
+    roscore >/tmp/roscore.log 2>&1 &
+    roscore_pid=\$!
+    trap 'kill \"\${roscore_pid}\" 2>/dev/null || true' EXIT
+
+    ros_master_ready=false
+    for _ in \$(seq 1 50); do
+      if rosparam list >/dev/null 2>&1; then
+        ros_master_ready=true
+        break
+      fi
+      sleep 0.1
+    done
+    if [[ \"\${ros_master_ready}\" != true ]]; then
+      cat /tmp/roscore.log >&2
+      echo 'ROS master did not become ready.' >&2
+      exit 5
+    fi
+
     rosrun allan_variance_ros cookbag.py \
       --input '/data/${bag_file}' \
       --output /data/allan-results/cooked.bag
     cd /data/allan-results
     rosrun allan_variance_ros allan_variance \
       /data/allan-results '/data/${config_file}'
+    awk 'NF >= 7 && \$1 > 0 && \$2 > 0 && \$3 > 0 && \$4 > 0 && \
+      \$5 > 0 && \$6 > 0 && \$7 > 0 { print }' \
+      allan_variance.csv > allan_variance_valid.csv
+    test -s allan_variance_valid.csv
     rosrun allan_variance_ros analysis.py \
-      --data allan_variance.csv \
+      --data allan_variance_valid.csv \
       --config '/data/${config_file}' \
       --output imu.yaml
   "

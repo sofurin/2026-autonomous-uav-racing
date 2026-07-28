@@ -106,3 +106,18 @@ def test_kalibr_wrappers_use_documented_commands_and_read_only_mounts() -> None:
     assert "--topics /camera/camera/infra1/image_rect_raw" in script
     assert "/camera/camera/infra2/image_rect_raw" in script
     assert "calibration_approved" not in script
+
+
+def test_allan_runner_starts_and_waits_for_ros_master() -> None:
+    script = Path("scripts/calibration/run_allan.sh").read_text(
+        encoding="utf-8"
+    )
+
+    assert "roscore" in script
+    assert "ROS_MASTER_URI=http://127.0.0.1:11311" in script
+    assert "ROS_HOSTNAME=127.0.0.1" in script
+    assert "rosparam list" in script
+    assert "ROS master did not become ready" in script
+    assert "trap" in script
+    assert "allan_variance_valid.csv" in script
+    assert "NF >= 7" in script
