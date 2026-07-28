@@ -87,6 +87,8 @@ def test_hardware_launch_keeps_vio_and_fusion_opt_in() -> None:
         hardware_launch
     )
     assert '"calibration_approved": calibration_approved' in hardware_launch
+    assert '"start_camera": start_camera' in hardware_launch
+    assert '"start_imu_bridge": start_imu_bridge' in hardware_launch
 
 
 def test_d435_launch_uses_stereo_infra_and_does_not_enable_px4_fusion() -> None:
@@ -108,3 +110,35 @@ def test_d435_launch_isolates_realsense_from_parent_launch_arguments() -> None:
 
     assert "GroupAction" in launch_file
     assert "forwarding=False" in launch_file
+
+
+def test_hardware_launch_keeps_visual_odometry_bridge_opt_in() -> None:
+    launch_file = Path(
+        "ros2_ws/src/racing_bringup/launch/hardware.launch.py"
+    ).read_text(encoding="utf-8")
+
+    assert '"start_visual_odometry_bridge", default_value="false"' in launch_file
+    assert 'package="uav_controller"' in launch_file
+    assert 'executable="odom_bridge"' in launch_file
+    assert 'parameters=[{"odom_topic_in": "/ov_msckf/odomimu"}]' in launch_file
+
+
+def test_low_hover_launch_uses_safe_stationary_mission_defaults() -> None:
+    launch_file = Path(
+        "ros2_ws/src/racing_bringup/launch/low_hover.launch.py"
+    ).read_text(encoding="utf-8")
+
+    assert '"start_vio_inputs": "true"' in launch_file
+    assert '"start_camera": start_camera' in launch_file
+    assert '"start_imu_bridge": start_imu_bridge' in launch_file
+    assert '"start_openvins": "true"' in launch_file
+    assert '"calibration_approved": "true"' in launch_file
+    assert '"start_visual_odometry_bridge": "true"' in launch_file
+    assert '"start_offboard_controller": "true"' in launch_file
+    assert '"allow_mission_start": "true"' in launch_file
+    assert '"allow_arming_command": "false"' in launch_file
+    assert '"auto_start": "false"' in launch_file
+    assert '"takeoff_altitude_m": "0.5"' in launch_file
+    assert '"forward_distance_m": "0.0"' in launch_file
+    assert '"max_altitude_m": "1.0"' in launch_file
+    assert '"max_horizontal_distance_m": "1.0"' in launch_file

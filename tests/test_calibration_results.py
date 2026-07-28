@@ -79,15 +79,27 @@ def test_prepare_openvins_inverts_kalibr_transform_and_stages_files(
     assert report["stereo_baseline_m"] == pytest.approx(0.05)
     estimator = (output / "estimator_config.yaml").read_text(encoding="utf-8")
     assert 'relative_config_imu: "kalibr_imu_chain.yaml"' in estimator
-    chain = yaml.safe_load(
-        (output / "kalibr_imucam_chain.yaml").read_text(encoding="utf-8")
+    assert "try_zupt: true" in estimator
+    assert "zupt_only_at_beginning: true" in estimator
+    assert "calib_cam_extrinsics: false" in estimator
+    assert "calib_cam_intrinsics: false" in estimator
+    assert "calib_cam_timeoffset: false" in estimator
+    imucam_text = (output / "kalibr_imucam_chain.yaml").read_text(
+        encoding="utf-8"
     )
+    assert imucam_text.startswith("%YAML:1.0\n---\n")
+    assert "&id" not in imucam_text
+    assert "*id" not in imucam_text
+    chain = yaml.safe_load(imucam_text.split("\n", 2)[2])
     assert chain["cam0"]["T_imu_cam"][0][3] == pytest.approx(-0.1)
     assert "T_cam_imu" not in chain["cam0"]
     assert chain["cam0"]["rostopic"] == LEFT
-    imu_chain = yaml.safe_load(
-        (output / "kalibr_imu_chain.yaml").read_text(encoding="utf-8")
-    )
+    imu_text = (output / "kalibr_imu_chain.yaml").read_text(encoding="utf-8")
+    assert imu_text.startswith("%YAML:1.0\n---\n")
+    assert "&id" not in imu_text
+    assert "*id" not in imu_text
+    assert "  T_i_b:\n    - - 1.0" in imu_text
+    imu_chain = yaml.safe_load(imu_text.split("\n", 2)[2])
     assert imu_chain["imu0"]["rostopic"] == "/vio/imu"
 
 

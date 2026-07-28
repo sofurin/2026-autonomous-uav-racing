@@ -12,6 +12,7 @@ from launch.actions import (
 from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import EnvironmentVariable, LaunchConfiguration
+from launch_ros.actions import Node
 
 from racing_bringup.hardware_transport import (
     serial_agent_command,
@@ -57,8 +58,22 @@ def generate_launch_description():
     camera_share = Path(get_package_share_directory("racing_camera"))
     start_offboard_controller = LaunchConfiguration("start_offboard_controller")
     allow_mission_start = LaunchConfiguration("allow_mission_start")
+    allow_arming_command = LaunchConfiguration("allow_arming_command")
+    auto_start = LaunchConfiguration("auto_start")
+    takeoff_altitude_m = LaunchConfiguration("takeoff_altitude_m")
+    forward_distance_m = LaunchConfiguration("forward_distance_m")
+    hover_duration_s = LaunchConfiguration("hover_duration_s")
+    max_altitude_m = LaunchConfiguration("max_altitude_m")
+    max_horizontal_distance_m = LaunchConfiguration(
+        "max_horizontal_distance_m"
+    )
     start_vio_inputs = LaunchConfiguration("start_vio_inputs")
+    start_camera = LaunchConfiguration("start_camera")
+    start_imu_bridge = LaunchConfiguration("start_imu_bridge")
     start_openvins = LaunchConfiguration("start_openvins")
+    start_visual_odometry_bridge = LaunchConfiguration(
+        "start_visual_odometry_bridge"
+    )
     calibration_approved = LaunchConfiguration("calibration_approved")
     openvins_config_path = LaunchConfiguration("openvins_config_path")
 
@@ -93,8 +108,22 @@ def generate_launch_description():
                 "start_offboard_controller", default_value="false"
             ),
             DeclareLaunchArgument("allow_mission_start", default_value="false"),
+            DeclareLaunchArgument("allow_arming_command", default_value="false"),
+            DeclareLaunchArgument("auto_start", default_value="false"),
+            DeclareLaunchArgument("takeoff_altitude_m", default_value="1.0"),
+            DeclareLaunchArgument("forward_distance_m", default_value="1.0"),
+            DeclareLaunchArgument("hover_duration_s", default_value="5.0"),
+            DeclareLaunchArgument("max_altitude_m", default_value="2.0"),
+            DeclareLaunchArgument(
+                "max_horizontal_distance_m", default_value="3.0"
+            ),
             DeclareLaunchArgument("start_vio_inputs", default_value="false"),
+            DeclareLaunchArgument("start_camera", default_value="true"),
+            DeclareLaunchArgument("start_imu_bridge", default_value="true"),
             DeclareLaunchArgument("start_openvins", default_value="false"),
+            DeclareLaunchArgument(
+                "start_visual_odometry_bridge", default_value="false"
+            ),
             DeclareLaunchArgument(
                 "calibration_approved", default_value="false"
             ),
@@ -112,10 +141,20 @@ def generate_launch_description():
                 ),
                 condition=IfCondition(start_vio_inputs),
                 launch_arguments={
+                    "start_camera": start_camera,
+                    "start_imu_bridge": start_imu_bridge,
                     "start_openvins": start_openvins,
                     "calibration_approved": calibration_approved,
                     "openvins_config_path": openvins_config_path,
                 }.items(),
+            ),
+            Node(
+                package="uav_controller",
+                executable="odom_bridge",
+                name="odom_bridge",
+                output="screen",
+                condition=IfCondition(start_visual_odometry_bridge),
+                parameters=[{"odom_topic_in": "/ov_msckf/odomimu"}],
             ),
             IncludeLaunchDescription(
                 PythonLaunchDescriptionSource(
@@ -124,8 +163,13 @@ def generate_launch_description():
                 condition=IfCondition(start_offboard_controller),
                 launch_arguments={
                     "allow_mission_start": allow_mission_start,
-                    "allow_arming_command": "false",
-                    "auto_start": "false",
+                    "allow_arming_command": allow_arming_command,
+                    "auto_start": auto_start,
+                    "takeoff_altitude_m": takeoff_altitude_m,
+                    "forward_distance_m": forward_distance_m,
+                    "hover_duration_s": hover_duration_s,
+                    "max_altitude_m": max_altitude_m,
+                    "max_horizontal_distance_m": max_horizontal_distance_m,
                 }.items(),
             ),
             LogInfo(

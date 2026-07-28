@@ -42,6 +42,27 @@ IDENTITY_4 = [
 ]
 
 
+class _NoAliasSafeDumper(yaml.SafeDumper):
+    def ignore_aliases(self, data: Any) -> bool:
+        return True
+
+    def increase_indent(
+        self,
+        flow: bool = False,
+        indentless: bool = False,
+    ) -> None:
+        return super().increase_indent(flow, False)
+
+
+def _dump_opencv_yaml(value: dict[str, Any]) -> str:
+    body = yaml.dump(
+        value,
+        Dumper=_NoAliasSafeDumper,
+        sort_keys=False,
+    )
+    return "%YAML:1.0\n---\n" + body
+
+
 def _load_yaml(path: Path) -> dict[str, Any]:
     text = path.read_text(encoding="utf-8")
     if text.startswith("%YAML:1.0"):
@@ -211,11 +232,11 @@ def prepare_openvins(
     output_dir.mkdir(parents=True, exist_ok=True)
 
     (output_dir / "kalibr_imu_chain.yaml").write_text(
-        yaml.safe_dump(imu_chain, sort_keys=False),
+        _dump_opencv_yaml(imu_chain),
         encoding="utf-8",
     )
     (output_dir / "kalibr_imucam_chain.yaml").write_text(
-        yaml.safe_dump(imucam_chain, sort_keys=False),
+        _dump_opencv_yaml(imucam_chain),
         encoding="utf-8",
     )
     template = Path(__file__).with_name("openvins_estimator_template.yaml")

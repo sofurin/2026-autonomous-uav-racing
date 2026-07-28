@@ -14,6 +14,13 @@ def generate_launch_description():
             DeclareLaunchArgument("allow_mission_start", default_value="false"),
             DeclareLaunchArgument("allow_arming_command", default_value="false"),
             DeclareLaunchArgument("auto_start", default_value="false"),
+            DeclareLaunchArgument("takeoff_altitude_m", default_value="1.0"),
+            DeclareLaunchArgument("forward_distance_m", default_value="1.0"),
+            DeclareLaunchArgument("hover_duration_s", default_value="5.0"),
+            DeclareLaunchArgument("max_altitude_m", default_value="2.0"),
+            DeclareLaunchArgument(
+                "max_horizontal_distance_m", default_value="3.0"
+            ),
             Node(
                 package="racing_px4_control",
                 executable="offboard_mission",
@@ -29,6 +36,21 @@ def generate_launch_description():
                             "allow_arming_command"
                         ),
                         "auto_start": LaunchConfiguration("auto_start"),
+                        "takeoff_altitude_m": LaunchConfiguration(
+                            "takeoff_altitude_m"
+                        ),
+                        "forward_distance_m": LaunchConfiguration(
+                            "forward_distance_m"
+                        ),
+                        "hover_duration_s": LaunchConfiguration(
+                            "hover_duration_s"
+                        ),
+                        "max_altitude_m": LaunchConfiguration(
+                            "max_altitude_m"
+                        ),
+                        "max_horizontal_distance_m": LaunchConfiguration(
+                            "max_horizontal_distance_m"
+                        ),
                     },
                 ],
             ),
