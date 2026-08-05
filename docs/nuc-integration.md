@@ -79,6 +79,12 @@ stops the Agent. Do not start another hardware launch that owns the same port.
 A secondary launch can explicitly opt out with `start_xrce_agent:=false`, and
 a different site port can be selected with `xrce_agent_port:=<port>`.
 
+The NUC default OpenVINS configuration is
+`/root/docker_ws/calibration-work/openvins-reviewed-20260804/estimator_config.yaml`.
+Its IMU noise values come from the 10,799.739-second Allan recording. Set
+`OPENVINS_CONFIG_PATH` or pass `openvins_config_path:=...` to test another
+reviewed configuration without editing the launch file.
+
 Starting this launch does not arm the aircraft or immediately execute the
 mission. Automatic arming remains disabled and mission execution remains idle
 until the operator uses the separate start interface.

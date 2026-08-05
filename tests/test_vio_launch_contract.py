@@ -144,6 +144,8 @@ def test_low_hover_launch_uses_safe_stationary_mission_defaults() -> None:
     assert '"forward_distance_m": "0.0"' in launch_file
     assert '"max_altitude_m": "1.0"' in launch_file
     assert '"max_horizontal_distance_m": "1.0"' in launch_file
+    assert '"/root/docker_ws/calibration-work/"' in launch_file
+    assert '"openvins-reviewed-20260804/estimator_config.yaml"' in launch_file
 
 
 def test_low_hover_launch_owns_the_udp_xrce_agent_lifecycle() -> None:

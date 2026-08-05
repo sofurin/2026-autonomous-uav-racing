@@ -21,7 +21,11 @@ def generate_launch_description():
             DeclareLaunchArgument(
                 "openvins_config_path",
                 default_value=EnvironmentVariable(
-                    "OPENVINS_CONFIG_PATH", default_value=""
+                    "OPENVINS_CONFIG_PATH",
+                    default_value=(
+                        "/root/docker_ws/calibration-work/"
+                        "openvins-reviewed-20260804/estimator_config.yaml"
+                    ),
                 ),
             ),
             DeclareLaunchArgument("start_camera", default_value="true"),
