@@ -45,85 +45,54 @@ The legacy local image and `uav_test` workspace remain usable until the new NUC
 image has been built and hardware transport has been revalidated. They are not
 the baseline for new machines.
 
-## Persistent real-PX4 DDS Agent
+## Launch-owned real-PX4 DDS Agent
 
-The legacy `ros2_humble_main` container does not have a Docker restart policy
-and normally starts an interactive shell. Install the project systemd service
-so one process owns the real-PX4 UDP Agent across NUC boots, container restarts
-and Agent failures:
+The real-PX4 UDP Agent is owned by the ROS 2 launch process, not by a boot
+service. On a NUC that previously installed the legacy service, migrate once:
 
 ```bash
-cd /home/zjutdeus/docker_ws/2026-autonomous-uav-racing
-sudo ./scripts/install_xrce_agent_service.sh
+cd /root/docker_ws/2026-autonomous-uav-racing
+sudo ./scripts/disable_xrce_agent_service.sh
 ```
 
-The service starts the existing container when needed, removes a stale
-`MicroXRCEAgent` instance, and supervises this foreground process:
+The migration stops the service, disables boot startup, and removes any Agent
+process left in `ros2_humble_main`. It does not remove the existing narrow UFW
+rules or ROS shell defaults.
 
-```text
-MicroXRCEAgent udp4 -p 8888
-```
-
-It does not launch the Offboard controller, arm the aircraft or publish any
-PX4 command topic. Do not manually start a second Agent while the service is
-enabled.
-
-Inspect or restart the owner with:
+After entering the container and sourcing the workspace, start the complete
+low-hover stack with:
 
 ```bash
-systemctl status racing-xrce-agent.service
-journalctl -u racing-xrce-agent.service -f
-sudo systemctl restart racing-xrce-agent.service
+ros2 launch racing_bringup low_hover.launch.py
 ```
 
-Site-specific settings live in `/etc/default/racing-xrce-agent`. The installer
-creates that file only when it is absent, so reinstalling an updated service
-does not overwrite the selected container name or UDP port.
+RViz is available from the same entry point but remains off by default to
+avoid loading the NUC desktop during flight operation:
 
-The installer also adds a persistent, interface-scoped UFW rule for DDS
-discovery reflected back to the NUC:
-
-```text
-in on enp86s0
-UDP 7400:7500
-source 10.41.10.1
-destination 239.255.0.1
+```bash
+ros2 launch racing_bringup low_hover.launch.py start_rviz:=true
 ```
 
-This deliberately does not allow DDS from arbitrary Wi-Fi or Ethernet peers.
-It permits only the NUC's own static PX4-interface address, which is sufficient
-for the host-networked Agent and ROS 2 processes to discover each other.
-Change `DDS_INTERFACE` or `DDS_LOCAL_ADDRESS` in
-`/etc/default/racing-xrce-agent` if the PX4 interface changes. Set
-`XRCE_CONFIGURE_UFW=0` before reinstalling only when another firewall manager
-already provides an equivalent rule.
+This launch starts `MicroXRCEAgent udp4 -p 8888`. If the Agent exits
+unexpectedly, launch restarts it after two seconds; stopping the launch also
+stops the Agent. Do not start another hardware launch that owns the same port.
+A secondary launch can explicitly opt out with `start_xrce_agent:=false`, and
+a different site port can be selected with `xrce_agent_port:=<port>`.
 
-`systemctl is-active` proves only that the Agent process exists. Verify the
-complete PX4-to-ROS path with:
+Starting this launch does not arm the aircraft or immediately execute the
+mission. Automatic arming remains disabled and mission execution remains idle
+until the operator uses the separate start interface.
+
+While the launch is running, verify the complete PX4-to-ROS path with:
 
 ```bash
 racing-xrce-health
 ```
 
-The check requires all of the following without publishing any command:
-
-1. the systemd service is active
-2. the ROS 2 container and `MicroXRCEAgent` process are running
-3. `10.41.10.2` responds on the dedicated Ethernet link
-4. DDS discovery completes without the ROS 2 CLI daemon
-5. `/fmu/out/vehicle_status_v1` is visible
-
-If an interactive `ros2 topic list` hangs after a network or container restart,
-terminate only that CLI command and its ROS 2 daemon, then use
-`racing-xrce-health`. Do not restart the flight controller or a running
-Offboard/controller process merely to refresh ROS 2 CLI discovery.
-
-The installer copies `/etc/racing/racing-ros-environment.sh` into the legacy
-container's `/etc/profile.d/`. New login and interactive Bash shells therefore
-repair an empty legacy `ROS_DOMAIN_ID` to `0` and default to
-`rmw_cyclonedds_cpp`. A non-empty value explicitly selected by an operator is
-never overwritten. This prevents the ROS 2 CLI from failing before discovery
-with `ValueError: invalid literal for int() with base 10: ''`.
+The check requires the container and Agent process to be running, the PX4
+Ethernet endpoint to respond, DDS discovery to complete, and
+`/fmu/out/vehicle_status_v1` to be visible. It does not require or restart a
+systemd Agent service.
 
 ## QGroundControl through the NUC
 

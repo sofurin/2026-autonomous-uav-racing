@@ -57,7 +57,7 @@ def _start_openvins(context):
             ),
             launch_arguments={
                 "ov_enable": "true",
-                "rviz_enable": "false",
+                "rviz_enable": LaunchConfiguration("start_rviz"),
                 "config_path": str(config_path),
                 "use_stereo": "true",
                 "max_cameras": "2",
@@ -75,6 +75,7 @@ def generate_launch_description():
             DeclareLaunchArgument("start_camera", default_value="true"),
             DeclareLaunchArgument("start_imu_bridge", default_value="true"),
             DeclareLaunchArgument("start_openvins", default_value="false"),
+            DeclareLaunchArgument("start_rviz", default_value="false"),
             DeclareLaunchArgument(
                 "calibration_approved", default_value="false"
             ),

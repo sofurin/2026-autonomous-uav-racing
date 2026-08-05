@@ -89,6 +89,7 @@ def test_hardware_launch_keeps_vio_and_fusion_opt_in() -> None:
     assert '"calibration_approved": calibration_approved' in hardware_launch
     assert '"start_camera": start_camera' in hardware_launch
     assert '"start_imu_bridge": start_imu_bridge' in hardware_launch
+    assert '"start_rviz": start_rviz' in hardware_launch
 
 
 def test_d435_launch_uses_stereo_infra_and_does_not_enable_px4_fusion() -> None:
@@ -131,6 +132,7 @@ def test_low_hover_launch_uses_safe_stationary_mission_defaults() -> None:
     assert '"start_vio_inputs": "true"' in launch_file
     assert '"start_camera": start_camera' in launch_file
     assert '"start_imu_bridge": start_imu_bridge' in launch_file
+    assert '"start_rviz": start_rviz' in launch_file
     assert '"start_openvins": "true"' in launch_file
     assert '"calibration_approved": "true"' in launch_file
     assert '"start_visual_odometry_bridge": "true"' in launch_file
@@ -142,3 +144,43 @@ def test_low_hover_launch_uses_safe_stationary_mission_defaults() -> None:
     assert '"forward_distance_m": "0.0"' in launch_file
     assert '"max_altitude_m": "1.0"' in launch_file
     assert '"max_horizontal_distance_m": "1.0"' in launch_file
+
+
+def test_low_hover_launch_owns_the_udp_xrce_agent_lifecycle() -> None:
+    launch_file = Path(
+        "ros2_ws/src/racing_bringup/launch/low_hover.launch.py"
+    ).read_text(encoding="utf-8")
+
+    assert 'DeclareLaunchArgument("start_xrce_agent", default_value="true")' in (
+        launch_file
+    )
+    assert 'DeclareLaunchArgument("xrce_agent_port", default_value="8888")' in (
+        launch_file
+    )
+    assert '"start_xrce_agent": start_xrce_agent' in launch_file
+    assert '"xrce_transport": "udp4"' in launch_file
+    assert '"xrce_agent_port": xrce_agent_port' in launch_file
+
+
+def test_low_hover_rviz_is_available_but_disabled_by_default() -> None:
+    low_hover_launch = Path(
+        "ros2_ws/src/racing_bringup/launch/low_hover.launch.py"
+    ).read_text(encoding="utf-8")
+    d435_launch = Path(
+        "ros2_ws/src/racing_camera/launch/d435_vio.launch.py"
+    ).read_text(encoding="utf-8")
+
+    assert 'DeclareLaunchArgument("start_rviz", default_value="false")' in (
+        low_hover_launch
+    )
+    assert '"start_rviz": start_rviz' in low_hover_launch
+    assert '"rviz_enable": LaunchConfiguration("start_rviz")' in d435_launch
+
+
+def test_hardware_launch_respawns_agent_only_while_launch_is_running() -> None:
+    launch_file = Path(
+        "ros2_ws/src/racing_bringup/launch/hardware.launch.py"
+    ).read_text(encoding="utf-8")
+
+    assert "respawn=True" in launch_file
+    assert "respawn_delay=2.0" in launch_file

@@ -48,6 +48,8 @@ def _start_xrce_agent(context):
             cmd=command,
             output="screen",
             emulate_tty=True,
+            respawn=True,
+            respawn_delay=2.0,
         )
     ]
 
@@ -71,6 +73,7 @@ def generate_launch_description():
     start_camera = LaunchConfiguration("start_camera")
     start_imu_bridge = LaunchConfiguration("start_imu_bridge")
     start_openvins = LaunchConfiguration("start_openvins")
+    start_rviz = LaunchConfiguration("start_rviz")
     start_visual_odometry_bridge = LaunchConfiguration(
         "start_visual_odometry_bridge"
     )
@@ -121,6 +124,7 @@ def generate_launch_description():
             DeclareLaunchArgument("start_camera", default_value="true"),
             DeclareLaunchArgument("start_imu_bridge", default_value="true"),
             DeclareLaunchArgument("start_openvins", default_value="false"),
+            DeclareLaunchArgument("start_rviz", default_value="false"),
             DeclareLaunchArgument(
                 "start_visual_odometry_bridge", default_value="false"
             ),
@@ -144,6 +148,7 @@ def generate_launch_description():
                     "start_camera": start_camera,
                     "start_imu_bridge": start_imu_bridge,
                     "start_openvins": start_openvins,
+                    "start_rviz": start_rviz,
                     "calibration_approved": calibration_approved,
                     "openvins_config_path": openvins_config_path,
                 }.items(),

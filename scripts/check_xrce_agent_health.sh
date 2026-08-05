@@ -7,7 +7,6 @@ if [[ -r /etc/default/racing-xrce-agent ]]; then
   source /etc/default/racing-xrce-agent
 fi
 
-service_name="${XRCE_SERVICE_NAME:-racing-xrce-agent.service}"
 container_name="${XRCE_CONTAINER_NAME:-ros2_humble_main}"
 px4_address="${PX4_ADDRESS:-10.41.10.2}"
 health_topic="${XRCE_HEALTH_TOPIC:-/fmu/out/vehicle_status_v1}"
@@ -27,8 +26,7 @@ is_ipv4() {
   done
 }
 
-if [[ ! "$service_name" =~ ^[A-Za-z0-9@_.:-]+$ ]] ||
-  [[ ! "$container_name" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] ||
+if [[ ! "$container_name" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] ||
   ! is_ipv4 "$px4_address" ||
   [[ ! "$health_topic" =~ ^/[A-Za-z0-9_~/]+$ ]] ||
   [[ ! "$timeout_seconds" =~ ^[0-9]+$ ]] ||
@@ -38,11 +36,6 @@ if [[ ! "$service_name" =~ ^[A-Za-z0-9@_.:-]+$ ]] ||
   [[ ! "$rmw_implementation" =~ ^rmw_[A-Za-z0-9_]+$ ]]; then
   printf 'Invalid XRCE-DDS health-check configuration.\n' >&2
   exit 2
-fi
-
-if ! systemctl is-active --quiet "$service_name"; then
-  printf '%s is not active.\n' "$service_name" >&2
-  exit 3
 fi
 
 if [[ "$(docker inspect -f '{{.State.Running}}' "$container_name")" != true ]]; then

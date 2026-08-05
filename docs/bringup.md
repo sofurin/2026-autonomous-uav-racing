@@ -83,6 +83,15 @@ WSL2 NAT, an Ethernet-connected PX4 generally cannot initiate UDP traffic
 directly to the private WSL address; use WSL mirrored networking or native
 Ubuntu.
 
+On the competition NUC, `low_hover.launch.py` owns this UDP Agent by default:
+
+```bash
+ros2 launch racing_bringup low_hover.launch.py
+```
+
+Do not enable `racing-xrce-agent.service` at the same time. The Agent is
+restarted only while the launch is alive and exits with the launch.
+
 ### Serial
 
 Configure PX4 to run uXRCE-DDS on the dedicated companion-computer serial port.
