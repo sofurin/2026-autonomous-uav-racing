@@ -13,6 +13,7 @@ if [[ ! "$container_name" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]]; then
 fi
 
 systemctl disable --now racing-xrce-agent.service
+systemctl reset-failed racing-xrce-agent.service || true
 
 if docker inspect "$container_name" >/dev/null 2>&1; then
   docker exec "$container_name" sh -c 'pkill -x MicroXRCEAgent || true'
