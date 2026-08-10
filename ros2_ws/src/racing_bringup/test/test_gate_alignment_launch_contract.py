@@ -128,6 +128,8 @@ class GateAlignmentLaunchContractTest(unittest.TestCase):
             "TimerAction(period=3.0, actions=[square_gate_perception])",
             launch,
         )
+        self.assertIn('executable="square_gate_detector"', launch)
+        self.assertNotIn('"launch" / "square_gate.launch.py"', launch)
         self.assertIn("pixel_stride: 8", detector)
         self.assertIn(
             '"/camera/realsense2_camera/depth/image_rect_raw/compressedDepth"',

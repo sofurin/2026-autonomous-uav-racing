@@ -15,6 +15,7 @@ from launch.actions import (
 )
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import EnvironmentVariable, LaunchConfiguration
+from launch_ros.actions import Node
 
 
 def _start_bag(context):
@@ -78,10 +79,14 @@ def generate_launch_description():
     start_rviz = LaunchConfiguration("start_rviz")
     enable_gate_crossing = LaunchConfiguration("enable_gate_crossing")
     xrce_agent_port = LaunchConfiguration("xrce_agent_port")
-    square_gate_perception = IncludeLaunchDescription(
-        PythonLaunchDescriptionSource(
-            str(perception_share / "launch" / "square_gate.launch.py")
-        )
+    # Launch only the proven detector directly. The shared perception launch may
+    # contain teammates' experimental helper nodes that are not part of this test.
+    square_gate_perception = Node(
+        package="racing_perception",
+        executable="square_gate_detector",
+        name="square_gate_detector",
+        output="screen",
+        parameters=[str(perception_share / "config" / "square_gate.yaml")],
     )
 
     return LaunchDescription(
