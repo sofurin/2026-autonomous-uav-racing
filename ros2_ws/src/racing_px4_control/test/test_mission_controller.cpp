@@ -439,6 +439,72 @@ TEST(MissionController, GateAlignmentHoldsLastTargetWhenGuidanceIsInvalid)
   EXPECT_EQ(mission.state(), MissionState::GateAlign);
 }
 
+TEST(MissionController, GateAlignmentKeepsCenteredHoldThroughBriefGuidanceDropout)
+{
+  MissionConfig config{};
+  config.allow_mission_start = true;
+  config.allow_arming_command = true;
+  config.warmup_duration_s = 0.0;
+  config.hover_duration_s = 0.0;
+  config.enable_gate_alignment = true;
+  config.preflight_stable_s = 0.0;
+  config.gate_guidance_timeout_s = 0.5;
+  config.alignment_hold_s = 1.0;
+  MissionController mission{config};
+  auto telemetry = valid_telemetry();
+
+  advance_gate_alignment_to_align(mission, telemetry);
+  telemetry.gate_guidance_valid = true;
+  telemetry.gate_guidance_age_s = 0.0;
+  telemetry.gate_centered = true;
+  mission.update(0.6, telemetry);
+
+  telemetry.gate_guidance_valid = false;
+  telemetry.gate_guidance_age_s = 0.3;
+  telemetry.gate_centered = false;
+  mission.update(0.9, telemetry);
+
+  telemetry.gate_guidance_valid = true;
+  telemetry.gate_guidance_age_s = 0.0;
+  telemetry.gate_centered = true;
+  mission.update(1.7, telemetry);
+
+  EXPECT_EQ(mission.state(), MissionState::SoftDescent);
+}
+
+TEST(MissionController, GateAlignmentResetsCenteredHoldAfterGuidanceTimeout)
+{
+  MissionConfig config{};
+  config.allow_mission_start = true;
+  config.allow_arming_command = true;
+  config.warmup_duration_s = 0.0;
+  config.hover_duration_s = 0.0;
+  config.enable_gate_alignment = true;
+  config.preflight_stable_s = 0.0;
+  config.gate_guidance_timeout_s = 0.5;
+  config.alignment_hold_s = 1.0;
+  MissionController mission{config};
+  auto telemetry = valid_telemetry();
+
+  advance_gate_alignment_to_align(mission, telemetry);
+  telemetry.gate_guidance_valid = true;
+  telemetry.gate_guidance_age_s = 0.0;
+  telemetry.gate_centered = true;
+  mission.update(0.6, telemetry);
+
+  telemetry.gate_guidance_valid = false;
+  telemetry.gate_guidance_age_s = 0.6;
+  telemetry.gate_centered = false;
+  mission.update(1.2, telemetry);
+
+  telemetry.gate_guidance_valid = true;
+  telemetry.gate_guidance_age_s = 0.0;
+  telemetry.gate_centered = true;
+  mission.update(1.7, telemetry);
+
+  EXPECT_EQ(mission.state(), MissionState::GateAlign);
+}
+
 TEST(MissionController, GateAlignmentIgnoresStaleGuidance)
 {
   MissionConfig config{};

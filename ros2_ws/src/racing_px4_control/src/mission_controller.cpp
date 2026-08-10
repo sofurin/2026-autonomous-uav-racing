@@ -164,7 +164,10 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
         } else {
           alignment_centered_ = false;
         }
-      } else {
+      } else if (!std::isfinite(telemetry.gate_guidance_age_s) ||
+        telemetry.gate_guidance_age_s < 0.0 ||
+        telemetry.gate_guidance_age_s > config_.gate_guidance_timeout_s)
+      {
         alignment_centered_ = false;
       }
       break;
