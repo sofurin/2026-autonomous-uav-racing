@@ -50,3 +50,29 @@ class PassageEnvelope:
             and abs(horizontal_m) <= self.safe_half_width_m
             and abs(vertical_m) <= self.safe_half_height_m
         )
+
+
+@dataclass(frozen=True)
+class GuidanceState:
+    """Gate-center error relative to the airframe centerline."""
+
+    horizontal_error_m: float
+    vertical_error_m: float
+    forward_distance_m: float
+    centered: bool
+
+
+def evaluate_guidance(
+    gate_center_xyz: tuple[float, float, float],
+    body_center_xy: tuple[float, float],
+    envelope: PassageEnvelope,
+) -> GuidanceState:
+    """Evaluate a camera-optical-frame gate center against the safe window."""
+    horizontal_error = float(gate_center_xyz[0] - body_center_xy[0])
+    vertical_error = float(gate_center_xyz[1] - body_center_xy[1])
+    return GuidanceState(
+        horizontal_error_m=horizontal_error,
+        vertical_error_m=vertical_error,
+        forward_distance_m=float(gate_center_xyz[2]),
+        centered=envelope.contains_center_error(horizontal_error, vertical_error),
+    )

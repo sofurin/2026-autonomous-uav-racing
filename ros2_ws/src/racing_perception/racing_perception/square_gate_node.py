@@ -10,6 +10,7 @@ from sensor_msgs.msg import CameraInfo, Image
 from std_msgs.msg import Bool, Float32
 
 from .depth_geometry import CameraIntrinsics
+from .gate_guidance import PassageEnvelope, evaluate_guidance
 from .ros_helpers import depth_buffer_to_array, normal_to_quaternion
 from .square_gate_detector import DetectorConfig, detect_square_gates
 
@@ -26,6 +27,17 @@ class SquareGateDetectorNode(Node):
         )
         self.declare_parameter("confidence_topic", "/perception/square_gate/confidence")
         self.declare_parameter("valid_topic", "/perception/square_gate/valid")
+        self.declare_parameter(
+            "guidance_error_topic", "/perception/square_gate/guidance_error"
+        )
+        self.declare_parameter(
+            "safe_half_clearance_topic",
+            "/perception/square_gate/safe_half_clearance",
+        )
+        self.declare_parameter(
+            "geometry_passable_topic", "/perception/square_gate/geometry_passable"
+        )
+        self.declare_parameter("centered_topic", "/perception/square_gate/centered")
         self.declare_parameter("processing_rate_hz", 5.0)
         self.declare_parameter("min_depth_m", 0.5)
         self.declare_parameter("max_depth_m", 3.0)
@@ -40,6 +52,11 @@ class SquareGateDetectorNode(Node):
         self.declare_parameter("expected_opening_width_m", 1.2)
         self.declare_parameter("expected_opening_height_m", 0.7)
         self.declare_parameter("expected_center_height_m", 1.5)
+        self.declare_parameter("airframe_width_m", 0.4)
+        self.declare_parameter("airframe_height_m", 0.4)
+        self.declare_parameter("passage_safety_margin_m", 0.05)
+        self.declare_parameter("body_center_x_in_camera_m", 0.0)
+        self.declare_parameter("body_center_y_in_camera_m", 0.0)
         self.declare_parameter("max_aspect_ratio_log_error", 0.35)
         self.declare_parameter("min_outer_opening_scale", 0.0)
         self.declare_parameter("min_facing_normal_z", 0.50)
@@ -63,6 +80,19 @@ class SquareGateDetectorNode(Node):
         )
         if self._expected_center_height_m <= 0.0:
             raise ValueError("expected_center_height_m must be positive")
+        self._passage_envelope = PassageEnvelope(
+            opening_width_m=self._expected_opening_width_m,
+            opening_height_m=self._expected_opening_height_m,
+            airframe_width_m=float(self.get_parameter("airframe_width_m").value),
+            airframe_height_m=float(self.get_parameter("airframe_height_m").value),
+            safety_margin_m=float(
+                self.get_parameter("passage_safety_margin_m").value
+            ),
+        )
+        self._body_center_xy = (
+            float(self.get_parameter("body_center_x_in_camera_m").value),
+            float(self.get_parameter("body_center_y_in_camera_m").value),
+        )
         self._config = DetectorConfig(
             min_depth_m=float(self.get_parameter("min_depth_m").value),
             max_depth_m=float(self.get_parameter("max_depth_m").value),
@@ -109,6 +139,26 @@ class SquareGateDetectorNode(Node):
             str(self.get_parameter("valid_topic").value),
             10,
         )
+        self._guidance_error_publisher = self.create_publisher(
+            Vector3Stamped,
+            str(self.get_parameter("guidance_error_topic").value),
+            10,
+        )
+        self._safe_half_clearance_publisher = self.create_publisher(
+            Vector3Stamped,
+            str(self.get_parameter("safe_half_clearance_topic").value),
+            10,
+        )
+        self._geometry_passable_publisher = self.create_publisher(
+            Bool,
+            str(self.get_parameter("geometry_passable_topic").value),
+            10,
+        )
+        self._centered_publisher = self.create_publisher(
+            Bool,
+            str(self.get_parameter("centered_topic").value),
+            10,
+        )
         self.create_subscription(
             CameraInfo,
             str(self.get_parameter("camera_info_topic").value),
@@ -126,7 +176,9 @@ class SquareGateDetectorNode(Node):
             f"{self._expected_opening_width_m:.2f} x "
             f"{self._expected_opening_height_m:.2f} m; nominal world height "
             f"{self._expected_center_height_m:.2f} m; publishing poses on "
-            f"{pose_topic}"
+            f"{pose_topic}; safe center window +/-"
+            f"{self._passage_envelope.safe_half_width_m:.2f} x +/-"
+            f"{self._passage_envelope.safe_half_height_m:.2f} m"
         )
 
     def _camera_info_callback(self, message: CameraInfo) -> None:
@@ -166,7 +218,21 @@ class SquareGateDetectorNode(Node):
         valid = Bool()
         valid.data = bool(detections)
         self._valid_publisher.publish(valid)
+
+        geometry_passable = Bool()
+        geometry_passable.data = self._passage_envelope.is_passable
+        self._geometry_passable_publisher.publish(geometry_passable)
+
+        safe_half_clearance = Vector3Stamped()
+        safe_half_clearance.header = message.header
+        safe_half_clearance.vector.x = self._passage_envelope.safe_half_width_m
+        safe_half_clearance.vector.y = self._passage_envelope.safe_half_height_m
+        self._safe_half_clearance_publisher.publish(safe_half_clearance)
+
+        centered = Bool()
+        centered.data = False
         if not detections:
+            self._centered_publisher.publish(centered)
             return
 
         estimate = detections[0].estimate
@@ -190,6 +256,21 @@ class SquareGateDetectorNode(Node):
         opening_size.vector.x = self._expected_opening_width_m
         opening_size.vector.y = self._expected_opening_height_m
         self._opening_size_publisher.publish(opening_size)
+
+        guidance = evaluate_guidance(
+            tuple(estimate.center.tolist()),
+            self._body_center_xy,
+            self._passage_envelope,
+        )
+        guidance_error = Vector3Stamped()
+        guidance_error.header = pose.header
+        guidance_error.vector.x = guidance.horizontal_error_m
+        guidance_error.vector.y = guidance.vertical_error_m
+        guidance_error.vector.z = guidance.forward_distance_m
+        self._guidance_error_publisher.publish(guidance_error)
+
+        centered.data = guidance.centered
+        self._centered_publisher.publish(centered)
 
         confidence = Float32()
         confidence.data = max(0.0, min(1.0, estimate.frame_score))

@@ -1,6 +1,6 @@
 import pytest
 
-from racing_perception.gate_guidance import PassageEnvelope
+from racing_perception.gate_guidance import PassageEnvelope, evaluate_guidance
 
 
 def test_passage_envelope_reserves_airframe_and_safety_margin() -> None:
@@ -30,6 +30,29 @@ def test_passage_envelope_rejects_opening_without_reserved_clearance() -> None:
 
     assert not envelope.is_passable
     assert not envelope.contains_center_error(0.0, 0.0)
+
+
+def test_guidance_error_accounts_for_body_center_offset_in_camera_frame() -> None:
+    envelope = PassageEnvelope(1.2, 0.7, 0.4, 0.4, 0.05)
+
+    guidance = evaluate_guidance(
+        gate_center_xyz=(0.12, -0.03, 1.8),
+        body_center_xy=(0.02, 0.01),
+        envelope=envelope,
+    )
+
+    assert guidance.horizontal_error_m == pytest.approx(0.10)
+    assert guidance.vertical_error_m == pytest.approx(-0.04)
+    assert guidance.forward_distance_m == pytest.approx(1.8)
+    assert guidance.centered
+
+
+def test_guidance_is_not_centered_outside_tight_vertical_window() -> None:
+    envelope = PassageEnvelope(1.2, 0.7, 0.4, 0.4, 0.05)
+
+    guidance = evaluate_guidance((0.0, 0.11, 1.0), (0.0, 0.0), envelope)
+
+    assert not guidance.centered
 
 
 @pytest.mark.parametrize(
