@@ -119,9 +119,12 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
     case MissionState::Hover:
       if (now_s - phase_started_s_ >= config_.hover_duration_s) {
         if (config_.enable_gate_alignment) {
-          alignment_target_x_ = telemetry.x;
-          alignment_target_y_ = telemetry.y;
-          alignment_target_z_ = telemetry.z;
+          alignment_anchor_x_ = telemetry.x;
+          alignment_anchor_y_ = telemetry.y;
+          alignment_anchor_z_ = telemetry.z;
+          alignment_target_x_ = alignment_anchor_x_;
+          alignment_target_y_ = alignment_anchor_y_;
+          alignment_target_z_ = alignment_anchor_z_;
           alignment_centered_ = false;
           transition(MissionState::GateAlign, now_s);
         } else {
@@ -139,9 +142,11 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
           config_.alignment_gain * telemetry.gate_vertical_error_m,
           -config_.max_alignment_vertical_step_m,
           config_.max_alignment_vertical_step_m);
-        alignment_target_x_ = telemetry.x - std::sin(home_heading_) * horizontal_step;
-        alignment_target_y_ = telemetry.y + std::cos(home_heading_) * horizontal_step;
-        alignment_target_z_ = telemetry.z + vertical_step;
+        alignment_target_x_ =
+          alignment_anchor_x_ - std::sin(home_heading_) * horizontal_step;
+        alignment_target_y_ =
+          alignment_anchor_y_ + std::cos(home_heading_) * horizontal_step;
+        alignment_target_z_ = alignment_anchor_z_ + vertical_step;
 
         if (telemetry.gate_centered) {
           if (!alignment_centered_) {

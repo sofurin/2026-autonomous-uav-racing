@@ -375,6 +375,43 @@ TEST(MissionController, GateAlignmentMovesOnlyRightAndVerticalInNed)
   EXPECT_NEAR(output.target_z, -0.85, 1e-6);
 }
 
+TEST(MissionController, GateAlignmentDoesNotAccumulateRepeatedGuidanceFromCurrentPosition)
+{
+  MissionConfig config{};
+  config.allow_mission_start = true;
+  config.allow_arming_command = true;
+  config.warmup_duration_s = 0.0;
+  config.hover_duration_s = 0.0;
+  config.enable_gate_alignment = true;
+  config.preflight_stable_s = 0.0;
+  config.alignment_gain = 1.0;
+  config.max_alignment_horizontal_step_m = 0.25;
+  config.max_alignment_vertical_step_m = 0.10;
+  MissionController mission{config};
+  auto telemetry = valid_telemetry();
+  telemetry.x = 4.0;
+  telemetry.y = -3.0;
+  telemetry.z = 0.2;
+  telemetry.heading = M_PI_2;
+
+  advance_gate_alignment_to_align(mission, telemetry);
+
+  telemetry.gate_guidance_valid = true;
+  telemetry.gate_guidance_age_s = 0.0;
+  telemetry.gate_horizontal_error_m = 0.25;
+  telemetry.gate_vertical_error_m = -0.10;
+  const auto first = mission.update(0.6, telemetry);
+
+  telemetry.x = first.target_x;
+  telemetry.y = first.target_y;
+  telemetry.z = first.target_z;
+  const auto repeated = mission.update(0.7, telemetry);
+
+  EXPECT_NEAR(repeated.target_x, first.target_x, 1e-6);
+  EXPECT_NEAR(repeated.target_y, first.target_y, 1e-6);
+  EXPECT_NEAR(repeated.target_z, first.target_z, 1e-6);
+}
+
 TEST(MissionController, GateAlignmentHoldsLastTargetWhenGuidanceIsInvalid)
 {
   MissionConfig config{};

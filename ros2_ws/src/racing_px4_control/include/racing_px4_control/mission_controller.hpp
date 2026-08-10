@@ -129,6 +129,9 @@ private:
   double preflight_anchor_x_{0.0};
   double preflight_anchor_y_{0.0};
   double preflight_anchor_z_{0.0};
+  double alignment_anchor_x_{0.0};
+  double alignment_anchor_y_{0.0};
+  double alignment_anchor_z_{0.0};
   double alignment_target_x_{0.0};
   double alignment_target_y_{0.0};
   double alignment_target_z_{0.0};
