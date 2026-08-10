@@ -95,3 +95,14 @@ class GateAlignmentLaunchContractTest(unittest.TestCase):
             "camera_info_topic: /camera/realsense2_camera/depth/camera_info",
             detector,
         )
+
+    def test_gate_alignment_records_a_long_diagnostic_bag_by_default(self) -> None:
+        source = (LAUNCH_DIR / "gate_alignment.launch.py").read_text(encoding="utf-8")
+
+        self.assertIn('DeclareLaunchArgument("record_bag", default_value="true")', source)
+        self.assertIn('default_value="/root/docker_ws/uav/bags"', source)
+        self.assertIn('"/ov_msckf/odomimu"', source)
+        self.assertIn('"/fmu/out/vehicle_local_position_v1"', source)
+        self.assertIn('"/perception/square_gate/guidance_error"', source)
+        self.assertIn('"/offboard_mission/state"', source)
+        self.assertIn('strftime("gate_alignment_%Y%m%d_%H%M%S")', source)

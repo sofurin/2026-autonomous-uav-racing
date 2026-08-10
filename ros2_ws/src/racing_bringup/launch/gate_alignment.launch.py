@@ -1,12 +1,71 @@
 """Bring up the manual-start, align-only square-gate flight test."""
 
+from datetime import datetime
 from pathlib import Path
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription, LogInfo
+from launch.actions import (
+    DeclareLaunchArgument,
+    ExecuteProcess,
+    IncludeLaunchDescription,
+    LogInfo,
+    OpaqueFunction,
+)
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import EnvironmentVariable, LaunchConfiguration
+
+
+def _start_bag(context):
+    enabled = LaunchConfiguration("record_bag").perform(context).lower()
+    if enabled in {"false", "0", "off", "no"}:
+        return []
+    if enabled not in {"true", "1", "on", "yes"}:
+        raise RuntimeError("record_bag must be true or false")
+
+    output_dir = Path(LaunchConfiguration("bag_output_dir").perform(context))
+    output_dir.mkdir(parents=True, exist_ok=True)
+    bag_name = datetime.now().strftime("gate_alignment_%Y%m%d_%H%M%S")
+    topics = [
+        "/px4/imu",
+        "/ov_msckf/odomimu",
+        "/ov_msckf/poseimu",
+        "/uav/vio_sanity_ok",
+        "/fmu/out/vehicle_status_v1",
+        "/fmu/out/vehicle_local_position_v1",
+        "/fmu/out/vehicle_land_detected",
+        "/fmu/out/estimator_status_flags",
+        "/fmu/out/failsafe_flags",
+        "/fmu/out/vehicle_command_ack",
+        "/fmu/in/vehicle_visual_odometry",
+        "/fmu/in/trajectory_setpoint",
+        "/fmu/in/offboard_control_mode",
+        "/fmu/in/vehicle_command",
+        "/perception/square_gate/pose",
+        "/perception/square_gate/valid",
+        "/perception/square_gate/confidence",
+        "/perception/square_gate/guidance_error",
+        "/perception/square_gate/guidance_valid",
+        "/perception/square_gate/centered",
+        "/offboard_mission/state",
+        "/camera/realsense2_camera/depth/camera_info",
+        "/camera/realsense2_camera/infra1/image_rect_raw/compressed",
+        "/camera/realsense2_camera/infra2/image_rect_raw/compressed",
+        "/rosout",
+    ]
+    return [
+        ExecuteProcess(
+            cmd=[
+                "ros2",
+                "bag",
+                "record",
+                "--output",
+                str(output_dir / bag_name),
+                *topics,
+            ],
+            output="screen",
+        )
+    ]
 
 
 def generate_launch_description():
@@ -31,6 +90,11 @@ def generate_launch_description():
             ),
             DeclareLaunchArgument("start_rviz", default_value="false"),
             DeclareLaunchArgument("xrce_agent_port", default_value="8888"),
+            DeclareLaunchArgument("record_bag", default_value="true"),
+            DeclareLaunchArgument(
+                "bag_output_dir", default_value="/root/docker_ws/uav/bags"
+            ),
+            OpaqueFunction(function=_start_bag),
             IncludeLaunchDescription(
                 PythonLaunchDescriptionSource(
                     str(bringup_share / "launch" / "hardware.launch.py")
