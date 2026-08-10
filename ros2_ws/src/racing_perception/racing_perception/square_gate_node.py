@@ -11,6 +11,7 @@ from std_msgs.msg import Bool, Float32
 
 from .depth_geometry import CameraIntrinsics
 from .gate_guidance import PassageEnvelope, evaluate_guidance
+from .gate_tracker import GateCenterTracker, TrackerConfig
 from .ros_helpers import depth_buffer_to_array, normal_to_quaternion
 from .square_gate_detector import DetectorConfig, detect_square_gates
 
@@ -38,6 +39,9 @@ class SquareGateDetectorNode(Node):
             "geometry_passable_topic", "/perception/square_gate/geometry_passable"
         )
         self.declare_parameter("centered_topic", "/perception/square_gate/centered")
+        self.declare_parameter(
+            "guidance_valid_topic", "/perception/square_gate/guidance_valid"
+        )
         self.declare_parameter("processing_rate_hz", 5.0)
         self.declare_parameter("min_depth_m", 0.5)
         self.declare_parameter("max_depth_m", 3.0)
@@ -57,6 +61,10 @@ class SquareGateDetectorNode(Node):
         self.declare_parameter("passage_safety_margin_m", 0.05)
         self.declare_parameter("body_center_x_in_camera_m", 0.0)
         self.declare_parameter("body_center_y_in_camera_m", 0.0)
+        self.declare_parameter("tracker_smoothing_alpha", 0.35)
+        self.declare_parameter("tracker_max_center_jump_m", 0.45)
+        self.declare_parameter("tracker_min_confirmations", 3)
+        self.declare_parameter("tracker_timeout_s", 0.7)
         self.declare_parameter("max_aspect_ratio_log_error", 0.35)
         self.declare_parameter("min_outer_opening_scale", 0.0)
         self.declare_parameter("min_facing_normal_z", 0.50)
@@ -92,6 +100,20 @@ class SquareGateDetectorNode(Node):
         self._body_center_xy = (
             float(self.get_parameter("body_center_x_in_camera_m").value),
             float(self.get_parameter("body_center_y_in_camera_m").value),
+        )
+        self._tracker = GateCenterTracker(
+            TrackerConfig(
+                smoothing_alpha=float(
+                    self.get_parameter("tracker_smoothing_alpha").value
+                ),
+                max_center_jump_m=float(
+                    self.get_parameter("tracker_max_center_jump_m").value
+                ),
+                min_confirmations=int(
+                    self.get_parameter("tracker_min_confirmations").value
+                ),
+                timeout_s=float(self.get_parameter("tracker_timeout_s").value),
+            )
         )
         self._config = DetectorConfig(
             min_depth_m=float(self.get_parameter("min_depth_m").value),
@@ -159,6 +181,11 @@ class SquareGateDetectorNode(Node):
             str(self.get_parameter("centered_topic").value),
             10,
         )
+        self._guidance_valid_publisher = self.create_publisher(
+            Bool,
+            str(self.get_parameter("guidance_valid_topic").value),
+            10,
+        )
         self.create_subscription(
             CameraInfo,
             str(self.get_parameter("camera_info_topic").value),
@@ -194,6 +221,7 @@ class SquareGateDetectorNode(Node):
         if self._intrinsics is None:
             return
         stamp_ns = message.header.stamp.sec * 1_000_000_000 + message.header.stamp.nanosec
+        stamp_s = stamp_ns / 1_000_000_000.0
         if self._last_processed_ns is not None and stamp_ns - self._last_processed_ns < self._period_ns:
             return
         self._last_processed_ns = stamp_ns
@@ -231,8 +259,12 @@ class SquareGateDetectorNode(Node):
 
         centered = Bool()
         centered.data = False
+        guidance_valid = Bool()
+        guidance_valid.data = False
         if not detections:
+            self._tracker.miss(stamp_s)
             self._centered_publisher.publish(centered)
+            self._guidance_valid_publisher.publish(guidance_valid)
             return
 
         estimate = detections[0].estimate
@@ -257,8 +289,18 @@ class SquareGateDetectorNode(Node):
         opening_size.vector.y = self._expected_opening_height_m
         self._opening_size_publisher.publish(opening_size)
 
+        confidence = Float32()
+        confidence.data = max(0.0, min(1.0, estimate.frame_score))
+        self._confidence_publisher.publish(confidence)
+
+        track = self._tracker.update(estimate.center, stamp_s)
+        if not track.confirmed:
+            self._centered_publisher.publish(centered)
+            self._guidance_valid_publisher.publish(guidance_valid)
+            return
+
         guidance = evaluate_guidance(
-            tuple(estimate.center.tolist()),
+            tuple(track.center.tolist()),
             self._body_center_xy,
             self._passage_envelope,
         )
@@ -269,12 +311,10 @@ class SquareGateDetectorNode(Node):
         guidance_error.vector.z = guidance.forward_distance_m
         self._guidance_error_publisher.publish(guidance_error)
 
+        guidance_valid.data = True
+        self._guidance_valid_publisher.publish(guidance_valid)
         centered.data = guidance.centered
         self._centered_publisher.publish(centered)
-
-        confidence = Float32()
-        confidence.data = max(0.0, min(1.0, estimate.frame_score))
-        self._confidence_publisher.publish(confidence)
 
 
 def main(args=None) -> None:

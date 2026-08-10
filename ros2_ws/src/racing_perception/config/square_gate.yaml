@@ -20,6 +20,10 @@ square_gate_detector:
     # Body-center position expressed in the D435 optical frame.
     body_center_x_in_camera_m: 0.0
     body_center_y_in_camera_m: 0.0
+    tracker_smoothing_alpha: 0.35
+    tracker_max_center_jump_m: 0.45
+    tracker_min_confirmations: 3
+    tracker_timeout_s: 0.7
     # Hand measurements are approximate: use size/aspect as a soft prior only.
     max_aspect_ratio_log_error: 0.35
     min_outer_opening_scale: 0.0
