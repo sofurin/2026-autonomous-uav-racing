@@ -46,6 +46,7 @@ public:
     config.max_horizontal_distance_m =
       declare_parameter("max_horizontal_distance_m", 3.0);
     config.enable_gate_alignment = declare_parameter("enable_gate_alignment", false);
+    config.enable_gate_crossing = declare_parameter("enable_gate_crossing", false);
     config.gate_guidance_timeout_s = declare_parameter("gate_guidance_timeout_s", 0.5);
     config.alignment_gain = declare_parameter("alignment_gain", 0.7);
     config.max_alignment_horizontal_step_m = declare_parameter(
@@ -53,6 +54,8 @@ public:
     config.max_alignment_vertical_step_m = declare_parameter(
       "max_alignment_vertical_step_m", 0.35);
     config.alignment_hold_s = declare_parameter("alignment_hold_s", 2.0);
+    config.gate_cross_clearance_m = declare_parameter("gate_cross_clearance_m", 0.50);
+    config.gate_cross_max_distance_m = declare_parameter("gate_cross_max_distance_m", 2.20);
     config.planned_descent_rate_m_s = declare_parameter("planned_descent_rate_m_s", 0.15);
     config.land_handoff_height_m = declare_parameter("land_handoff_height_m", 0.10);
     auto_start_ = declare_parameter("auto_start", false);
@@ -130,12 +133,15 @@ public:
     gate_guidance_sub_ = create_subscription<geometry_msgs::msg::Vector3Stamped>(
       gate_guidance_topic, 10,
       [this](const geometry_msgs::msg::Vector3Stamped::SharedPtr msg) {
-        if (!std::isfinite(msg->vector.x) || !std::isfinite(msg->vector.y)) {
+        if (!std::isfinite(msg->vector.x) || !std::isfinite(msg->vector.y) ||
+          !std::isfinite(msg->vector.z) || msg->vector.z < 0.0)
+        {
           telemetry_.gate_guidance_valid = false;
           return;
         }
         telemetry_.gate_horizontal_error_m = msg->vector.x;
         telemetry_.gate_vertical_error_m = msg->vector.y;
+        telemetry_.gate_forward_distance_m = msg->vector.z;
         last_gate_guidance_rx_ = now();
         gate_guidance_received_ = true;
       });

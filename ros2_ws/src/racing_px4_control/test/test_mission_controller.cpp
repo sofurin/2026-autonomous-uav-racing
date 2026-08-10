@@ -396,6 +396,44 @@ TEST(MissionController, GateAlignmentAllowsFlightBagVerticalCorrection)
   EXPECT_NEAR(output.target_z, -1.2646, 1e-6);
 }
 
+TEST(MissionController, GateAlignmentConvergesAsMeasuredErrorShrinks)
+{
+  MissionConfig config{};
+  config.allow_mission_start = true;
+  config.allow_arming_command = true;
+  config.warmup_duration_s = 0.0;
+  config.hover_duration_s = 0.0;
+  config.enable_gate_alignment = true;
+  config.preflight_stable_s = 0.0;
+  config.alignment_gain = 1.0;
+  config.max_alignment_horizontal_step_m = 0.25;
+  config.max_alignment_vertical_step_m = 0.45;
+  MissionController mission{config};
+  auto telemetry = valid_telemetry();
+  telemetry.x = 4.0;
+  telemetry.y = -3.0;
+  telemetry.z = 0.2;
+  telemetry.heading = M_PI_2;
+
+  advance_gate_alignment_to_align(mission, telemetry);
+
+  telemetry.gate_guidance_valid = true;
+  telemetry.gate_guidance_age_s = 0.0;
+  telemetry.gate_horizontal_error_m = 0.20;
+  telemetry.gate_vertical_error_m = -0.30;
+  const auto first = mission.update(0.6, telemetry);
+
+  telemetry.x = 3.90;
+  telemetry.z = -0.95;
+  telemetry.gate_horizontal_error_m = 0.10;
+  telemetry.gate_vertical_error_m = -0.15;
+  const auto converging = mission.update(0.7, telemetry);
+
+  EXPECT_NEAR(converging.target_x, first.target_x, 1e-6);
+  EXPECT_NEAR(converging.target_y, first.target_y, 1e-6);
+  EXPECT_NEAR(converging.target_z, first.target_z, 1e-6);
+}
+
 TEST(MissionController, GateAlignmentTargetStaysInsideAltitudeBoundary)
 {
   MissionConfig config{};
@@ -614,5 +652,49 @@ TEST(MissionController, GateAlignmentSoftDescendsBeforeRequestingLand)
 
   EXPECT_EQ(mission.state(), MissionState::Landing);
   EXPECT_TRUE(output.request_land);
+}
+
+TEST(MissionController, GateAlignmentCrossesUsingMeasuredDistanceBeforeDescending)
+{
+  MissionConfig config{};
+  config.allow_mission_start = true;
+  config.allow_arming_command = true;
+  config.warmup_duration_s = 0.0;
+  config.hover_duration_s = 0.0;
+  config.enable_gate_alignment = true;
+  config.enable_gate_crossing = true;
+  config.preflight_stable_s = 0.0;
+  config.alignment_hold_s = 1.0;
+  config.gate_cross_clearance_m = 0.50;
+  config.gate_cross_max_distance_m = 2.20;
+  MissionController mission{config};
+  auto telemetry = valid_telemetry();
+
+  advance_gate_alignment_to_align(mission, telemetry);
+  telemetry.gate_guidance_valid = true;
+  telemetry.gate_guidance_age_s = 0.0;
+  telemetry.gate_forward_distance_m = 1.55;
+  telemetry.gate_centered = true;
+  mission.update(0.6, telemetry);
+
+  const auto crossing = mission.update(1.7, telemetry);
+
+  EXPECT_EQ(mission.state(), MissionState::GateCross);
+  EXPECT_TRUE(crossing.publish_setpoint);
+  EXPECT_NEAR(crossing.target_x, 2.05, 1e-6);
+  EXPECT_NEAR(crossing.target_y, 0.0, 1e-6);
+  EXPECT_NEAR(crossing.target_z, -1.0, 1e-6);
+  EXPECT_FALSE(crossing.request_land);
+
+  telemetry.x = crossing.target_x;
+  telemetry.y = crossing.target_y;
+  telemetry.z = crossing.target_z;
+  const auto after_crossing = mission.update(2.0, telemetry);
+
+  EXPECT_EQ(mission.state(), MissionState::SoftDescent);
+  EXPECT_TRUE(after_crossing.publish_setpoint);
+  EXPECT_NEAR(after_crossing.target_x, crossing.target_x, 1e-6);
+  EXPECT_NEAR(after_crossing.target_y, crossing.target_y, 1e-6);
+  EXPECT_NEAR(after_crossing.target_z, crossing.target_z, 1e-6);
 }
 }  // namespace

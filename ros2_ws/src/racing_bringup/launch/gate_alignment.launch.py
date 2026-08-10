@@ -1,4 +1,4 @@
-"""Bring up the manual-start, align-only square-gate flight test."""
+"""Bring up the manual-start square-gate alignment and crossing flight test."""
 
 from datetime import datetime
 from pathlib import Path
@@ -128,8 +128,9 @@ def generate_launch_description():
                     "planned_descent_rate_m_s": "0.15",
                     "land_handoff_height_m": "0.10",
                     "enable_gate_alignment": "true",
-                    "max_altitude_m": "1.5",
-                    "max_horizontal_distance_m": "1.5",
+                    "enable_gate_crossing": "true",
+                    "max_altitude_m": "1.6",
+                    "max_horizontal_distance_m": "2.5",
                     "prediction_error_consecutive_samples": "3",
                 }.items(),
             ),
@@ -137,7 +138,7 @@ def generate_launch_description():
             LogInfo(
                 msg=(
                     "Gate-alignment test ready: manual start and RC arming only; "
-                    "aligns to the detected gate, then lands without crossing."
+                    "aligns to the detected gate, crosses it, then lands."
                 )
             ),
         ]

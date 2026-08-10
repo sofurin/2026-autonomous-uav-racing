@@ -134,20 +134,26 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
       break;
     case MissionState::GateAlign:
       if (gate_guidance_is_fresh(telemetry)) {
-        const double horizontal_step = std::clamp(
+        const double right_x = -std::sin(home_heading_);
+        const double right_y = std::cos(home_heading_);
+        const double current_horizontal_offset =
+          (telemetry.x - alignment_anchor_x_) * right_x +
+          (telemetry.y - alignment_anchor_y_) * right_y;
+        const double horizontal_offset = std::clamp(
+          current_horizontal_offset +
           config_.alignment_gain * telemetry.gate_horizontal_error_m,
           -config_.max_alignment_horizontal_step_m,
           config_.max_alignment_horizontal_step_m);
-        const double vertical_step = std::clamp(
+        const double current_vertical_offset = telemetry.z - alignment_anchor_z_;
+        const double vertical_offset = std::clamp(
+          current_vertical_offset +
           config_.alignment_gain * telemetry.gate_vertical_error_m,
           -config_.max_alignment_vertical_step_m,
           config_.max_alignment_vertical_step_m);
-        alignment_target_x_ =
-          alignment_anchor_x_ - std::sin(home_heading_) * horizontal_step;
-        alignment_target_y_ =
-          alignment_anchor_y_ + std::cos(home_heading_) * horizontal_step;
+        alignment_target_x_ = alignment_anchor_x_ + right_x * horizontal_offset;
+        alignment_target_y_ = alignment_anchor_y_ + right_y * horizontal_offset;
         alignment_target_z_ = std::clamp(
-          alignment_anchor_z_ + vertical_step,
+          alignment_anchor_z_ + vertical_offset,
           home_z_ - config_.max_altitude_m,
           home_z_ + 0.5);
 
@@ -156,13 +162,26 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
             alignment_centered_ = true;
             alignment_centered_since_s_ = now_s;
           } else if (now_s - alignment_centered_since_s_ >= config_.alignment_hold_s) {
-            soft_descent_x_ = alignment_target_x_;
-            soft_descent_y_ = alignment_target_y_;
-            soft_descent_start_z_ = alignment_target_z_;
-            soft_descent_target_z_ = soft_descent_start_z_;
-            soft_descent_handoff_z_ =
-              home_z_ - std::max(0.0, config_.land_handoff_height_m);
-            transition(MissionState::SoftDescent, now_s);
+            if (config_.enable_gate_crossing) {
+              const double clearance = std::max(0.0, config_.gate_cross_clearance_m);
+              const double maximum = std::max(clearance, config_.gate_cross_max_distance_m);
+              const double cross_distance = std::clamp(
+                telemetry.gate_forward_distance_m + clearance, clearance, maximum);
+              gate_cross_target_x_ =
+                alignment_target_x_ + cross_distance * std::cos(home_heading_);
+              gate_cross_target_y_ =
+                alignment_target_y_ + cross_distance * std::sin(home_heading_);
+              gate_cross_target_z_ = alignment_target_z_;
+              transition(MissionState::GateCross, now_s);
+            } else {
+              soft_descent_x_ = alignment_target_x_;
+              soft_descent_y_ = alignment_target_y_;
+              soft_descent_start_z_ = alignment_target_z_;
+              soft_descent_target_z_ = soft_descent_start_z_;
+              soft_descent_handoff_z_ =
+                home_z_ - std::max(0.0, config_.land_handoff_height_m);
+              transition(MissionState::SoftDescent, now_s);
+            }
           }
         } else {
           alignment_centered_ = false;
@@ -172,6 +191,18 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
         telemetry.gate_guidance_age_s > config_.gate_guidance_timeout_s)
       {
         alignment_centered_ = false;
+      }
+      break;
+    case MissionState::GateCross:
+      if (target_reached(
+          telemetry, gate_cross_target_x_, gate_cross_target_y_, gate_cross_target_z_))
+      {
+        soft_descent_x_ = gate_cross_target_x_;
+        soft_descent_y_ = gate_cross_target_y_;
+        soft_descent_start_z_ = gate_cross_target_z_;
+        soft_descent_target_z_ = soft_descent_start_z_;
+        soft_descent_handoff_z_ = home_z_ - std::max(0.0, config_.land_handoff_height_m);
+        transition(MissionState::SoftDescent, now_s);
       }
       break;
     case MissionState::SoftDescent:
@@ -248,6 +279,7 @@ const char * MissionController::state_name(const MissionState state)
     case MissionState::Takeoff: return "takeoff";
     case MissionState::Hover: return "hover";
     case MissionState::GateAlign: return "gate_align";
+    case MissionState::GateCross: return "gate_cross";
     case MissionState::SoftDescent: return "soft_descent";
     case MissionState::Forward: return "forward";
     case MissionState::Return: return "return";
@@ -293,7 +325,9 @@ bool MissionController::gate_guidance_is_fresh(const Telemetry & telemetry) cons
   return telemetry.gate_guidance_valid && telemetry.gate_guidance_age_s >= 0.0 &&
          telemetry.gate_guidance_age_s <= config_.gate_guidance_timeout_s &&
          std::isfinite(telemetry.gate_horizontal_error_m) &&
-         std::isfinite(telemetry.gate_vertical_error_m);
+         std::isfinite(telemetry.gate_vertical_error_m) &&
+         std::isfinite(telemetry.gate_forward_distance_m) &&
+         telemetry.gate_forward_distance_m >= 0.0;
 }
 
 bool MissionController::phase_timed_out(const double now_s) const
@@ -305,7 +339,8 @@ bool MissionController::state_requires_offboard() const
 {
   return state_ == MissionState::Takeoff || state_ == MissionState::Hover ||
          state_ == MissionState::GateAlign || state_ == MissionState::Forward ||
-         state_ == MissionState::Return || state_ == MissionState::SoftDescent;
+         state_ == MissionState::GateCross || state_ == MissionState::Return ||
+         state_ == MissionState::SoftDescent;
 }
 
 bool MissionController::gate_preflight_is_healthy(const Telemetry & telemetry) const
@@ -374,6 +409,12 @@ MissionOutput MissionController::output_for_state() const
       output.target_x = alignment_target_x_;
       output.target_y = alignment_target_y_;
       output.target_z = alignment_target_z_;
+      break;
+    case MissionState::GateCross:
+      output.publish_setpoint = true;
+      output.target_x = gate_cross_target_x_;
+      output.target_y = gate_cross_target_y_;
+      output.target_z = gate_cross_target_z_;
       break;
     case MissionState::SoftDescent:
       output.publish_setpoint = true;

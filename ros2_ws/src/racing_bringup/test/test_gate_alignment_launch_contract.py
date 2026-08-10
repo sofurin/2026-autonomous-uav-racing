@@ -15,19 +15,24 @@ class GateAlignmentLaunchContractTest(unittest.TestCase):
             source,
         )
         self.assertIn('"enable_gate_alignment": enable_gate_alignment', source)
+        self.assertIn(
+            'DeclareLaunchArgument("enable_gate_crossing", default_value="false")',
+            source,
+        )
+        self.assertIn('"enable_gate_crossing": enable_gate_crossing', source)
 
-    def test_gate_alignment_launch_is_manual_and_never_commands_forward_phase(
+    def test_gate_alignment_launch_is_manual_and_enables_measured_gate_crossing(
         self,
     ) -> None:
         source = (LAUNCH_DIR / "gate_alignment.launch.py").read_text(encoding="utf-8")
 
         self.assertIn('"enable_gate_alignment": "true"', source)
+        self.assertIn('"enable_gate_crossing": "true"', source)
         self.assertIn('"auto_start": "false"', source)
         self.assertIn('"allow_arming_command": "false"', source)
         self.assertIn('"forward_distance_m": "0.0"', source)
-        self.assertIn(
-            "aligns to the detected gate, then lands without crossing", source
-        )
+        self.assertIn('"max_horizontal_distance_m": "2.5"', source)
+        self.assertIn("aligns to the detected gate, crosses it, then lands", source)
 
     def test_hardware_uses_proven_visual_odometry_output_rate(self) -> None:
         source = (LAUNCH_DIR / "hardware.launch.py").read_text(encoding="utf-8")
