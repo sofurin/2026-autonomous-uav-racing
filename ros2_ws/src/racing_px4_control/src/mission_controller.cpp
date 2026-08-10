@@ -153,13 +153,30 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
             alignment_centered_ = true;
             alignment_centered_since_s_ = now_s;
           } else if (now_s - alignment_centered_since_s_ >= config_.alignment_hold_s) {
-            transition(MissionState::Landing, now_s);
+            soft_descent_x_ = alignment_target_x_;
+            soft_descent_y_ = alignment_target_y_;
+            soft_descent_start_z_ = alignment_target_z_;
+            soft_descent_target_z_ = soft_descent_start_z_;
+            soft_descent_handoff_z_ =
+              home_z_ - std::max(0.0, config_.land_handoff_height_m);
+            transition(MissionState::SoftDescent, now_s);
           }
         } else {
           alignment_centered_ = false;
         }
       } else {
         alignment_centered_ = false;
+      }
+      break;
+    case MissionState::SoftDescent:
+      soft_descent_target_z_ = std::min(
+        soft_descent_start_z_ +
+        std::max(0.01, config_.planned_descent_rate_m_s) * (now_s - phase_started_s_),
+        soft_descent_handoff_z_);
+      if (soft_descent_target_z_ >= soft_descent_handoff_z_ &&
+        telemetry.z >= soft_descent_handoff_z_ - 0.05)
+      {
+        transition(MissionState::Landing, now_s);
       }
       break;
     case MissionState::Forward:
@@ -225,6 +242,7 @@ const char * MissionController::state_name(const MissionState state)
     case MissionState::Takeoff: return "takeoff";
     case MissionState::Hover: return "hover";
     case MissionState::GateAlign: return "gate_align";
+    case MissionState::SoftDescent: return "soft_descent";
     case MissionState::Forward: return "forward";
     case MissionState::Return: return "return";
     case MissionState::Landing: return "landing";
@@ -281,7 +299,7 @@ bool MissionController::state_requires_offboard() const
 {
   return state_ == MissionState::Takeoff || state_ == MissionState::Hover ||
          state_ == MissionState::GateAlign || state_ == MissionState::Forward ||
-         state_ == MissionState::Return;
+         state_ == MissionState::Return || state_ == MissionState::SoftDescent;
 }
 
 bool MissionController::gate_preflight_is_healthy(const Telemetry & telemetry) const
@@ -350,6 +368,12 @@ MissionOutput MissionController::output_for_state() const
       output.target_x = alignment_target_x_;
       output.target_y = alignment_target_y_;
       output.target_z = alignment_target_z_;
+      break;
+    case MissionState::SoftDescent:
+      output.publish_setpoint = true;
+      output.target_x = soft_descent_x_;
+      output.target_y = soft_descent_y_;
+      output.target_z = soft_descent_target_z_;
       break;
     case MissionState::Forward:
       output.publish_setpoint = true;

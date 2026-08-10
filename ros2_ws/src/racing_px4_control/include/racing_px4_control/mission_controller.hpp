@@ -15,6 +15,7 @@ enum class MissionState
   Takeoff,
   Hover,
   GateAlign,
+  SoftDescent,
   Forward,
   Return,
   Landing,
@@ -45,6 +46,8 @@ struct MissionConfig
   double max_alignment_horizontal_step_m{0.25};
   double max_alignment_vertical_step_m{0.10};
   double alignment_hold_s{2.0};
+  double planned_descent_rate_m_s{0.15};
+  double land_handoff_height_m{0.10};
 };
 
 struct Telemetry
@@ -137,6 +140,11 @@ private:
   double alignment_target_z_{0.0};
   bool alignment_centered_{false};
   double alignment_centered_since_s_{0.0};
+  double soft_descent_x_{0.0};
+  double soft_descent_y_{0.0};
+  double soft_descent_start_z_{0.0};
+  double soft_descent_target_z_{0.0};
+  double soft_descent_handoff_z_{0.0};
 };
 
 }  // namespace racing_px4_control

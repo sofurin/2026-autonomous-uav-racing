@@ -53,6 +53,8 @@ public:
     config.max_alignment_vertical_step_m = declare_parameter(
       "max_alignment_vertical_step_m", 0.10);
     config.alignment_hold_s = declare_parameter("alignment_hold_s", 2.0);
+    config.planned_descent_rate_m_s = declare_parameter("planned_descent_rate_m_s", 0.15);
+    config.land_handoff_height_m = declare_parameter("land_handoff_height_m", 0.10);
     auto_start_ = declare_parameter("auto_start", false);
     command_retry_s_ = declare_parameter("command_retry_s", 1.0);
     health_timeout_s_ = declare_parameter("health_timeout_s", 1.5);

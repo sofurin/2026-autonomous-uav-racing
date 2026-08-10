@@ -67,6 +67,8 @@ def generate_launch_description():
     takeoff_altitude_m = LaunchConfiguration("takeoff_altitude_m")
     forward_distance_m = LaunchConfiguration("forward_distance_m")
     hover_duration_s = LaunchConfiguration("hover_duration_s")
+    planned_descent_rate_m_s = LaunchConfiguration("planned_descent_rate_m_s")
+    land_handoff_height_m = LaunchConfiguration("land_handoff_height_m")
     enable_gate_alignment = LaunchConfiguration("enable_gate_alignment")
     max_altitude_m = LaunchConfiguration("max_altitude_m")
     max_horizontal_distance_m = LaunchConfiguration(
@@ -124,6 +126,8 @@ def generate_launch_description():
             "takeoff_altitude_m": takeoff_altitude_m,
             "forward_distance_m": forward_distance_m,
             "hover_duration_s": hover_duration_s,
+            "planned_descent_rate_m_s": planned_descent_rate_m_s,
+            "land_handoff_height_m": land_handoff_height_m,
             "enable_gate_alignment": enable_gate_alignment,
             "max_altitude_m": max_altitude_m,
             "max_horizontal_distance_m": max_horizontal_distance_m,
@@ -166,6 +170,8 @@ def generate_launch_description():
             DeclareLaunchArgument("takeoff_altitude_m", default_value="1.0"),
             DeclareLaunchArgument("forward_distance_m", default_value="1.0"),
             DeclareLaunchArgument("hover_duration_s", default_value="5.0"),
+            DeclareLaunchArgument("planned_descent_rate_m_s", default_value="0.15"),
+            DeclareLaunchArgument("land_handoff_height_m", default_value="0.10"),
             DeclareLaunchArgument("enable_gate_alignment", default_value="false"),
             DeclareLaunchArgument("max_altitude_m", default_value="2.0"),
             DeclareLaunchArgument(

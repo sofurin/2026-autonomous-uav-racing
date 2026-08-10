@@ -25,6 +25,10 @@ offboard_mission:
     max_alignment_horizontal_step_m: 0.25
     max_alignment_vertical_step_m: 0.10
     alignment_hold_s: 2.0
+    # Proven landing profile: hold horizontal position, descend at 0.15 m/s,
+    # then hand over to PX4 LAND close to the floor.
+    planned_descent_rate_m_s: 0.15
+    land_handoff_height_m: 0.10
     gate_guidance_topic: /perception/square_gate/guidance_error
     gate_guidance_valid_topic: /perception/square_gate/guidance_valid
     gate_centered_topic: /perception/square_gate/centered

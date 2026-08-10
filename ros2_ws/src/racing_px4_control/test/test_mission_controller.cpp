@@ -465,7 +465,7 @@ TEST(MissionController, GateAlignmentIgnoresStaleGuidance)
   EXPECT_NEAR(stale.target_z, initial.target_z, 1e-6);
 }
 
-TEST(MissionController, GateAlignmentLandsAfterContinuousCenteredHold)
+TEST(MissionController, GateAlignmentSoftDescendsBeforeRequestingLand)
 {
   MissionConfig config{};
   config.allow_mission_start = true;
@@ -475,6 +475,8 @@ TEST(MissionController, GateAlignmentLandsAfterContinuousCenteredHold)
   config.enable_gate_alignment = true;
   config.preflight_stable_s = 0.0;
   config.alignment_hold_s = 1.0;
+  config.planned_descent_rate_m_s = 0.2;
+  config.land_handoff_height_m = 0.1;
   MissionController mission{config};
   auto telemetry = valid_telemetry();
 
@@ -484,7 +486,21 @@ TEST(MissionController, GateAlignmentLandsAfterContinuousCenteredHold)
   telemetry.gate_centered = true;
   mission.update(0.6, telemetry);
 
-  const auto output = mission.update(1.7, telemetry);
+  auto output = mission.update(1.7, telemetry);
+
+  EXPECT_EQ(mission.state(), MissionState::SoftDescent);
+  EXPECT_TRUE(output.publish_setpoint);
+  EXPECT_FALSE(output.request_land);
+  EXPECT_NEAR(output.target_z, -1.0, 1e-6);
+
+  output = mission.update(3.7, telemetry);
+  EXPECT_EQ(mission.state(), MissionState::SoftDescent);
+  EXPECT_TRUE(output.publish_setpoint);
+  EXPECT_FALSE(output.request_land);
+  EXPECT_NEAR(output.target_z, -0.6, 1e-6);
+
+  telemetry.z = -0.1;
+  output = mission.update(6.2, telemetry);
 
   EXPECT_EQ(mission.state(), MissionState::Landing);
   EXPECT_TRUE(output.request_land);

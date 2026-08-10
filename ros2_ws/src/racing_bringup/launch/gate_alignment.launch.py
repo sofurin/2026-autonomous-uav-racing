@@ -54,6 +54,8 @@ def generate_launch_description():
                     "takeoff_altitude_m": "1.0",
                     "forward_distance_m": "0.0",
                     "hover_duration_s": "3.0",
+                    "planned_descent_rate_m_s": "0.15",
+                    "land_handoff_height_m": "0.10",
                     "enable_gate_alignment": "true",
                     "max_altitude_m": "1.5",
                     "max_horizontal_distance_m": "1.5",
