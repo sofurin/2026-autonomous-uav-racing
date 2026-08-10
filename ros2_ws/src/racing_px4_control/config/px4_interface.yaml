@@ -23,7 +23,10 @@ offboard_mission:
     gate_guidance_timeout_s: 0.5
     alignment_gain: 0.7
     max_alignment_horizontal_step_m: 0.25
-    max_alignment_vertical_step_m: 0.10
+    # Flight bag gate_alignment_20260810_231817 showed a stable -0.36 m gate
+    # vertical error while the previous 0.10 m cap prevented centering.
+    # The mission-wide max_altitude_m limit still bounds the target altitude.
+    max_alignment_vertical_step_m: 0.35
     alignment_hold_s: 2.0
     # Proven landing profile: hold horizontal position, descend at 0.15 m/s,
     # then hand over to PX4 LAND close to the floor.
