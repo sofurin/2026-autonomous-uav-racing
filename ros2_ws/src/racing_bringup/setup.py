@@ -13,6 +13,8 @@ setup(
         ("share/" + package_name + "/launch", glob("launch/*.launch.py")),
     ],
     install_requires=["setuptools"],
+    tests_require=["pytest"],
+    test_suite="test",
     zip_safe=True,
     maintainer="ZJUT UAV Racing Team",
     maintainer_email="486rem22@users.noreply.github.com",

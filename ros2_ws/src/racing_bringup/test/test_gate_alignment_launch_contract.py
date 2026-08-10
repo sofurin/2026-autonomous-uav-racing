@@ -1,0 +1,29 @@
+from pathlib import Path
+import unittest
+
+
+LAUNCH_DIR = Path(__file__).resolve().parents[1] / "launch"
+
+
+class GateAlignmentLaunchContractTest(unittest.TestCase):
+    def test_hardware_launch_forwards_gate_alignment_opt_in(self) -> None:
+        source = (LAUNCH_DIR / "hardware.launch.py").read_text(encoding="utf-8")
+
+        self.assertIn(
+            'DeclareLaunchArgument("enable_gate_alignment", default_value="false")',
+            source,
+        )
+        self.assertIn('"enable_gate_alignment": enable_gate_alignment', source)
+
+    def test_gate_alignment_launch_is_manual_and_never_commands_forward_phase(
+        self,
+    ) -> None:
+        source = (LAUNCH_DIR / "gate_alignment.launch.py").read_text(encoding="utf-8")
+
+        self.assertIn('"enable_gate_alignment": "true"', source)
+        self.assertIn('"auto_start": "false"', source)
+        self.assertIn('"allow_arming_command": "false"', source)
+        self.assertIn('"forward_distance_m": "0.0"', source)
+        self.assertIn(
+            "aligns to the detected gate, then lands without crossing", source
+        )
