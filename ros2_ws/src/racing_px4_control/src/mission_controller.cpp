@@ -40,11 +40,7 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
     if (!position_is_fresh(telemetry) || !std::isfinite(telemetry.heading)) {
       return output_for_state();
     }
-    home_x_ = telemetry.x;
-    home_y_ = telemetry.y;
-    home_z_ = telemetry.z;
-    home_heading_ = telemetry.heading;
-    home_captured_ = true;
+    capture_home(telemetry);
     transition(
       config_.enable_gate_alignment ? MissionState::WaitForArm : MissionState::Warmup,
       now_s);
@@ -53,6 +49,11 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
 
   if (!position_is_fresh(telemetry)) {
     return fail(now_s, telemetry, "PX4 local position became invalid or stale");
+  }
+  if (config_.enable_gate_alignment && state_ == MissionState::WaitForArm && telemetry.armed) {
+    capture_home(telemetry);
+    transition(MissionState::Warmup, now_s);
+    return output_for_state();
   }
   if (telemetry.armed && flight_boundary_exceeded(telemetry)) {
     return fail(now_s, telemetry, "mission safety boundary exceeded");
@@ -82,13 +83,9 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
       }
       break;
     case MissionState::WaitForArm:
-      if (config_.enable_gate_alignment) {
-        if (telemetry.armed) {
-          transition(MissionState::Warmup, now_s);
-        }
-      } else if (!telemetry.offboard) {
-          transition(MissionState::WaitForOffboard, now_s);
-      } else if (telemetry.armed) {
+      if (!config_.enable_gate_alignment && !telemetry.offboard) {
+        transition(MissionState::WaitForOffboard, now_s);
+      } else if (!config_.enable_gate_alignment && telemetry.armed) {
           transition(MissionState::Takeoff, now_s);
       }
       break;
@@ -258,6 +255,15 @@ bool MissionController::state_requires_offboard() const
   return state_ == MissionState::Takeoff || state_ == MissionState::Hover ||
          state_ == MissionState::GateAlign || state_ == MissionState::Forward ||
          state_ == MissionState::Return;
+}
+
+void MissionController::capture_home(const Telemetry & telemetry)
+{
+  home_x_ = telemetry.x;
+  home_y_ = telemetry.y;
+  home_z_ = telemetry.z;
+  home_heading_ = telemetry.heading;
+  home_captured_ = true;
 }
 
 void MissionController::transition(const MissionState next, const double now_s)

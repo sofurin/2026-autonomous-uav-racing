@@ -94,6 +94,7 @@ private:
   bool gate_guidance_is_fresh(const Telemetry & telemetry) const;
   bool phase_timed_out(double now_s) const;
   bool state_requires_offboard() const;
+  void capture_home(const Telemetry & telemetry);
   void transition(MissionState next, double now_s);
   MissionOutput output_for_state() const;
   MissionOutput fail(double now_s, const Telemetry & telemetry, const std::string & reason);

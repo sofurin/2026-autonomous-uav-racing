@@ -264,6 +264,36 @@ TEST(MissionController, GateAlignmentWaitsForRcArmBeforeRequestingOffboard)
   EXPECT_TRUE(output.publish_setpoint);
 }
 
+TEST(MissionController, GateAlignmentRecapturesHomeWhenRcArms)
+{
+  MissionConfig config{};
+  config.allow_mission_start = true;
+  config.allow_arming_command = false;
+  config.enable_gate_alignment = true;
+  config.warmup_duration_s = 1.0;
+  MissionController mission{config};
+  auto telemetry = valid_telemetry();
+
+  ASSERT_TRUE(mission.start(0.0));
+  mission.update(0.0, telemetry);
+  ASSERT_EQ(mission.state(), MissionState::WaitForArm);
+
+  telemetry.x = 0.6;
+  telemetry.y = -0.4;
+  telemetry.z = 0.1;
+  telemetry.heading = 0.3;
+  telemetry.armed = true;
+  telemetry.landed = false;
+  const auto output = mission.update(10.0, telemetry);
+
+  ASSERT_EQ(mission.state(), MissionState::Warmup);
+  EXPECT_TRUE(output.publish_setpoint);
+  EXPECT_NEAR(output.target_x, telemetry.x, 1e-6);
+  EXPECT_NEAR(output.target_y, telemetry.y, 1e-6);
+  EXPECT_NEAR(output.target_z, telemetry.z, 1e-6);
+  EXPECT_NEAR(output.target_yaw, telemetry.heading, 1e-6);
+}
+
 TEST(MissionController, GateAlignmentMovesOnlyRightAndVerticalInNed)
 {
   MissionConfig config{};
