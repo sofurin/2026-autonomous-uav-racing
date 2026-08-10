@@ -2,6 +2,7 @@ cmake_minimum_required(VERSION 3.8)
 project(racing_px4_control)
 
 find_package(ament_cmake REQUIRED)
+find_package(geometry_msgs REQUIRED)
 find_package(px4_msgs REQUIRED)
 find_package(rclcpp REQUIRED)
 find_package(std_msgs REQUIRED)
@@ -19,7 +20,7 @@ target_include_directories(
 add_executable(offboard_mission src/offboard_mission_node.cpp)
 target_compile_features(offboard_mission PUBLIC cxx_std_17)
 target_link_libraries(offboard_mission mission_controller)
-ament_target_dependencies(offboard_mission px4_msgs rclcpp std_msgs std_srvs)
+ament_target_dependencies(offboard_mission geometry_msgs px4_msgs rclcpp std_msgs std_srvs)
 
 install(DIRECTORY config launch DESTINATION share/${PROJECT_NAME})
 install(DIRECTORY include/ DESTINATION include)
@@ -34,7 +35,7 @@ install(TARGETS offboard_mission DESTINATION lib/${PROJECT_NAME})
 
 ament_export_targets(export_${PROJECT_NAME} HAS_LIBRARY_TARGET)
 ament_export_include_directories(include)
-ament_export_dependencies(px4_msgs rclcpp std_msgs std_srvs)
+ament_export_dependencies(geometry_msgs px4_msgs rclcpp std_msgs std_srvs)
 
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)

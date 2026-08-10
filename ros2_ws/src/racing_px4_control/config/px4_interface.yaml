@@ -12,6 +12,16 @@ offboard_mission:
     target_tolerance_m: 0.25
     max_altitude_m: 2.0
     max_horizontal_distance_m: 3.0
+    # Opt-in alignment test: align while hovering, then land; never fly through.
+    enable_gate_alignment: false
+    gate_guidance_timeout_s: 0.5
+    alignment_gain: 0.7
+    max_alignment_horizontal_step_m: 0.25
+    max_alignment_vertical_step_m: 0.10
+    alignment_hold_s: 2.0
+    gate_guidance_topic: /perception/square_gate/guidance_error
+    gate_guidance_valid_topic: /perception/square_gate/guidance_valid
+    gate_centered_topic: /perception/square_gate/centered
     command_retry_s: 1.0
     # PX4 1.17 versioned output topics. Override these for older PX4 releases.
     local_position_topic: /fmu/out/vehicle_local_position_v1

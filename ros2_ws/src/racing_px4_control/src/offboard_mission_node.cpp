@@ -1,3 +1,4 @@
+#include <geometry_msgs/msg/vector3_stamped.hpp>
 #include <px4_msgs/msg/offboard_control_mode.hpp>
 #include <px4_msgs/msg/trajectory_setpoint.hpp>
 #include <px4_msgs/msg/vehicle_command.hpp>
@@ -5,6 +6,7 @@
 #include <px4_msgs/msg/vehicle_local_position.hpp>
 #include <px4_msgs/msg/vehicle_status.hpp>
 #include <rclcpp/rclcpp.hpp>
+#include <std_msgs/msg/bool.hpp>
 #include <std_msgs/msg/string.hpp>
 #include <std_srvs/srv/trigger.hpp>
 
@@ -39,6 +41,14 @@ public:
     config.max_altitude_m = declare_parameter("max_altitude_m", 2.0);
     config.max_horizontal_distance_m =
       declare_parameter("max_horizontal_distance_m", 3.0);
+    config.enable_gate_alignment = declare_parameter("enable_gate_alignment", false);
+    config.gate_guidance_timeout_s = declare_parameter("gate_guidance_timeout_s", 0.5);
+    config.alignment_gain = declare_parameter("alignment_gain", 0.7);
+    config.max_alignment_horizontal_step_m = declare_parameter(
+      "max_alignment_horizontal_step_m", 0.25);
+    config.max_alignment_vertical_step_m = declare_parameter(
+      "max_alignment_vertical_step_m", 0.10);
+    config.alignment_hold_s = declare_parameter("alignment_hold_s", 2.0);
     auto_start_ = declare_parameter("auto_start", false);
     command_retry_s_ = declare_parameter("command_retry_s", 1.0);
     const auto local_position_topic = declare_parameter(
@@ -47,6 +57,12 @@ public:
       "vehicle_status_topic", std::string{"/fmu/out/vehicle_status_v1"});
     const auto land_detected_topic = declare_parameter(
       "land_detected_topic", std::string{"/fmu/out/vehicle_land_detected"});
+    const auto gate_guidance_topic = declare_parameter(
+      "gate_guidance_topic", std::string{"/perception/square_gate/guidance_error"});
+    const auto gate_guidance_valid_topic = declare_parameter(
+      "gate_guidance_valid_topic", std::string{"/perception/square_gate/guidance_valid"});
+    const auto gate_centered_topic = declare_parameter(
+      "gate_centered_topic", std::string{"/perception/square_gate/centered"});
     mission_ = std::make_unique<MissionController>(config);
 
     const auto input_qos = rclcpp::QoS(rclcpp::KeepLast(10)).best_effort();
@@ -74,6 +90,28 @@ public:
       land_detected_topic, input_qos,
       [this](const px4_msgs::msg::VehicleLandDetected::SharedPtr msg) {
         telemetry_.landed = msg->landed;
+      });
+    gate_guidance_sub_ = create_subscription<geometry_msgs::msg::Vector3Stamped>(
+      gate_guidance_topic, 10,
+      [this](const geometry_msgs::msg::Vector3Stamped::SharedPtr msg) {
+        if (!std::isfinite(msg->vector.x) || !std::isfinite(msg->vector.y)) {
+          telemetry_.gate_guidance_valid = false;
+          return;
+        }
+        telemetry_.gate_horizontal_error_m = msg->vector.x;
+        telemetry_.gate_vertical_error_m = msg->vector.y;
+        last_gate_guidance_rx_ = now();
+        gate_guidance_received_ = true;
+      });
+    gate_guidance_valid_sub_ = create_subscription<std_msgs::msg::Bool>(
+      gate_guidance_valid_topic, 10,
+      [this](const std_msgs::msg::Bool::SharedPtr msg) {
+        telemetry_.gate_guidance_valid = msg->data;
+      });
+    gate_centered_sub_ = create_subscription<std_msgs::msg::Bool>(
+      gate_centered_topic, 10,
+      [this](const std_msgs::msg::Bool::SharedPtr msg) {
+        telemetry_.gate_centered = msg->data;
       });
 
     offboard_mode_pub_ = create_publisher<px4_msgs::msg::OffboardControlMode>(
@@ -142,6 +180,9 @@ private:
 
     telemetry_.position_age_s = position_received_ ?
       (now() - last_position_rx_).seconds() : std::numeric_limits<double>::infinity();
+    telemetry_.gate_guidance_age_s = gate_guidance_received_ ?
+      (now() - last_gate_guidance_rx_).seconds() :
+      std::numeric_limits<double>::infinity();
 
     const auto previous_state = mission_->state();
     const auto output = mission_->update(seconds_now(), telemetry_);
@@ -234,13 +275,18 @@ private:
   bool auto_start_{false};
   bool auto_start_attempted_{false};
   bool position_received_{false};
+  bool gate_guidance_received_{false};
   double command_retry_s_{1.0};
   double last_command_s_{-std::numeric_limits<double>::infinity()};
   rclcpp::Time last_position_rx_{0, 0, RCL_ROS_TIME};
+  rclcpp::Time last_gate_guidance_rx_{0, 0, RCL_ROS_TIME};
 
   rclcpp::Subscription<px4_msgs::msg::VehicleLocalPosition>::SharedPtr local_position_sub_;
   rclcpp::Subscription<px4_msgs::msg::VehicleStatus>::SharedPtr vehicle_status_sub_;
   rclcpp::Subscription<px4_msgs::msg::VehicleLandDetected>::SharedPtr land_detected_sub_;
+  rclcpp::Subscription<geometry_msgs::msg::Vector3Stamped>::SharedPtr gate_guidance_sub_;
+  rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr gate_guidance_valid_sub_;
+  rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr gate_centered_sub_;
   rclcpp::Publisher<px4_msgs::msg::OffboardControlMode>::SharedPtr offboard_mode_pub_;
   rclcpp::Publisher<px4_msgs::msg::TrajectorySetpoint>::SharedPtr trajectory_pub_;
   rclcpp::Publisher<px4_msgs::msg::VehicleCommand>::SharedPtr vehicle_command_pub_;
