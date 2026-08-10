@@ -1,4 +1,5 @@
 import rclpy
+from rclpy.qos import ReliabilityPolicy
 from sensor_msgs.msg import Image
 
 from racing_perception.depth_geometry import CameraIntrinsics
@@ -13,6 +14,26 @@ class _PublisherProbe:
         self.messages.append(message)
 
 
+def _replace_status_publishers(node) -> None:
+    node._valid_publisher = _PublisherProbe()
+    node._confidence_publisher = _PublisherProbe()
+    node._geometry_passable_publisher = _PublisherProbe()
+    node._safe_half_clearance_publisher = _PublisherProbe()
+    node._centered_publisher = _PublisherProbe()
+    node._guidance_valid_publisher = _PublisherProbe()
+
+
+def _depth_message(stamp_sec: int) -> Image:
+    message = Image()
+    message.header.stamp.sec = stamp_sec
+    message.height = 2
+    message.width = 2
+    message.encoding = "16UC1"
+    message.step = 4
+    message.data = (2000).to_bytes(2, "little") * 4
+    return message
+
+
 def test_empty_detection_publishes_complete_negative_status(monkeypatch) -> None:
     rclpy.init()
     node = square_gate_node.SquareGateDetectorNode()
@@ -20,27 +41,89 @@ def test_empty_detection_publishes_complete_negative_status(monkeypatch) -> None
         node._intrinsics = CameraIntrinsics(fx=100.0, fy=100.0, cx=1.0, cy=1.0)
         monkeypatch.setattr(square_gate_node, "detect_square_gates", lambda *_: [])
 
-        node._valid_publisher = _PublisherProbe()
-        node._confidence_publisher = _PublisherProbe()
-        node._geometry_passable_publisher = _PublisherProbe()
-        node._safe_half_clearance_publisher = _PublisherProbe()
-        node._centered_publisher = _PublisherProbe()
-        node._guidance_valid_publisher = _PublisherProbe()
+        _replace_status_publishers(node)
 
-        message = Image()
-        message.header.stamp.sec = 1
-        message.height = 2
-        message.width = 2
-        message.encoding = "16UC1"
-        message.step = 4
-        message.data = (2000).to_bytes(2, "little") * 4
-
-        node._depth_callback(message)
+        node._depth_callback(_depth_message(1))
 
         assert node._valid_publisher.messages[-1].data is False
         assert node._confidence_publisher.messages[-1].data == 0.0
         assert node._centered_publisher.messages[-1].data is False
         assert node._guidance_valid_publisher.messages[-1].data is False
+    finally:
+        node.destroy_node()
+        rclpy.shutdown()
+
+
+def test_sensor_timestamp_rollback_does_not_stall_processing(monkeypatch) -> None:
+    rclpy.init()
+    node = square_gate_node.SquareGateDetectorNode()
+    try:
+        node._intrinsics = CameraIntrinsics(fx=100.0, fy=100.0, cx=1.0, cy=1.0)
+        monkeypatch.setattr(square_gate_node, "detect_square_gates", lambda *_: [])
+        monotonic_times = iter((1_000_000_000, 1_300_000_000))
+        monkeypatch.setattr(
+            square_gate_node.time,
+            "monotonic_ns",
+            lambda: next(monotonic_times),
+        )
+        _replace_status_publishers(node)
+
+        node._depth_callback(_depth_message(10))
+        node._depth_callback(_depth_message(9))
+
+        assert len(node._valid_publisher.messages) == 2
+    finally:
+        node.destroy_node()
+        rclpy.shutdown()
+
+
+def test_main_uses_two_thread_executor(monkeypatch) -> None:
+    events = []
+
+    class _NodeProbe:
+        def destroy_node(self) -> None:
+            events.append("destroy_node")
+
+    class _ExecutorProbe:
+        def __init__(self, *, num_threads: int) -> None:
+            events.append(("executor", num_threads))
+
+        def add_node(self, node) -> None:
+            events.append("add_node")
+
+        def spin(self) -> None:
+            events.append("executor_spin")
+
+        def remove_node(self, node) -> None:
+            events.append("remove_node")
+
+    monkeypatch.setattr(square_gate_node.rclpy, "init", lambda args=None: None)
+    monkeypatch.setattr(square_gate_node.rclpy, "shutdown", lambda: events.append("shutdown"))
+    monkeypatch.setattr(square_gate_node.rclpy, "spin", lambda node: events.append("single_spin"))
+    monkeypatch.setattr(square_gate_node, "SquareGateDetectorNode", _NodeProbe)
+    monkeypatch.setattr(
+        square_gate_node,
+        "MultiThreadedExecutor",
+        _ExecutorProbe,
+        raising=False,
+    )
+
+    square_gate_node.main()
+
+    assert ("executor", 2) in events
+    assert "executor_spin" in events
+    assert "single_spin" not in events
+
+
+def test_depth_subscription_matches_realsense_reliable_qos() -> None:
+    rclpy.init()
+    node = square_gate_node.SquareGateDetectorNode()
+    try:
+        assert (
+            node._depth_subscription.qos_profile.reliability
+            == ReliabilityPolicy.RELIABLE
+        )
+        assert node._depth_subscription.qos_profile.depth == 1
     finally:
         node.destroy_node()
         rclpy.shutdown()

@@ -6,8 +6,10 @@ import time
 
 import rclpy
 from geometry_msgs.msg import PoseStamped, Vector3Stamped
+from rclpy.callback_groups import MutuallyExclusiveCallbackGroup
+from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
-from rclpy.qos import qos_profile_sensor_data
+from rclpy.qos import HistoryPolicy, QoSProfile, ReliabilityPolicy
 from sensor_msgs.msg import CameraInfo, Image
 from std_msgs.msg import Bool, Float32
 
@@ -75,7 +77,7 @@ class SquareGateDetectorNode(Node):
         if rate_hz <= 0.0:
             raise ValueError("processing_rate_hz must be positive")
         self._period_ns = int(1_000_000_000 / rate_hz)
-        self._last_processed_ns: int | None = None
+        self._last_processed_monotonic_ns: int | None = None
         self._intrinsics: CameraIntrinsics | None = None
         self._frame_id = ""
         self._errors = 0
@@ -191,17 +193,26 @@ class SquareGateDetectorNode(Node):
             str(self.get_parameter("guidance_valid_topic").value),
             10,
         )
-        self.create_subscription(
+        self._camera_info_callback_group = MutuallyExclusiveCallbackGroup()
+        self._depth_callback_group = MutuallyExclusiveCallbackGroup()
+        realsense_qos = QoSProfile(
+            history=HistoryPolicy.KEEP_LAST,
+            depth=1,
+            reliability=ReliabilityPolicy.RELIABLE,
+        )
+        self._camera_info_subscription = self.create_subscription(
             CameraInfo,
             str(self.get_parameter("camera_info_topic").value),
             self._camera_info_callback,
-            qos_profile_sensor_data,
+            realsense_qos,
+            callback_group=self._camera_info_callback_group,
         )
-        self.create_subscription(
+        self._depth_subscription = self.create_subscription(
             Image,
             str(self.get_parameter("depth_topic").value),
             self._depth_callback,
-            qos_profile_sensor_data,
+            realsense_qos,
+            callback_group=self._depth_callback_group,
         )
         self.get_logger().info(
             f"Square-gate depth detector ready; nominal opening "
@@ -227,9 +238,13 @@ class SquareGateDetectorNode(Node):
             return
         stamp_ns = message.header.stamp.sec * 1_000_000_000 + message.header.stamp.nanosec
         stamp_s = stamp_ns / 1_000_000_000.0
-        if self._last_processed_ns is not None and stamp_ns - self._last_processed_ns < self._period_ns:
+        monotonic_ns = time.monotonic_ns()
+        if (
+            self._last_processed_monotonic_ns is not None
+            and monotonic_ns - self._last_processed_monotonic_ns < self._period_ns
+        ):
             return
-        self._last_processed_ns = stamp_ns
+        self._last_processed_monotonic_ns = monotonic_ns
 
         try:
             if message.encoding not in {"16UC1", "mono16"}:
@@ -340,8 +355,11 @@ class SquareGateDetectorNode(Node):
 def main(args=None) -> None:
     rclpy.init(args=args)
     node = SquareGateDetectorNode()
+    executor = MultiThreadedExecutor(num_threads=2)
+    executor.add_node(node)
     try:
-        rclpy.spin(node)
+        executor.spin()
     finally:
+        executor.remove_node(node)
         node.destroy_node()
         rclpy.shutdown()
