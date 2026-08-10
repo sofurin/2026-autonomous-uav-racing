@@ -203,4 +203,150 @@ TEST(MissionController, AbortBeforeArmingNeverRequestsLand)
   EXPECT_EQ(mission.state(), MissionState::Aborted);
   EXPECT_FALSE(output.request_land);
 }
+
+TEST(MissionController, GateAlignmentMovesOnlyRightAndVerticalInNed)
+{
+  MissionConfig config{};
+  config.allow_mission_start = true;
+  config.allow_arming_command = true;
+  config.warmup_duration_s = 0.0;
+  config.hover_duration_s = 0.0;
+  config.enable_gate_alignment = true;
+  config.alignment_gain = 1.0;
+  MissionController mission{config};
+  auto telemetry = valid_telemetry();
+  telemetry.x = 4.0;
+  telemetry.y = -3.0;
+  telemetry.z = 0.2;
+  telemetry.heading = M_PI_2;
+
+  ASSERT_TRUE(mission.start(0.0));
+  mission.update(0.0, telemetry);
+  mission.update(0.1, telemetry);
+  telemetry.offboard = true;
+  mission.update(0.2, telemetry);
+  telemetry.armed = true;
+  telemetry.landed = false;
+  mission.update(0.3, telemetry);
+  telemetry.z = -0.8;
+  mission.update(0.4, telemetry);
+  mission.update(0.5, telemetry);
+  ASSERT_EQ(mission.state(), MissionState::GateAlign);
+
+  telemetry.gate_guidance_valid = true;
+  telemetry.gate_guidance_age_s = 0.0;
+  telemetry.gate_horizontal_error_m = 0.2;
+  telemetry.gate_vertical_error_m = -0.05;
+  const auto output = mission.update(0.6, telemetry);
+
+  EXPECT_EQ(mission.state(), MissionState::GateAlign);
+  EXPECT_TRUE(output.publish_setpoint);
+  EXPECT_NEAR(output.target_x, 3.8, 1e-6);
+  EXPECT_NEAR(output.target_y, -3.0, 1e-6);
+  EXPECT_NEAR(output.target_z, -0.85, 1e-6);
+}
+
+TEST(MissionController, GateAlignmentHoldsLastTargetWhenGuidanceIsInvalid)
+{
+  MissionConfig config{};
+  config.allow_mission_start = true;
+  config.allow_arming_command = true;
+  config.warmup_duration_s = 0.0;
+  config.hover_duration_s = 0.0;
+  config.enable_gate_alignment = true;
+  MissionController mission{config};
+  auto telemetry = valid_telemetry();
+
+  ASSERT_TRUE(mission.start(0.0));
+  mission.update(0.0, telemetry);
+  mission.update(0.1, telemetry);
+  telemetry.offboard = true;
+  mission.update(0.2, telemetry);
+  telemetry.armed = true;
+  telemetry.landed = false;
+  mission.update(0.3, telemetry);
+  telemetry.z = -1.0;
+  mission.update(0.4, telemetry);
+  mission.update(0.5, telemetry);
+  telemetry.gate_guidance_valid = true;
+  telemetry.gate_guidance_age_s = 0.0;
+  telemetry.gate_horizontal_error_m = 0.2;
+  const auto guided = mission.update(0.6, telemetry);
+
+  telemetry.gate_guidance_valid = false;
+  const auto held = mission.update(0.7, telemetry);
+
+  EXPECT_NEAR(held.target_x, guided.target_x, 1e-6);
+  EXPECT_NEAR(held.target_y, guided.target_y, 1e-6);
+  EXPECT_NEAR(held.target_z, guided.target_z, 1e-6);
+  EXPECT_EQ(mission.state(), MissionState::GateAlign);
+}
+
+TEST(MissionController, GateAlignmentIgnoresStaleGuidance)
+{
+  MissionConfig config{};
+  config.allow_mission_start = true;
+  config.allow_arming_command = true;
+  config.warmup_duration_s = 0.0;
+  config.hover_duration_s = 0.0;
+  config.enable_gate_alignment = true;
+  config.gate_guidance_timeout_s = 0.5;
+  MissionController mission{config};
+  auto telemetry = valid_telemetry();
+
+  ASSERT_TRUE(mission.start(0.0));
+  mission.update(0.0, telemetry);
+  mission.update(0.1, telemetry);
+  telemetry.offboard = true;
+  mission.update(0.2, telemetry);
+  telemetry.armed = true;
+  telemetry.landed = false;
+  mission.update(0.3, telemetry);
+  telemetry.z = -1.0;
+  mission.update(0.4, telemetry);
+  const auto initial = mission.update(0.5, telemetry);
+
+  telemetry.gate_guidance_valid = true;
+  telemetry.gate_guidance_age_s = 0.6;
+  telemetry.gate_horizontal_error_m = 0.2;
+  const auto stale = mission.update(0.6, telemetry);
+
+  EXPECT_NEAR(stale.target_x, initial.target_x, 1e-6);
+  EXPECT_NEAR(stale.target_y, initial.target_y, 1e-6);
+  EXPECT_NEAR(stale.target_z, initial.target_z, 1e-6);
+}
+
+TEST(MissionController, GateAlignmentLandsAfterContinuousCenteredHold)
+{
+  MissionConfig config{};
+  config.allow_mission_start = true;
+  config.allow_arming_command = true;
+  config.warmup_duration_s = 0.0;
+  config.hover_duration_s = 0.0;
+  config.enable_gate_alignment = true;
+  config.alignment_hold_s = 1.0;
+  MissionController mission{config};
+  auto telemetry = valid_telemetry();
+
+  ASSERT_TRUE(mission.start(0.0));
+  mission.update(0.0, telemetry);
+  mission.update(0.1, telemetry);
+  telemetry.offboard = true;
+  mission.update(0.2, telemetry);
+  telemetry.armed = true;
+  telemetry.landed = false;
+  mission.update(0.3, telemetry);
+  telemetry.z = -1.0;
+  mission.update(0.4, telemetry);
+  mission.update(0.5, telemetry);
+  telemetry.gate_guidance_valid = true;
+  telemetry.gate_guidance_age_s = 0.0;
+  telemetry.gate_centered = true;
+  mission.update(0.6, telemetry);
+
+  const auto output = mission.update(1.7, telemetry);
+
+  EXPECT_EQ(mission.state(), MissionState::Landing);
+  EXPECT_TRUE(output.request_land);
+}
 }  // namespace

@@ -23,6 +23,7 @@ bool MissionController::start(const double now_s)
 
   reason_.clear();
   home_captured_ = false;
+  alignment_centered_ = false;
   transition(MissionState::WaitForPosition, now_s);
   return true;
 }
@@ -88,7 +89,43 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
       break;
     case MissionState::Hover:
       if (now_s - phase_started_s_ >= config_.hover_duration_s) {
-        transition(MissionState::Forward, now_s);
+        if (config_.enable_gate_alignment) {
+          alignment_target_x_ = telemetry.x;
+          alignment_target_y_ = telemetry.y;
+          alignment_target_z_ = telemetry.z;
+          alignment_centered_ = false;
+          transition(MissionState::GateAlign, now_s);
+        } else {
+          transition(MissionState::Forward, now_s);
+        }
+      }
+      break;
+    case MissionState::GateAlign:
+      if (gate_guidance_is_fresh(telemetry)) {
+        const double horizontal_step = std::clamp(
+          config_.alignment_gain * telemetry.gate_horizontal_error_m,
+          -config_.max_alignment_horizontal_step_m,
+          config_.max_alignment_horizontal_step_m);
+        const double vertical_step = std::clamp(
+          config_.alignment_gain * telemetry.gate_vertical_error_m,
+          -config_.max_alignment_vertical_step_m,
+          config_.max_alignment_vertical_step_m);
+        alignment_target_x_ = telemetry.x - std::sin(home_heading_) * horizontal_step;
+        alignment_target_y_ = telemetry.y + std::cos(home_heading_) * horizontal_step;
+        alignment_target_z_ = telemetry.z + vertical_step;
+
+        if (telemetry.gate_centered) {
+          if (!alignment_centered_) {
+            alignment_centered_ = true;
+            alignment_centered_since_s_ = now_s;
+          } else if (now_s - alignment_centered_since_s_ >= config_.alignment_hold_s) {
+            transition(MissionState::Landing, now_s);
+          }
+        } else {
+          alignment_centered_ = false;
+        }
+      } else {
+        alignment_centered_ = false;
       }
       break;
     case MissionState::Forward:
@@ -153,6 +190,7 @@ const char * MissionController::state_name(const MissionState state)
     case MissionState::WaitForArm: return "wait_for_arm";
     case MissionState::Takeoff: return "takeoff";
     case MissionState::Hover: return "hover";
+    case MissionState::GateAlign: return "gate_align";
     case MissionState::Forward: return "forward";
     case MissionState::Return: return "return";
     case MissionState::Landing: return "landing";
@@ -192,6 +230,14 @@ bool MissionController::flight_boundary_exceeded(const Telemetry & telemetry) co
          altitude > config_.max_altitude_m || altitude < -0.5;
 }
 
+bool MissionController::gate_guidance_is_fresh(const Telemetry & telemetry) const
+{
+  return telemetry.gate_guidance_valid && telemetry.gate_guidance_age_s >= 0.0 &&
+         telemetry.gate_guidance_age_s <= config_.gate_guidance_timeout_s &&
+         std::isfinite(telemetry.gate_horizontal_error_m) &&
+         std::isfinite(telemetry.gate_vertical_error_m);
+}
+
 bool MissionController::phase_timed_out(const double now_s) const
 {
   return now_s - phase_started_s_ > config_.phase_timeout_s;
@@ -200,7 +246,8 @@ bool MissionController::phase_timed_out(const double now_s) const
 bool MissionController::state_requires_offboard() const
 {
   return state_ == MissionState::Takeoff || state_ == MissionState::Hover ||
-         state_ == MissionState::Forward || state_ == MissionState::Return;
+         state_ == MissionState::GateAlign || state_ == MissionState::Forward ||
+         state_ == MissionState::Return;
 }
 
 void MissionController::transition(const MissionState next, const double now_s)
@@ -229,6 +276,12 @@ MissionOutput MissionController::output_for_state() const
     case MissionState::Return:
       output.publish_setpoint = true;
       output.target_z = flight_z;
+      break;
+    case MissionState::GateAlign:
+      output.publish_setpoint = true;
+      output.target_x = alignment_target_x_;
+      output.target_y = alignment_target_y_;
+      output.target_z = alignment_target_z_;
       break;
     case MissionState::Forward:
       output.publish_setpoint = true;

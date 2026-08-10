@@ -14,6 +14,7 @@ enum class MissionState
   WaitForArm,
   Takeoff,
   Hover,
+  GateAlign,
   Forward,
   Return,
   Landing,
@@ -35,6 +36,12 @@ struct MissionConfig
   double target_tolerance_m{0.25};
   double max_altitude_m{2.0};
   double max_horizontal_distance_m{3.0};
+  bool enable_gate_alignment{false};
+  double gate_guidance_timeout_s{0.5};
+  double alignment_gain{0.7};
+  double max_alignment_horizontal_step_m{0.25};
+  double max_alignment_vertical_step_m{0.10};
+  double alignment_hold_s{2.0};
 };
 
 struct Telemetry
@@ -48,6 +55,11 @@ struct Telemetry
   double y{0.0};
   double z{0.0};
   double heading{0.0};
+  bool gate_guidance_valid{false};
+  bool gate_centered{false};
+  double gate_guidance_age_s{0.0};
+  double gate_horizontal_error_m{0.0};
+  double gate_vertical_error_m{0.0};
 };
 
 struct MissionOutput
@@ -79,6 +91,7 @@ private:
   bool position_is_fresh(const Telemetry & telemetry) const;
   bool target_reached(const Telemetry & telemetry, double x, double y, double z) const;
   bool flight_boundary_exceeded(const Telemetry & telemetry) const;
+  bool gate_guidance_is_fresh(const Telemetry & telemetry) const;
   bool phase_timed_out(double now_s) const;
   bool state_requires_offboard() const;
   void transition(MissionState next, double now_s);
@@ -94,6 +107,11 @@ private:
   double home_y_{0.0};
   double home_z_{0.0};
   double home_heading_{0.0};
+  double alignment_target_x_{0.0};
+  double alignment_target_y_{0.0};
+  double alignment_target_z_{0.0};
+  bool alignment_centered_{false};
+  double alignment_centered_since_s_{0.0};
 };
 
 }  // namespace racing_px4_control
