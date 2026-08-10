@@ -107,6 +107,24 @@ class GateAlignmentLaunchContractTest(unittest.TestCase):
             detector,
         )
 
+    def test_gate_detector_starts_after_camera_and_uses_real_time_stride(self) -> None:
+        launch = (LAUNCH_DIR / "gate_alignment.launch.py").read_text(
+            encoding="utf-8"
+        )
+        detector = (
+            SRC_DIR / "racing_perception" / "config" / "square_gate.yaml"
+        ).read_text(encoding="utf-8")
+
+        self.assertIn(
+            "TimerAction(period=3.0, actions=[square_gate_perception])",
+            launch,
+        )
+        self.assertIn("pixel_stride: 8", detector)
+        self.assertIn(
+            '"/camera/realsense2_camera/depth/image_rect_raw/compressedDepth"',
+            launch,
+        )
+
     def test_gate_alignment_records_a_long_diagnostic_bag_by_default(self) -> None:
         source = (LAUNCH_DIR / "gate_alignment.launch.py").read_text(encoding="utf-8")
 

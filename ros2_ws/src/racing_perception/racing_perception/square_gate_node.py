@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import time
+
 import rclpy
 from geometry_msgs.msg import PoseStamped, Vector3Stamped
 from rclpy.node import Node
@@ -77,6 +79,9 @@ class SquareGateDetectorNode(Node):
         self._intrinsics: CameraIntrinsics | None = None
         self._frame_id = ""
         self._errors = 0
+        self._processed_frames = 0
+        self._detected_frames = 0
+        self._processing_total_s = 0.0
         self._expected_opening_width_m = float(
             self.get_parameter("expected_opening_width_m").value
         )
@@ -236,7 +241,9 @@ class SquareGateDetectorNode(Node):
                 step=message.step,
                 is_bigendian=bool(message.is_bigendian),
             )
+            processing_started = time.perf_counter()
             detections = detect_square_gates(depth, self._intrinsics, self._config)
+            processing_s = time.perf_counter() - processing_started
         except ValueError as error:
             self._errors += 1
             if self._errors == 1 or self._errors % 100 == 0:
@@ -246,6 +253,16 @@ class SquareGateDetectorNode(Node):
         valid = Bool()
         valid.data = bool(detections)
         self._valid_publisher.publish(valid)
+
+        self._processed_frames += 1
+        self._detected_frames += int(bool(detections))
+        self._processing_total_s += processing_s
+        if self._processed_frames == 1 or self._processed_frames % 25 == 0:
+            mean_ms = 1000.0 * self._processing_total_s / self._processed_frames
+            self.get_logger().info(
+                f"Gate detector processed {self._processed_frames} frames; "
+                f"detections={self._detected_frames}; mean={mean_ms:.1f} ms"
+            )
 
         geometry_passable = Bool()
         geometry_passable.data = self._passage_envelope.is_passable
@@ -262,6 +279,9 @@ class SquareGateDetectorNode(Node):
         guidance_valid = Bool()
         guidance_valid.data = False
         if not detections:
+            confidence = Float32()
+            confidence.data = 0.0
+            self._confidence_publisher.publish(confidence)
             self._tracker.miss(stamp_s)
             self._centered_publisher.publish(centered)
             self._guidance_valid_publisher.publish(guidance_valid)

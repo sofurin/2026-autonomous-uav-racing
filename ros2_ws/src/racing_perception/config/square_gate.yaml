@@ -5,7 +5,9 @@ square_gate_detector:
     processing_rate_hz: 5.0
     min_depth_m: 0.5
     max_depth_m: 3.0
-    pixel_stride: 4
+    # 848x480 live profiling on the NUC: stride 4 took ~366 ms/frame;
+    # stride 8 took ~95 ms/frame while retaining enough samples on the frame.
+    pixel_stride: 8
     cluster_tolerance_m: 0.06
     min_cluster_points: 25
     max_cluster_points: 50000

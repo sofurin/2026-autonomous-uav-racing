@@ -11,6 +11,7 @@ from launch.actions import (
     IncludeLaunchDescription,
     LogInfo,
     OpaqueFunction,
+    TimerAction,
 )
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import EnvironmentVariable, LaunchConfiguration
@@ -49,6 +50,7 @@ def _start_bag(context):
         "/perception/square_gate/centered",
         "/offboard_mission/state",
         "/camera/realsense2_camera/depth/camera_info",
+        "/camera/realsense2_camera/depth/image_rect_raw/compressedDepth",
         "/camera/realsense2_camera/infra1/image_rect_raw/compressed",
         "/camera/realsense2_camera/infra2/image_rect_raw/compressed",
         "/rosout",
@@ -75,6 +77,11 @@ def generate_launch_description():
     openvins_config_path = LaunchConfiguration("openvins_config_path")
     start_rviz = LaunchConfiguration("start_rviz")
     xrce_agent_port = LaunchConfiguration("xrce_agent_port")
+    square_gate_perception = IncludeLaunchDescription(
+        PythonLaunchDescriptionSource(
+            str(perception_share / "launch" / "square_gate.launch.py")
+        )
+    )
 
     return LaunchDescription(
         [
@@ -126,11 +133,7 @@ def generate_launch_description():
                     "prediction_error_consecutive_samples": "3",
                 }.items(),
             ),
-            IncludeLaunchDescription(
-                PythonLaunchDescriptionSource(
-                    str(perception_share / "launch" / "square_gate.launch.py")
-                )
-            ),
+            TimerAction(period=3.0, actions=[square_gate_perception]),
             LogInfo(
                 msg=(
                     "Gate-alignment test ready: manual start and RC arming only; "
