@@ -22,7 +22,7 @@ class SquareGateDetectorNode(Node):
         self.declare_parameter("pose_topic", "/perception/square_gate/pose")
         self.declare_parameter("size_topic", "/perception/square_gate/size")
         self.declare_parameter(
-            "opening_size_topic", "/perception/square_gate/opening_size"
+            "opening_size_topic", "/perception/square_gate/nominal_opening_size"
         )
         self.declare_parameter("confidence_topic", "/perception/square_gate/confidence")
         self.declare_parameter("valid_topic", "/perception/square_gate/valid")
@@ -40,7 +40,9 @@ class SquareGateDetectorNode(Node):
         self.declare_parameter("expected_opening_width_m", 1.2)
         self.declare_parameter("expected_opening_height_m", 0.7)
         self.declare_parameter("expected_center_height_m", 1.5)
-        self.declare_parameter("max_aspect_ratio_log_error", 0.20)
+        self.declare_parameter("max_aspect_ratio_log_error", 0.35)
+        self.declare_parameter("min_outer_opening_scale", 0.0)
+        self.declare_parameter("min_facing_normal_z", 0.50)
 
         rate_hz = float(self.get_parameter("processing_rate_hz").value)
         if rate_hz <= 0.0:
@@ -76,6 +78,12 @@ class SquareGateDetectorNode(Node):
             expected_opening_height_m=self._expected_opening_height_m,
             max_aspect_ratio_log_error=float(
                 self.get_parameter("max_aspect_ratio_log_error").value
+            ),
+            min_outer_opening_scale=float(
+                self.get_parameter("min_outer_opening_scale").value
+            ),
+            min_facing_normal_z=float(
+                self.get_parameter("min_facing_normal_z").value
             ),
         )
 
@@ -114,9 +122,9 @@ class SquareGateDetectorNode(Node):
             qos_profile_sensor_data,
         )
         self.get_logger().info(
-            f"Square-gate depth detector ready; expected opening "
+            f"Square-gate depth detector ready; nominal opening "
             f"{self._expected_opening_width_m:.2f} x "
-            f"{self._expected_opening_height_m:.2f} m at world height "
+            f"{self._expected_opening_height_m:.2f} m; nominal world height "
             f"{self._expected_center_height_m:.2f} m; publishing poses on "
             f"{pose_topic}"
         )

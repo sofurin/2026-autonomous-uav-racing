@@ -26,7 +26,9 @@ class DetectorConfig:
     max_plane_rms_m: float = 0.08
     expected_opening_width_m: float = 0.0
     expected_opening_height_m: float = 0.0
-    max_aspect_ratio_log_error: float = 0.20
+    max_aspect_ratio_log_error: float = 0.35
+    min_outer_opening_scale: float = 0.0
+    min_facing_normal_z: float = 0.50
 
 
 @dataclass(frozen=True)
@@ -35,6 +37,47 @@ class GateDetection:
     cluster_size: int
     score: float
     aspect_ratio_log_error: float
+
+
+def gate_matches_prior(
+    estimate: SquareGateEstimate,
+    config: DetectorConfig,
+) -> tuple[bool, float, float]:
+    """Check measured geometry against camera-facing and course priors.
+
+    Returns ``(accepted, aspect_ratio_log_error, quality_scale)``.
+    """
+    if not 0.0 <= config.min_facing_normal_z <= 1.0:
+        raise ValueError("min_facing_normal_z must be between zero and one")
+    if -float(estimate.normal[2]) < config.min_facing_normal_z:
+        return False, 0.0, 0.0
+
+    expected_width = config.expected_opening_width_m
+    expected_height = config.expected_opening_height_m
+    if expected_width <= 0.0 and expected_height <= 0.0:
+        return True, 0.0, 1.0
+    if expected_width <= 0.0 or expected_height <= 0.0:
+        raise ValueError("expected opening width and height must both be positive")
+    if config.max_aspect_ratio_log_error <= 0.0:
+        raise ValueError("max aspect-ratio error must be positive")
+    if config.min_outer_opening_scale < 0.0:
+        raise ValueError("min_outer_opening_scale cannot be negative")
+
+    expected_large = max(expected_width, expected_height)
+    expected_small = min(expected_width, expected_height)
+    if config.min_outer_opening_scale > 0.0:
+        if estimate.width < expected_large * config.min_outer_opening_scale:
+            return False, 0.0, 0.0
+        if estimate.height < expected_small * config.min_outer_opening_scale:
+            return False, 0.0, 0.0
+
+    expected_ratio = expected_large / expected_small
+    measured_ratio = estimate.width / estimate.height
+    aspect_error = abs(log(measured_ratio / expected_ratio))
+    if aspect_error > config.max_aspect_ratio_log_error:
+        return False, aspect_error, 0.0
+    quality = exp(-aspect_error / config.max_aspect_ratio_log_error)
+    return True, aspect_error, quality
 
 
 def detect_square_gates(
@@ -58,20 +101,6 @@ def detect_square_gates(
     )
 
     detections: list[GateDetection] = []
-    expected_ratio: float | None = None
-    if config.expected_opening_width_m > 0.0 or config.expected_opening_height_m > 0.0:
-        if config.expected_opening_width_m <= 0.0 or config.expected_opening_height_m <= 0.0:
-            raise ValueError("expected opening width and height must both be positive")
-        if config.max_aspect_ratio_log_error <= 0.0:
-            raise ValueError("max aspect-ratio error must be positive")
-        expected_ratio = max(
-            config.expected_opening_width_m,
-            config.expected_opening_height_m,
-        ) / min(
-            config.expected_opening_width_m,
-            config.expected_opening_height_m,
-        )
-
     for cluster in clusters:
         estimate = estimate_square_gate(
             points[cluster],
@@ -82,21 +111,18 @@ def detect_square_gates(
         )
         if estimate is None:
             continue
-        aspect_ratio_log_error = 0.0
-        if expected_ratio is not None:
-            measured_ratio = estimate.width / estimate.height
-            aspect_ratio_log_error = abs(log(measured_ratio / expected_ratio))
-            if aspect_ratio_log_error > config.max_aspect_ratio_log_error:
-                continue
+        accepted, aspect_ratio_log_error, prior_quality = gate_matches_prior(
+            estimate,
+            config,
+        )
+        if not accepted:
+            continue
         score = (
             estimate.frame_score
             * log1p(cluster.size)
             / (1.0 + 10.0 * estimate.plane_rms)
         )
-        if expected_ratio is not None:
-            score *= exp(
-                -aspect_ratio_log_error / config.max_aspect_ratio_log_error
-            )
+        score *= prior_quality
         detections.append(
             GateDetection(
                 estimate=estimate,

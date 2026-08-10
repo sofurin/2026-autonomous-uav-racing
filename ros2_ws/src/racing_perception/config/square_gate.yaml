@@ -14,4 +14,7 @@ square_gate_detector:
     expected_opening_width_m: 1.2
     expected_opening_height_m: 0.7
     expected_center_height_m: 1.5
-    max_aspect_ratio_log_error: 0.20
+    # Hand measurements are approximate: use size/aspect as a soft prior only.
+    max_aspect_ratio_log_error: 0.35
+    min_outer_opening_scale: 0.0
+    min_facing_normal_z: 0.50

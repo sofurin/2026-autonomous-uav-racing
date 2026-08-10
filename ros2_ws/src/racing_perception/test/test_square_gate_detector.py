@@ -1,7 +1,12 @@
 import numpy as np
 
 from racing_perception.depth_geometry import CameraIntrinsics
-from racing_perception.square_gate_detector import DetectorConfig, detect_square_gates
+from racing_perception.square_gate_detector import (
+    DetectorConfig,
+    detect_square_gates,
+    gate_matches_prior,
+)
+from racing_perception.square_gate_geometry import SquareGateEstimate
 
 
 def _synthetic_depth(
@@ -104,3 +109,69 @@ def test_expected_opening_ratio_rejects_wrong_shape() -> None:
     )
 
     assert detections == []
+
+
+def test_expected_opening_rejects_partial_frame_smaller_than_clearance() -> None:
+    intrinsics = CameraIntrinsics(fx=100.0, fy=100.0, cx=60.0, cy=50.0)
+    config = DetectorConfig(
+        min_depth_m=1.5,
+        max_depth_m=2.5,
+        cluster_tolerance_m=0.05,
+        min_cluster_points=25,
+        min_gate_size_m=0.3,
+        max_gate_size_m=2.5,
+        expected_opening_width_m=1.2,
+        expected_opening_height_m=0.7,
+        max_aspect_ratio_log_error=0.10,
+        min_outer_opening_scale=0.95,
+    )
+
+    detections = detect_square_gates(
+        _synthetic_depth(filled=False, width_pixels=43, height_pixels=25),
+        intrinsics,
+        config,
+    )
+
+    assert detections == []
+
+
+def test_gate_prior_rejects_surface_not_facing_camera() -> None:
+    estimate = SquareGateEstimate(
+        center=np.array([0.0, 0.0, 1.0]),
+        normal=np.array([0.0, -1.0, 0.0]),
+        width=1.7,
+        height=1.0,
+        plane_rms=0.01,
+        frame_score=0.8,
+    )
+    config = DetectorConfig(
+        expected_opening_width_m=1.2,
+        expected_opening_height_m=0.7,
+        min_facing_normal_z=0.5,
+    )
+
+    accepted, _, _ = gate_matches_prior(estimate, config)
+
+    assert not accepted
+
+
+def test_zero_outer_scale_treats_approximate_size_as_soft_prior() -> None:
+    estimate = SquareGateEstimate(
+        center=np.array([0.0, 0.0, 1.0]),
+        normal=np.array([0.0, 0.0, -1.0]),
+        width=1.0,
+        height=0.6,
+        plane_rms=0.01,
+        frame_score=0.8,
+    )
+    config = DetectorConfig(
+        expected_opening_width_m=1.2,
+        expected_opening_height_m=0.7,
+        max_aspect_ratio_log_error=0.35,
+        min_outer_opening_scale=0.0,
+    )
+
+    accepted, _, quality = gate_matches_prior(estimate, config)
+
+    assert accepted
+    assert 0.0 < quality <= 1.0
