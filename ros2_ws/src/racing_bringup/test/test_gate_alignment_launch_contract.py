@@ -153,3 +153,4 @@ class GateAlignmentLaunchContractTest(unittest.TestCase):
         ).read_text(encoding="utf-8")
 
         self.assertIn("max_alignment_vertical_step_m: 0.60", controller)
+        self.assertIn("alignment_hold_s: 1.5", controller)
