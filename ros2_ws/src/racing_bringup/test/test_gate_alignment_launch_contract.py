@@ -146,3 +146,10 @@ class GateAlignmentLaunchContractTest(unittest.TestCase):
         self.assertIn('"/perception/square_gate/guidance_error"', source)
         self.assertIn('"/offboard_mission/state"', source)
         self.assertIn('strftime("gate_alignment_%Y%m%d_%H%M%S")', source)
+
+    def test_gate_alignment_vertical_correction_reaches_measured_gate_center(self) -> None:
+        controller = (
+            SRC_DIR / "racing_px4_control" / "config" / "px4_interface.yaml"
+        ).read_text(encoding="utf-8")
+
+        self.assertIn("max_alignment_vertical_step_m: 0.60", controller)
