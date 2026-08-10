@@ -22,7 +22,7 @@ def estimate_square_gate(
     *,
     min_size: float = 0.20,
     max_size: float = 5.00,
-    min_frame_score: float = 0.55,
+    min_frame_score: float = 0.32,
     max_plane_rms: float = 0.08,
 ) -> SquareGateEstimate | None:
     """Estimate a gate pose from points sampled along its four frame edges.

@@ -49,3 +49,18 @@ def test_rejects_filled_planar_surface_without_hollow_center() -> None:
     points = np.column_stack((xx.ravel(), yy.ravel(), np.full(xx.size, 2.0)))
 
     assert estimate_square_gate(points) is None
+
+
+def test_accepts_gate_frame_with_unrelated_points_inside_opening() -> None:
+    frame = _rectangle_frame_points(width=1.20, height=1.00)
+    xs = np.linspace(-0.55, 0.55, 30)
+    ys = np.linspace(-0.45, 0.45, 25)
+    xx, yy = np.meshgrid(xs, ys)
+    clutter = np.column_stack((xx.ravel(), yy.ravel()))
+    planar_points = np.vstack((frame, clutter))
+    points = np.column_stack((planar_points, np.full(planar_points.shape[0], 2.0)))
+
+    estimate = estimate_square_gate(points)
+
+    assert estimate is not None
+    assert estimate.frame_score > 0.32
