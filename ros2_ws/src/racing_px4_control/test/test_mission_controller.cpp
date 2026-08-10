@@ -18,6 +18,12 @@ Telemetry valid_telemetry()
   telemetry.position_age_s = 0.0;
   telemetry.landed = true;
   telemetry.heading = 0.0;
+  telemetry.preflight_checks_pass = true;
+  telemetry.vio_sanity_ok = true;
+  telemetry.estimator_healthy = true;
+  telemetry.velocity_valid = true;
+  telemetry.heading_good_for_control = true;
+  telemetry.dead_reckoning = false;
   return telemetry;
 }
 
@@ -233,6 +239,7 @@ TEST(MissionController, GateAlignmentWaitsForRcArmBeforeRequestingOffboard)
   config.allow_mission_start = true;
   config.allow_arming_command = false;
   config.enable_gate_alignment = true;
+  config.preflight_stable_s = 0.0;
   config.warmup_duration_s = 1.0;
   config.phase_timeout_s = 2.0;
   MissionController mission{config};
@@ -264,12 +271,54 @@ TEST(MissionController, GateAlignmentWaitsForRcArmBeforeRequestingOffboard)
   EXPECT_TRUE(output.publish_setpoint);
 }
 
+TEST(MissionController, GateAlignmentRequiresContinuousHealthyPreflightAfterArming)
+{
+  MissionConfig config{};
+  config.allow_mission_start = true;
+  config.allow_arming_command = false;
+  config.enable_gate_alignment = true;
+  config.preflight_stable_s = 2.0;
+  MissionController mission{config};
+  auto telemetry = valid_telemetry();
+  telemetry.preflight_checks_pass = true;
+  telemetry.vio_sanity_ok = true;
+  telemetry.estimator_healthy = true;
+  telemetry.velocity_valid = true;
+  telemetry.heading_good_for_control = true;
+  telemetry.dead_reckoning = false;
+
+  ASSERT_TRUE(mission.start(0.0));
+  mission.update(0.0, telemetry);
+  ASSERT_EQ(mission.state(), MissionState::WaitForArm);
+
+  telemetry.armed = true;
+  telemetry.landed = false;
+  auto output = mission.update(0.1, telemetry);
+  EXPECT_EQ(mission.state(), MissionState::WaitForArm);
+  EXPECT_FALSE(output.request_offboard);
+
+  telemetry.vio_sanity_ok = false;
+  mission.update(1.5, telemetry);
+  EXPECT_EQ(mission.state(), MissionState::WaitForArm);
+
+  telemetry.vio_sanity_ok = true;
+  mission.update(2.0, telemetry);
+  output = mission.update(3.9, telemetry);
+  EXPECT_EQ(mission.state(), MissionState::WaitForArm);
+  EXPECT_FALSE(output.request_offboard);
+
+  output = mission.update(4.1, telemetry);
+  EXPECT_EQ(mission.state(), MissionState::Warmup);
+  EXPECT_TRUE(output.publish_setpoint);
+}
+
 TEST(MissionController, GateAlignmentRecapturesHomeWhenRcArms)
 {
   MissionConfig config{};
   config.allow_mission_start = true;
   config.allow_arming_command = false;
   config.enable_gate_alignment = true;
+  config.preflight_stable_s = 0.0;
   config.warmup_duration_s = 1.0;
   MissionController mission{config};
   auto telemetry = valid_telemetry();
@@ -302,6 +351,7 @@ TEST(MissionController, GateAlignmentMovesOnlyRightAndVerticalInNed)
   config.warmup_duration_s = 0.0;
   config.hover_duration_s = 0.0;
   config.enable_gate_alignment = true;
+  config.preflight_stable_s = 0.0;
   config.alignment_gain = 1.0;
   MissionController mission{config};
   auto telemetry = valid_telemetry();
@@ -333,6 +383,7 @@ TEST(MissionController, GateAlignmentHoldsLastTargetWhenGuidanceIsInvalid)
   config.warmup_duration_s = 0.0;
   config.hover_duration_s = 0.0;
   config.enable_gate_alignment = true;
+  config.preflight_stable_s = 0.0;
   MissionController mission{config};
   auto telemetry = valid_telemetry();
 
@@ -359,6 +410,7 @@ TEST(MissionController, GateAlignmentIgnoresStaleGuidance)
   config.warmup_duration_s = 0.0;
   config.hover_duration_s = 0.0;
   config.enable_gate_alignment = true;
+  config.preflight_stable_s = 0.0;
   config.gate_guidance_timeout_s = 0.5;
   MissionController mission{config};
   auto telemetry = valid_telemetry();
@@ -384,6 +436,7 @@ TEST(MissionController, GateAlignmentLandsAfterContinuousCenteredHold)
   config.warmup_duration_s = 0.0;
   config.hover_duration_s = 0.0;
   config.enable_gate_alignment = true;
+  config.preflight_stable_s = 0.0;
   config.alignment_hold_s = 1.0;
   MissionController mission{config};
   auto telemetry = valid_telemetry();

@@ -1,4 +1,5 @@
 #include <geometry_msgs/msg/vector3_stamped.hpp>
+#include <px4_msgs/msg/estimator_status_flags.hpp>
 #include <px4_msgs/msg/offboard_control_mode.hpp>
 #include <px4_msgs/msg/trajectory_setpoint.hpp>
 #include <px4_msgs/msg/vehicle_command.hpp>
@@ -35,6 +36,9 @@ public:
     config.forward_distance_m = declare_parameter("forward_distance_m", 1.0);
     config.hover_duration_s = declare_parameter("hover_duration_s", 5.0);
     config.warmup_duration_s = declare_parameter("warmup_duration_s", 1.0);
+    config.preflight_stable_s = declare_parameter("preflight_stable_s", 2.0);
+    config.preflight_max_speed_m_s = declare_parameter("preflight_max_speed_m_s", 0.15);
+    config.preflight_max_drift_m = declare_parameter("preflight_max_drift_m", 0.15);
     config.position_timeout_s = declare_parameter("position_timeout_s", 1.0);
     config.phase_timeout_s = declare_parameter("phase_timeout_s", 20.0);
     config.target_tolerance_m = declare_parameter("target_tolerance_m", 0.25);
@@ -51,10 +55,15 @@ public:
     config.alignment_hold_s = declare_parameter("alignment_hold_s", 2.0);
     auto_start_ = declare_parameter("auto_start", false);
     command_retry_s_ = declare_parameter("command_retry_s", 1.0);
+    health_timeout_s_ = declare_parameter("health_timeout_s", 1.5);
     const auto local_position_topic = declare_parameter(
       "local_position_topic", std::string{"/fmu/out/vehicle_local_position_v1"});
     const auto vehicle_status_topic = declare_parameter(
       "vehicle_status_topic", std::string{"/fmu/out/vehicle_status_v1"});
+    const auto estimator_status_topic = declare_parameter(
+      "estimator_status_topic", std::string{"/fmu/out/estimator_status_flags"});
+    const auto vio_sanity_topic = declare_parameter(
+      "vio_sanity_topic", std::string{"/uav/vio_sanity_ok"});
     const auto land_detected_topic = declare_parameter(
       "land_detected_topic", std::string{"/fmu/out/vehicle_land_detected"});
     const auto gate_guidance_topic = declare_parameter(
@@ -76,6 +85,13 @@ public:
         telemetry_.y = msg->y;
         telemetry_.z = msg->z;
         telemetry_.heading = msg->heading;
+        telemetry_.vx = msg->vx;
+        telemetry_.vy = msg->vy;
+        telemetry_.vz = msg->vz;
+        telemetry_.velocity_valid = msg->v_xy_valid && msg->v_z_valid &&
+          std::isfinite(msg->vx) && std::isfinite(msg->vy) && std::isfinite(msg->vz);
+        telemetry_.heading_good_for_control = msg->heading_good_for_control;
+        telemetry_.dead_reckoning = msg->dead_reckoning;
         last_position_rx_ = now();
         position_received_ = true;
       });
@@ -85,6 +101,24 @@ public:
         telemetry_.armed = msg->arming_state == px4_msgs::msg::VehicleStatus::ARMING_STATE_ARMED;
         telemetry_.offboard =
           msg->nav_state == px4_msgs::msg::VehicleStatus::NAVIGATION_STATE_OFFBOARD;
+        telemetry_.preflight_checks_pass = msg->pre_flight_checks_pass;
+        telemetry_.failsafe = msg->failsafe;
+        last_vehicle_status_rx_ = now();
+        vehicle_status_received_ = true;
+      });
+    estimator_status_sub_ = create_subscription<px4_msgs::msg::EstimatorStatusFlags>(
+      estimator_status_topic, input_qos,
+      [this](const px4_msgs::msg::EstimatorStatusFlags::SharedPtr msg) {
+        telemetry_.estimator_healthy = msg->cs_ev_pos && msg->cs_ev_hgt &&
+          !msg->reject_hor_pos && !msg->reject_ver_pos &&
+          !msg->cs_inertial_dead_reckoning;
+        last_estimator_status_rx_ = now();
+        estimator_status_received_ = true;
+      });
+    vio_sanity_sub_ = create_subscription<std_msgs::msg::Bool>(
+      vio_sanity_topic, rclcpp::QoS(1).reliable().transient_local(),
+      [this](const std_msgs::msg::Bool::SharedPtr msg) {
+        telemetry_.vio_sanity_ok = msg->data;
       });
     land_detected_sub_ = create_subscription<px4_msgs::msg::VehicleLandDetected>(
       land_detected_topic, input_qos,
@@ -183,6 +217,16 @@ private:
     telemetry_.gate_guidance_age_s = gate_guidance_received_ ?
       (now() - last_gate_guidance_rx_).seconds() :
       std::numeric_limits<double>::infinity();
+    if (!vehicle_status_received_ ||
+      (now() - last_vehicle_status_rx_).seconds() > health_timeout_s_)
+    {
+      telemetry_.preflight_checks_pass = false;
+    }
+    if (!estimator_status_received_ ||
+      (now() - last_estimator_status_rx_).seconds() > health_timeout_s_)
+    {
+      telemetry_.estimator_healthy = false;
+    }
 
     const auto previous_state = mission_->state();
     const auto output = mission_->update(seconds_now(), telemetry_);
@@ -275,14 +319,21 @@ private:
   bool auto_start_{false};
   bool auto_start_attempted_{false};
   bool position_received_{false};
+  bool vehicle_status_received_{false};
+  bool estimator_status_received_{false};
   bool gate_guidance_received_{false};
   double command_retry_s_{1.0};
+  double health_timeout_s_{1.5};
   double last_command_s_{-std::numeric_limits<double>::infinity()};
   rclcpp::Time last_position_rx_{0, 0, RCL_ROS_TIME};
+  rclcpp::Time last_vehicle_status_rx_{0, 0, RCL_ROS_TIME};
+  rclcpp::Time last_estimator_status_rx_{0, 0, RCL_ROS_TIME};
   rclcpp::Time last_gate_guidance_rx_{0, 0, RCL_ROS_TIME};
 
   rclcpp::Subscription<px4_msgs::msg::VehicleLocalPosition>::SharedPtr local_position_sub_;
   rclcpp::Subscription<px4_msgs::msg::VehicleStatus>::SharedPtr vehicle_status_sub_;
+  rclcpp::Subscription<px4_msgs::msg::EstimatorStatusFlags>::SharedPtr estimator_status_sub_;
+  rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr vio_sanity_sub_;
   rclcpp::Subscription<px4_msgs::msg::VehicleLandDetected>::SharedPtr land_detected_sub_;
   rclcpp::Subscription<geometry_msgs::msg::Vector3Stamped>::SharedPtr gate_guidance_sub_;
   rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr gate_guidance_valid_sub_;

@@ -27,3 +27,11 @@ class GateAlignmentLaunchContractTest(unittest.TestCase):
         self.assertIn(
             "aligns to the detected gate, then lands without crossing", source
         )
+
+    def test_hardware_uses_proven_visual_odometry_output_rate(self) -> None:
+        source = (LAUNCH_DIR / "hardware.launch.py").read_text(encoding="utf-8")
+
+        self.assertIn('"pose_topic_in": "/ov_msckf/poseimu"', source)
+        self.assertIn('"pose_fallback_delay_s": 0.12', source)
+        self.assertIn('"max_output_rate_hz": 35.0', source)
+        self.assertIn('"forward_velocity": False', source)

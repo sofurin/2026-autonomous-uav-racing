@@ -161,7 +161,23 @@ def generate_launch_description():
                 name="odom_bridge",
                 output="screen",
                 condition=IfCondition(start_visual_odometry_bridge),
-                parameters=[{"odom_topic_in": "/ov_msckf/odomimu"}],
+                parameters=[
+                    {
+                        "odom_topic_in": "/ov_msckf/odomimu",
+                        "pose_topic_in": "/ov_msckf/poseimu",
+                        "pose_fallback_delay_s": 0.12,
+                        # Match the flight-proven waypoint launch. At 30 Hz,
+                        # boundary aliasing reduced PX4 EV output to 16-20 Hz.
+                        "max_output_rate_hz": 35.0,
+                        "forward_velocity": False,
+                        "max_position_variance_m2": 0.25,
+                        "max_attitude_variance_rad2": 0.25,
+                        "max_velocity_variance_m2_s2": 1.0,
+                        "max_position_step_m": 0.05,
+                        "max_position_prediction_error_m": 0.025,
+                        "max_vio_speed_m_s": 2.0,
+                    }
+                ],
             ),
             IncludeLaunchDescription(
                 PythonLaunchDescriptionSource(

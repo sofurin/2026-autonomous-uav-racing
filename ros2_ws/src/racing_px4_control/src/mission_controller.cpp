@@ -24,6 +24,7 @@ bool MissionController::start(const double now_s)
   reason_.clear();
   home_captured_ = false;
   alignment_centered_ = false;
+  reset_preflight_stability();
   transition(MissionState::WaitForPosition, now_s);
   return true;
 }
@@ -47,13 +48,34 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
     return output_for_state();
   }
 
+  if (config_.enable_gate_alignment && state_ == MissionState::WaitForArm) {
+    if (!telemetry.armed) {
+      reset_preflight_stability();
+      return output_for_state();
+    }
+    if (!gate_preflight_is_healthy(telemetry)) {
+      reset_preflight_stability();
+      return output_for_state();
+    }
+    if (!preflight_stability_started_) {
+      preflight_stability_started_ = true;
+      preflight_stable_since_s_ = now_s;
+      preflight_anchor_x_ = telemetry.x;
+      preflight_anchor_y_ = telemetry.y;
+      preflight_anchor_z_ = telemetry.z;
+    } else if (!gate_preflight_drift_is_stable(telemetry)) {
+      reset_preflight_stability();
+      return output_for_state();
+    }
+    if (now_s - preflight_stable_since_s_ >= config_.preflight_stable_s) {
+      capture_home(telemetry);
+      reset_preflight_stability();
+      transition(MissionState::Warmup, now_s);
+    }
+    return output_for_state();
+  }
   if (!position_is_fresh(telemetry)) {
     return fail(now_s, telemetry, "PX4 local position became invalid or stale");
-  }
-  if (config_.enable_gate_alignment && state_ == MissionState::WaitForArm && telemetry.armed) {
-    capture_home(telemetry);
-    transition(MissionState::Warmup, now_s);
-    return output_for_state();
   }
   if (telemetry.armed && flight_boundary_exceeded(telemetry)) {
     return fail(now_s, telemetry, "mission safety boundary exceeded");
@@ -255,6 +277,31 @@ bool MissionController::state_requires_offboard() const
   return state_ == MissionState::Takeoff || state_ == MissionState::Hover ||
          state_ == MissionState::GateAlign || state_ == MissionState::Forward ||
          state_ == MissionState::Return;
+}
+
+bool MissionController::gate_preflight_is_healthy(const Telemetry & telemetry) const
+{
+  const double speed = std::sqrt(
+    telemetry.vx * telemetry.vx + telemetry.vy * telemetry.vy + telemetry.vz * telemetry.vz);
+  return position_is_fresh(telemetry) && telemetry.preflight_checks_pass &&
+         !telemetry.failsafe && telemetry.vio_sanity_ok && telemetry.estimator_healthy &&
+         telemetry.velocity_valid && telemetry.heading_good_for_control &&
+         !telemetry.dead_reckoning && std::isfinite(speed) &&
+         speed <= config_.preflight_max_speed_m_s;
+}
+
+bool MissionController::gate_preflight_drift_is_stable(const Telemetry & telemetry) const
+{
+  return std::sqrt(
+    std::pow(telemetry.x - preflight_anchor_x_, 2) +
+    std::pow(telemetry.y - preflight_anchor_y_, 2) +
+    std::pow(telemetry.z - preflight_anchor_z_, 2)) <= config_.preflight_max_drift_m;
+}
+
+void MissionController::reset_preflight_stability()
+{
+  preflight_stability_started_ = false;
+  preflight_stable_since_s_ = 0.0;
 }
 
 void MissionController::capture_home(const Telemetry & telemetry)
