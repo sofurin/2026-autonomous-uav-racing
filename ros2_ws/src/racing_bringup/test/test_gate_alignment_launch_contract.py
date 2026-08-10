@@ -27,7 +27,11 @@ class GateAlignmentLaunchContractTest(unittest.TestCase):
         source = (LAUNCH_DIR / "gate_alignment.launch.py").read_text(encoding="utf-8")
 
         self.assertIn('"enable_gate_alignment": "true"', source)
-        self.assertIn('"enable_gate_crossing": "true"', source)
+        self.assertIn(
+            'DeclareLaunchArgument("enable_gate_crossing", default_value="true")',
+            source,
+        )
+        self.assertIn('"enable_gate_crossing": enable_gate_crossing', source)
         self.assertIn('"auto_start": "false"', source)
         self.assertIn('"allow_arming_command": "false"', source)
         self.assertIn('"forward_distance_m": "0.0"', source)

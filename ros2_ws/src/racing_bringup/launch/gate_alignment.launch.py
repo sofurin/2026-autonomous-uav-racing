@@ -76,6 +76,7 @@ def generate_launch_description():
     openvins_share = Path(get_package_share_directory("ov_msckf"))
     openvins_config_path = LaunchConfiguration("openvins_config_path")
     start_rviz = LaunchConfiguration("start_rviz")
+    enable_gate_crossing = LaunchConfiguration("enable_gate_crossing")
     xrce_agent_port = LaunchConfiguration("xrce_agent_port")
     square_gate_perception = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(
@@ -96,6 +97,7 @@ def generate_launch_description():
                 ),
             ),
             DeclareLaunchArgument("start_rviz", default_value="false"),
+            DeclareLaunchArgument("enable_gate_crossing", default_value="true"),
             DeclareLaunchArgument("xrce_agent_port", default_value="8888"),
             DeclareLaunchArgument("record_bag", default_value="true"),
             DeclareLaunchArgument(
@@ -128,7 +130,7 @@ def generate_launch_description():
                     "planned_descent_rate_m_s": "0.15",
                     "land_handoff_height_m": "0.10",
                     "enable_gate_alignment": "true",
-                    "enable_gate_crossing": "true",
+                    "enable_gate_crossing": enable_gate_crossing,
                     "max_altitude_m": "1.6",
                     "max_horizontal_distance_m": "2.5",
                     "prediction_error_consecutive_samples": "3",
