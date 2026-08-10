@@ -4,10 +4,10 @@ from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import (
     DeclareLaunchArgument,
-    GroupAction,
     IncludeLaunchDescription,
     LogInfo,
     OpaqueFunction,
+    TimerAction,
 )
 from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
@@ -67,9 +67,48 @@ def _start_openvins(context):
 
 
 def generate_launch_description():
-    realsense_share = Path(
-        get_package_share_directory("realsense2_camera")
+    realsense = Node(
+        package="realsense2_camera",
+        executable="realsense2_camera_node",
+        namespace="camera",
+        name="realsense2_camera",
+        output="screen",
+        condition=IfCondition(LaunchConfiguration("start_camera")),
+        parameters=[
+            {
+                "camera_name": "camera",
+                "enable_color": False,
+                "enable_depth": True,
+                "enable_infra1": True,
+                "enable_infra2": True,
+                "depth_module.depth_profile": "848x480x30",
+                "depth_module.infra_profile": "848x480x30",
+                "pointcloud.enable": True,
+                "depth_module.emitter_enabled": 0,
+                "depth_module.enable_auto_exposure": False,
+                "depth_module.exposure": 8500,
+                "depth_module.gain": 16,
+                "enable_gyro": False,
+                "enable_accel": False,
+            }
+        ],
     )
+    imu_bridge = Node(
+        package="uav_controller",
+        executable="imu_bridge",
+        name="imu_bridge",
+        output="screen",
+        condition=IfCondition(LaunchConfiguration("start_imu_bridge")),
+        parameters=[
+            {
+                "sensor_combined_topic": "fmu/out/sensor_combined",
+                "imu_topic_out": "/px4/imu",
+                "moving_average_samples": 3,
+            }
+        ],
+    )
+    start_openvins = OpaqueFunction(function=_start_openvins)
+
     return LaunchDescription(
         [
             DeclareLaunchArgument("start_camera", default_value="true"),
@@ -80,47 +119,8 @@ def generate_launch_description():
                 "calibration_approved", default_value="false"
             ),
             DeclareLaunchArgument("openvins_config_path", default_value=""),
-            GroupAction(
-                condition=IfCondition(LaunchConfiguration("start_camera")),
-                forwarding=False,
-                actions=[
-                    IncludeLaunchDescription(
-                        PythonLaunchDescriptionSource(
-                            str(
-                                realsense_share
-                                / "launch"
-                                / "rs_launch.py"
-                            )
-                        ),
-                        launch_arguments={
-                            "enable_color": "false",
-                            "enable_depth": "true",
-                            "enable_infra1": "true",
-                            "enable_infra2": "true",
-                            "depth_module.depth_profile": "848x480x30",
-                            "depth_module.infra_profile": "848x480x30",
-                        }.items(),
-                    )
-                ],
-            ),
-            Node(
-                package="racing_camera",
-                executable="px4_imu_bridge",
-                name="px4_imu_bridge",
-                output="screen",
-                condition=IfCondition(
-                    LaunchConfiguration("start_imu_bridge")
-                ),
-                parameters=[
-                    {
-                        "input_topic": "/fmu/out/sensor_combined",
-                        "output_topic": "/vio/imu",
-                        "frame_id": "base_link",
-                        "max_sensor_skew_us": 2_000,
-                        "max_clock_offset_s": 0.1,
-                    }
-                ],
-            ),
-            OpaqueFunction(function=_start_openvins),
+            imu_bridge,
+            TimerAction(period=2.0, actions=[realsense]),
+            TimerAction(period=4.0, actions=[start_openvins]),
         ]
     )

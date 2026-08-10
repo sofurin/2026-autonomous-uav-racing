@@ -12,6 +12,7 @@ from launch.substitutions import EnvironmentVariable, LaunchConfiguration
 def generate_launch_description():
     bringup_share = Path(get_package_share_directory("racing_bringup"))
     perception_share = Path(get_package_share_directory("racing_perception"))
+    openvins_share = Path(get_package_share_directory("ov_msckf"))
     openvins_config_path = LaunchConfiguration("openvins_config_path")
     start_rviz = LaunchConfiguration("start_rviz")
     xrce_agent_port = LaunchConfiguration("xrce_agent_port")
@@ -22,9 +23,9 @@ def generate_launch_description():
                 "openvins_config_path",
                 default_value=EnvironmentVariable(
                     "OPENVINS_CONFIG_PATH",
-                    default_value=(
-                        "/root/docker_ws/calibration-work/"
-                        "openvins-reviewed-20260804/estimator_config.yaml"
+                    default_value=str(
+                        openvins_share
+                        / "config" / "d435" / "estimator_config.yaml"
                     ),
                 ),
             ),

@@ -1,5 +1,7 @@
 square_gate_detector:
   ros__parameters:
+    depth_topic: /camera/realsense2_camera/depth/image_rect_raw
+    camera_info_topic: /camera/realsense2_camera/depth/camera_info
     processing_rate_hz: 5.0
     min_depth_m: 0.5
     max_depth_m: 3.0

@@ -8,6 +8,7 @@ from launch.actions import (
     IncludeLaunchDescription,
     LogInfo,
     OpaqueFunction,
+    TimerAction,
 )
 from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
@@ -84,6 +85,50 @@ def generate_launch_description():
     )
     calibration_approved = LaunchConfiguration("calibration_approved")
     openvins_config_path = LaunchConfiguration("openvins_config_path")
+
+    visual_odometry_bridge = Node(
+        package="uav_controller",
+        executable="odom_bridge",
+        name="odom_bridge",
+        output="screen",
+        condition=IfCondition(start_visual_odometry_bridge),
+        parameters=[
+            {
+                "odom_topic_in": "/ov_msckf/odomimu",
+                "pose_topic_in": "/ov_msckf/poseimu",
+                "pose_fallback_delay_s": 0.12,
+                "max_output_rate_hz": 35.0,
+                "forward_velocity": False,
+                "max_position_variance_m2": 0.25,
+                "max_attitude_variance_rad2": 0.25,
+                "max_velocity_variance_m2_s2": 1.0,
+                "max_position_step_m": 0.05,
+                "max_position_prediction_error_m": 0.025,
+                "prediction_error_consecutive_samples": ParameterValue(
+                    prediction_error_consecutive_samples,
+                    value_type=int,
+                ),
+                "max_vio_speed_m_s": 2.0,
+            }
+        ],
+    )
+    offboard_controller = IncludeLaunchDescription(
+        PythonLaunchDescriptionSource(
+            str(control_share / "launch" / "offboard_mission.launch.py")
+        ),
+        condition=IfCondition(start_offboard_controller),
+        launch_arguments={
+            "allow_mission_start": allow_mission_start,
+            "allow_arming_command": allow_arming_command,
+            "auto_start": auto_start,
+            "takeoff_altitude_m": takeoff_altitude_m,
+            "forward_distance_m": forward_distance_m,
+            "hover_duration_s": hover_duration_s,
+            "enable_gate_alignment": enable_gate_alignment,
+            "max_altitude_m": max_altitude_m,
+            "max_horizontal_distance_m": max_horizontal_distance_m,
+        }.items(),
+    )
 
     return LaunchDescription(
         [
@@ -162,51 +207,8 @@ def generate_launch_description():
                     "openvins_config_path": openvins_config_path,
                 }.items(),
             ),
-            Node(
-                package="uav_controller",
-                executable="odom_bridge",
-                name="odom_bridge",
-                output="screen",
-                condition=IfCondition(start_visual_odometry_bridge),
-                parameters=[
-                    {
-                        "odom_topic_in": "/ov_msckf/odomimu",
-                        "pose_topic_in": "/ov_msckf/poseimu",
-                        "pose_fallback_delay_s": 0.12,
-                        # Match the flight-proven waypoint launch. At 30 Hz,
-                        # boundary aliasing reduced PX4 EV output to 16-20 Hz.
-                        "max_output_rate_hz": 35.0,
-                        "forward_velocity": False,
-                        "max_position_variance_m2": 0.25,
-                        "max_attitude_variance_rad2": 0.25,
-                        "max_velocity_variance_m2_s2": 1.0,
-                        "max_position_step_m": 0.05,
-                        "max_position_prediction_error_m": 0.025,
-                        "prediction_error_consecutive_samples": ParameterValue(
-                            prediction_error_consecutive_samples,
-                            value_type=int,
-                        ),
-                        "max_vio_speed_m_s": 2.0,
-                    }
-                ],
-            ),
-            IncludeLaunchDescription(
-                PythonLaunchDescriptionSource(
-                    str(control_share / "launch" / "offboard_mission.launch.py")
-                ),
-                condition=IfCondition(start_offboard_controller),
-                launch_arguments={
-                    "allow_mission_start": allow_mission_start,
-                    "allow_arming_command": allow_arming_command,
-                    "auto_start": auto_start,
-                    "takeoff_altitude_m": takeoff_altitude_m,
-                    "forward_distance_m": forward_distance_m,
-                    "hover_duration_s": hover_duration_s,
-                    "enable_gate_alignment": enable_gate_alignment,
-                    "max_altitude_m": max_altitude_m,
-                    "max_horizontal_distance_m": max_horizontal_distance_m,
-                }.items(),
-            ),
+            TimerAction(period=5.0, actions=[visual_odometry_bridge]),
+            TimerAction(period=6.0, actions=[offboard_controller]),
             LogInfo(
                 msg=(
                     "Hardware mode selected. XRCE transport and Offboard control "

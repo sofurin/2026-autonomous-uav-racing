@@ -3,6 +3,7 @@ import unittest
 
 
 LAUNCH_DIR = Path(__file__).resolve().parents[1] / "launch"
+SRC_DIR = Path(__file__).resolve().parents[2]
 
 
 class GateAlignmentLaunchContractTest(unittest.TestCase):
@@ -47,4 +48,50 @@ class GateAlignmentLaunchContractTest(unittest.TestCase):
         self.assertIn(
             '"prediction_error_consecutive_samples": "3"',
             gate,
+        )
+
+    def test_gate_alignment_reuses_flight_proven_camera_and_imu_stack(self) -> None:
+        camera = (
+            SRC_DIR / "racing_camera" / "launch" / "d435_vio.launch.py"
+        ).read_text(encoding="utf-8")
+
+        self.assertIn('namespace="camera"', camera)
+        self.assertIn('name="realsense2_camera"', camera)
+        self.assertIn('"depth_module.emitter_enabled": 0', camera)
+        self.assertIn('"depth_module.enable_auto_exposure": False', camera)
+        self.assertIn('"depth_module.exposure": 8500', camera)
+        self.assertIn('"depth_module.gain": 16', camera)
+        self.assertIn('package="uav_controller"', camera)
+        self.assertIn('executable="imu_bridge"', camera)
+        self.assertIn('"moving_average_samples": 3', camera)
+        self.assertIn('"imu_topic_out": "/px4/imu"', camera)
+        self.assertIn('TimerAction(period=2.0, actions=[realsense])', camera)
+        self.assertIn('TimerAction(period=4.0, actions=[start_openvins])', camera)
+
+    def test_gate_alignment_uses_flight_proven_vio_config_and_start_order(self) -> None:
+        gate = (LAUNCH_DIR / "gate_alignment.launch.py").read_text(encoding="utf-8")
+        hardware = (LAUNCH_DIR / "hardware.launch.py").read_text(encoding="utf-8")
+
+        self.assertIn('"config" / "d435" / "estimator_config.yaml"', gate)
+        self.assertIn(
+            'TimerAction(period=5.0, actions=[visual_odometry_bridge])',
+            hardware,
+        )
+        self.assertIn(
+            'TimerAction(period=6.0, actions=[offboard_controller])',
+            hardware,
+        )
+
+    def test_gate_detector_subscribes_to_flight_proven_camera_topics(self) -> None:
+        detector = (
+            SRC_DIR / "racing_perception" / "config" / "square_gate.yaml"
+        ).read_text(encoding="utf-8")
+
+        self.assertIn(
+            "depth_topic: /camera/realsense2_camera/depth/image_rect_raw",
+            detector,
+        )
+        self.assertIn(
+            "camera_info_topic: /camera/realsense2_camera/depth/camera_info",
+            detector,
         )
