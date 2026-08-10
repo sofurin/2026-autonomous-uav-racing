@@ -21,6 +21,9 @@ class SquareGateDetectorNode(Node):
         self.declare_parameter("camera_info_topic", "/camera/camera/depth/camera_info")
         self.declare_parameter("pose_topic", "/perception/square_gate/pose")
         self.declare_parameter("size_topic", "/perception/square_gate/size")
+        self.declare_parameter(
+            "opening_size_topic", "/perception/square_gate/opening_size"
+        )
         self.declare_parameter("confidence_topic", "/perception/square_gate/confidence")
         self.declare_parameter("valid_topic", "/perception/square_gate/valid")
         self.declare_parameter("processing_rate_hz", 5.0)
@@ -34,6 +37,10 @@ class SquareGateDetectorNode(Node):
         self.declare_parameter("max_gate_size_m", 2.5)
         self.declare_parameter("min_frame_score", 0.32)
         self.declare_parameter("max_plane_rms_m", 0.08)
+        self.declare_parameter("expected_opening_width_m", 1.2)
+        self.declare_parameter("expected_opening_height_m", 0.7)
+        self.declare_parameter("expected_center_height_m", 1.5)
+        self.declare_parameter("max_aspect_ratio_log_error", 0.20)
 
         rate_hz = float(self.get_parameter("processing_rate_hz").value)
         if rate_hz <= 0.0:
@@ -43,6 +50,17 @@ class SquareGateDetectorNode(Node):
         self._intrinsics: CameraIntrinsics | None = None
         self._frame_id = ""
         self._errors = 0
+        self._expected_opening_width_m = float(
+            self.get_parameter("expected_opening_width_m").value
+        )
+        self._expected_opening_height_m = float(
+            self.get_parameter("expected_opening_height_m").value
+        )
+        self._expected_center_height_m = float(
+            self.get_parameter("expected_center_height_m").value
+        )
+        if self._expected_center_height_m <= 0.0:
+            raise ValueError("expected_center_height_m must be positive")
         self._config = DetectorConfig(
             min_depth_m=float(self.get_parameter("min_depth_m").value),
             max_depth_m=float(self.get_parameter("max_depth_m").value),
@@ -54,6 +72,11 @@ class SquareGateDetectorNode(Node):
             max_gate_size_m=float(self.get_parameter("max_gate_size_m").value),
             min_frame_score=float(self.get_parameter("min_frame_score").value),
             max_plane_rms_m=float(self.get_parameter("max_plane_rms_m").value),
+            expected_opening_width_m=self._expected_opening_width_m,
+            expected_opening_height_m=self._expected_opening_height_m,
+            max_aspect_ratio_log_error=float(
+                self.get_parameter("max_aspect_ratio_log_error").value
+            ),
         )
 
         pose_topic = str(self.get_parameter("pose_topic").value)
@@ -61,6 +84,11 @@ class SquareGateDetectorNode(Node):
         self._size_publisher = self.create_publisher(
             Vector3Stamped,
             str(self.get_parameter("size_topic").value),
+            10,
+        )
+        self._opening_size_publisher = self.create_publisher(
+            Vector3Stamped,
+            str(self.get_parameter("opening_size_topic").value),
             10,
         )
         self._confidence_publisher = self.create_publisher(
@@ -86,7 +114,11 @@ class SquareGateDetectorNode(Node):
             qos_profile_sensor_data,
         )
         self.get_logger().info(
-            f"Square-gate depth detector ready; publishing poses on {pose_topic}"
+            f"Square-gate depth detector ready; expected opening "
+            f"{self._expected_opening_width_m:.2f} x "
+            f"{self._expected_opening_height_m:.2f} m at world height "
+            f"{self._expected_center_height_m:.2f} m; publishing poses on "
+            f"{pose_topic}"
         )
 
     def _camera_info_callback(self, message: CameraInfo) -> None:
@@ -144,6 +176,12 @@ class SquareGateDetectorNode(Node):
         size.vector.x = estimate.width
         size.vector.y = estimate.height
         self._size_publisher.publish(size)
+
+        opening_size = Vector3Stamped()
+        opening_size.header = pose.header
+        opening_size.vector.x = self._expected_opening_width_m
+        opening_size.vector.y = self._expected_opening_height_m
+        self._opening_size_publisher.publish(opening_size)
 
         confidence = Float32()
         confidence.data = max(0.0, min(1.0, estimate.frame_score))

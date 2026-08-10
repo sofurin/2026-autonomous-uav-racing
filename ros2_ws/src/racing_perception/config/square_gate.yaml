@@ -11,3 +11,7 @@ square_gate_detector:
     max_gate_size_m: 2.5
     min_frame_score: 0.32
     max_plane_rms_m: 0.08
+    expected_opening_width_m: 1.2
+    expected_opening_height_m: 0.7
+    expected_center_height_m: 1.5
+    max_aspect_ratio_log_error: 0.20

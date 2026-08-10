@@ -4,15 +4,24 @@ from racing_perception.depth_geometry import CameraIntrinsics
 from racing_perception.square_gate_detector import DetectorConfig, detect_square_gates
 
 
-def _synthetic_depth(*, filled: bool) -> np.ndarray:
+def _synthetic_depth(
+    *,
+    filled: bool,
+    width_pixels: int = 61,
+    height_pixels: int = 51,
+) -> np.ndarray:
     depth = np.zeros((100, 120), dtype=np.uint16)
+    x_min = (depth.shape[1] - width_pixels) // 2
+    x_max = x_min + width_pixels
+    y_min = (depth.shape[0] - height_pixels) // 2
+    y_max = y_min + height_pixels
     if filled:
-        depth[25:76, 30:91] = 2000
+        depth[y_min:y_max, x_min:x_max] = 2000
     else:
-        depth[25:28, 30:91] = 2000
-        depth[73:76, 30:91] = 2000
-        depth[25:76, 30:33] = 2000
-        depth[25:76, 88:91] = 2000
+        depth[y_min : y_min + 3, x_min:x_max] = 2000
+        depth[y_max - 3 : y_max, x_min:x_max] = 2000
+        depth[y_min:y_max, x_min : x_min + 3] = 2000
+        depth[y_min:y_max, x_max - 3 : x_max] = 2000
     return depth
 
 
@@ -48,3 +57,50 @@ def test_rejects_solid_depth_patch() -> None:
     )
 
     assert detect_square_gates(_synthetic_depth(filled=True), intrinsics, config) == []
+
+
+def test_expected_opening_ratio_accepts_scaled_outer_frame() -> None:
+    intrinsics = CameraIntrinsics(fx=100.0, fy=100.0, cx=60.0, cy=50.0)
+    config = DetectorConfig(
+        min_depth_m=1.5,
+        max_depth_m=2.5,
+        cluster_tolerance_m=0.05,
+        min_cluster_points=50,
+        min_gate_size_m=0.5,
+        max_gate_size_m=2.5,
+        expected_opening_width_m=1.2,
+        expected_opening_height_m=0.7,
+        max_aspect_ratio_log_error=0.10,
+    )
+
+    detections = detect_square_gates(
+        _synthetic_depth(filled=False, width_pixels=86, height_pixels=51),
+        intrinsics,
+        config,
+    )
+
+    assert len(detections) == 1
+    assert detections[0].aspect_ratio_log_error < 0.10
+
+
+def test_expected_opening_ratio_rejects_wrong_shape() -> None:
+    intrinsics = CameraIntrinsics(fx=100.0, fy=100.0, cx=60.0, cy=50.0)
+    config = DetectorConfig(
+        min_depth_m=1.5,
+        max_depth_m=2.5,
+        cluster_tolerance_m=0.05,
+        min_cluster_points=50,
+        min_gate_size_m=0.5,
+        max_gate_size_m=2.5,
+        expected_opening_width_m=1.2,
+        expected_opening_height_m=0.7,
+        max_aspect_ratio_log_error=0.10,
+    )
+
+    detections = detect_square_gates(
+        _synthetic_depth(filled=False, width_pixels=61, height_pixels=51),
+        intrinsics,
+        config,
+    )
+
+    assert detections == []
