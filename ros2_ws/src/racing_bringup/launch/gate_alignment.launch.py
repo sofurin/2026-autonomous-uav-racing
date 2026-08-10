@@ -56,6 +56,7 @@ def generate_launch_description():
                     "enable_gate_alignment": "true",
                     "max_altitude_m": "1.5",
                     "max_horizontal_distance_m": "1.5",
+                    "prediction_error_consecutive_samples": "3",
                 }.items(),
             ),
             IncludeLaunchDescription(

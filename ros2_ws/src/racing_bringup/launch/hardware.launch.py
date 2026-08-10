@@ -13,6 +13,7 @@ from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import EnvironmentVariable, LaunchConfiguration
 from launch_ros.actions import Node
+from launch_ros.parameter_descriptions import ParameterValue
 
 from racing_bringup.hardware_transport import (
     serial_agent_command,
@@ -70,6 +71,9 @@ def generate_launch_description():
     max_horizontal_distance_m = LaunchConfiguration(
         "max_horizontal_distance_m"
     )
+    prediction_error_consecutive_samples = LaunchConfiguration(
+        "prediction_error_consecutive_samples"
+    )
     start_vio_inputs = LaunchConfiguration("start_vio_inputs")
     start_camera = LaunchConfiguration("start_camera")
     start_imu_bridge = LaunchConfiguration("start_imu_bridge")
@@ -121,6 +125,9 @@ def generate_launch_description():
             DeclareLaunchArgument("max_altitude_m", default_value="2.0"),
             DeclareLaunchArgument(
                 "max_horizontal_distance_m", default_value="3.0"
+            ),
+            DeclareLaunchArgument(
+                "prediction_error_consecutive_samples", default_value="1"
             ),
             DeclareLaunchArgument("start_vio_inputs", default_value="false"),
             DeclareLaunchArgument("start_camera", default_value="true"),
@@ -175,6 +182,10 @@ def generate_launch_description():
                         "max_velocity_variance_m2_s2": 1.0,
                         "max_position_step_m": 0.05,
                         "max_position_prediction_error_m": 0.025,
+                        "prediction_error_consecutive_samples": ParameterValue(
+                            prediction_error_consecutive_samples,
+                            value_type=int,
+                        ),
                         "max_vio_speed_m_s": 2.0,
                     }
                 ],

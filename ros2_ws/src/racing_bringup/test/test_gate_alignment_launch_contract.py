@@ -35,3 +35,16 @@ class GateAlignmentLaunchContractTest(unittest.TestCase):
         self.assertIn('"pose_fallback_delay_s": 0.12', source)
         self.assertIn('"max_output_rate_hz": 35.0', source)
         self.assertIn('"forward_velocity": False', source)
+
+    def test_gate_alignment_debounces_only_prediction_error_spikes(self) -> None:
+        hardware = (LAUNCH_DIR / "hardware.launch.py").read_text(encoding="utf-8")
+        gate = (LAUNCH_DIR / "gate_alignment.launch.py").read_text(encoding="utf-8")
+
+        self.assertIn(
+            '"prediction_error_consecutive_samples", default_value="1"',
+            hardware,
+        )
+        self.assertIn(
+            '"prediction_error_consecutive_samples": "3"',
+            gate,
+        )
