@@ -51,7 +51,7 @@ public:
     config.max_alignment_horizontal_step_m = declare_parameter(
       "max_alignment_horizontal_step_m", 0.25);
     config.max_alignment_vertical_step_m = declare_parameter(
-      "max_alignment_vertical_step_m", 0.10);
+      "max_alignment_vertical_step_m", 0.35);
     config.alignment_hold_s = declare_parameter("alignment_hold_s", 2.0);
     config.planned_descent_rate_m_s = declare_parameter("planned_descent_rate_m_s", 0.15);
     config.land_handoff_height_m = declare_parameter("land_handoff_height_m", 0.10);

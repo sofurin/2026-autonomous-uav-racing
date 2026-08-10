@@ -44,7 +44,7 @@ struct MissionConfig
   double gate_guidance_timeout_s{0.5};
   double alignment_gain{0.7};
   double max_alignment_horizontal_step_m{0.25};
-  double max_alignment_vertical_step_m{0.10};
+  double max_alignment_vertical_step_m{0.35};
   double alignment_hold_s{2.0};
   double planned_descent_rate_m_s{0.15};
   double land_handoff_height_m{0.10};

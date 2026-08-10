@@ -375,6 +375,50 @@ TEST(MissionController, GateAlignmentMovesOnlyRightAndVerticalInNed)
   EXPECT_NEAR(output.target_z, -0.85, 1e-6);
 }
 
+TEST(MissionController, GateAlignmentAllowsFlightBagVerticalCorrection)
+{
+  MissionConfig config{};
+  config.allow_mission_start = true;
+  config.allow_arming_command = true;
+  config.warmup_duration_s = 0.0;
+  config.hover_duration_s = 0.0;
+  config.enable_gate_alignment = true;
+  config.preflight_stable_s = 0.0;
+  MissionController mission{config};
+  auto telemetry = valid_telemetry();
+
+  advance_gate_alignment_to_align(mission, telemetry);
+  telemetry.gate_guidance_valid = true;
+  telemetry.gate_guidance_age_s = 0.0;
+  telemetry.gate_vertical_error_m = -0.378;
+  const auto output = mission.update(0.6, telemetry);
+
+  EXPECT_NEAR(output.target_z, -1.2646, 1e-6);
+}
+
+TEST(MissionController, GateAlignmentTargetStaysInsideAltitudeBoundary)
+{
+  MissionConfig config{};
+  config.allow_mission_start = true;
+  config.allow_arming_command = true;
+  config.warmup_duration_s = 0.0;
+  config.hover_duration_s = 0.0;
+  config.enable_gate_alignment = true;
+  config.preflight_stable_s = 0.0;
+  config.alignment_gain = 1.0;
+  config.max_altitude_m = 1.2;
+  MissionController mission{config};
+  auto telemetry = valid_telemetry();
+
+  advance_gate_alignment_to_align(mission, telemetry);
+  telemetry.gate_guidance_valid = true;
+  telemetry.gate_guidance_age_s = 0.0;
+  telemetry.gate_vertical_error_m = -1.0;
+  const auto output = mission.update(0.6, telemetry);
+
+  EXPECT_NEAR(output.target_z, -1.2, 1e-6);
+}
+
 TEST(MissionController, GateAlignmentDoesNotAccumulateRepeatedGuidanceFromCurrentPosition)
 {
   MissionConfig config{};

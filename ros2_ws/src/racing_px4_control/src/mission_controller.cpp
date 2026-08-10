@@ -146,7 +146,10 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
           alignment_anchor_x_ - std::sin(home_heading_) * horizontal_step;
         alignment_target_y_ =
           alignment_anchor_y_ + std::cos(home_heading_) * horizontal_step;
-        alignment_target_z_ = alignment_anchor_z_ + vertical_step;
+        alignment_target_z_ = std::clamp(
+          alignment_anchor_z_ + vertical_step,
+          home_z_ - config_.max_altitude_m,
+          home_z_ + 0.5);
 
         if (telemetry.gate_centered) {
           if (!alignment_centered_) {
