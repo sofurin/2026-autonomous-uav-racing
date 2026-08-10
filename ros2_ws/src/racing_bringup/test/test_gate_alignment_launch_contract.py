@@ -154,3 +154,27 @@ class GateAlignmentLaunchContractTest(unittest.TestCase):
 
         self.assertIn("max_alignment_vertical_step_m: 0.60", controller)
         self.assertIn("alignment_hold_s: 1.5", controller)
+
+    def test_gate_guidance_callback_stores_forward_distance_on_valid_messages(self) -> None:
+        node = (
+            SRC_DIR
+            / "racing_px4_control"
+            / "src"
+            / "offboard_mission_node.cpp"
+        ).read_text(encoding="utf-8")
+
+        invalid_check = node.index("!std::isfinite(msg->vector.z)")
+        invalid_return = node.index("return;", invalid_check)
+        horizontal_store = node.index(
+            "telemetry_.gate_horizontal_error_m = msg->vector.x", invalid_return
+        )
+        vertical_store = node.index(
+            "telemetry_.gate_vertical_error_m = msg->vector.y", horizontal_store
+        )
+        forward_store = node.index(
+            "telemetry_.gate_forward_distance_m = msg->vector.z", vertical_store
+        )
+
+        self.assertLess(invalid_return, horizontal_store)
+        self.assertLess(horizontal_store, vertical_store)
+        self.assertLess(vertical_store, forward_store)
