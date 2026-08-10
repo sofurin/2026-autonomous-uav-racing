@@ -8,12 +8,16 @@ square_gate_detector:
     # 848x480 live profiling on the NUC: stride 4 took ~366 ms/frame;
     # stride 8 took ~95 ms/frame while retaining enough samples on the frame.
     pixel_stride: 8
-    cluster_tolerance_m: 0.06
+    # Flight bag gate_alignment_20260810_220428: 0.08 m kept the measured
+    # 1.72 x 0.87 m gate connected; >=0.12 m began merging background clutter.
+    cluster_tolerance_m: 0.08
     min_cluster_points: 25
     max_cluster_points: 50000
     min_gate_size_m: 0.4
     max_gate_size_m: 2.5
-    min_frame_score: 0.32
+    # The fabric frame scored 0.18-0.24 in flight while remaining stable under
+    # the facing-normal and opening-aspect priors.
+    min_frame_score: 0.18
     max_plane_rms_m: 0.08
     expected_opening_width_m: 1.2
     expected_opening_height_m: 0.7
