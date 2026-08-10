@@ -7,7 +7,7 @@ camera_adapter:
     point_cloud_topic: /camera/camera/depth/color/points
     infra1_image_topic: /camera/camera/infra1/image_rect_raw
     infra2_image_topic: /camera/camera/infra2/image_rect_raw
-    imu_topic: /vio/imu
+    imu_topic: /px4/imu
     camera_frame: camera_link
     optical_frame: camera_optical_frame
     use_depth: true

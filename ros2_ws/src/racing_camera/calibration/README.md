@@ -5,7 +5,7 @@ Store the selected competition camera's reviewed intrinsic and extrinsic calibra
 The hardware adapter must publish the topic and frame contract in `config/topic_contract.yaml`. The simulator must expose the same names and compatible image encodings.
 
 The selected Intel RealSense D435 has no IMU. OpenVINS therefore consumes the
-flight controller IMU through `/vio/imu` and the two rectified infrared streams:
+flight controller IMU through `/px4/imu` and the two rectified infrared streams:
 
 - `/camera/camera/infra1/image_rect_raw`
 - `/camera/camera/infra2/image_rect_raw`

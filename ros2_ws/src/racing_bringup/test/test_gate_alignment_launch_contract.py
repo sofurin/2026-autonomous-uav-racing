@@ -68,6 +68,17 @@ class GateAlignmentLaunchContractTest(unittest.TestCase):
         self.assertIn('TimerAction(period=2.0, actions=[realsense])', camera)
         self.assertIn('TimerAction(period=4.0, actions=[start_openvins])', camera)
 
+        validator = (
+            SRC_DIR / "racing_camera" / "racing_camera" / "vio_config.py"
+        ).read_text(encoding="utf-8")
+        self.assertIn('"/px4/imu"', validator)
+        self.assertIn(
+            '"/camera/realsense2_camera/infra1/image_rect_raw"', validator
+        )
+        self.assertIn(
+            '"/camera/realsense2_camera/infra2/image_rect_raw"', validator
+        )
+
     def test_gate_alignment_uses_flight_proven_vio_config_and_start_order(self) -> None:
         gate = (LAUNCH_DIR / "gate_alignment.launch.py").read_text(encoding="utf-8")
         hardware = (LAUNCH_DIR / "hardware.launch.py").read_text(encoding="utf-8")

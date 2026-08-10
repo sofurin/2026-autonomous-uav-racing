@@ -3,9 +3,9 @@ import re
 
 
 EXPECTED_TOPICS = (
-    "/vio/imu",
-    "/camera/camera/infra1/image_rect_raw",
-    "/camera/camera/infra2/image_rect_raw",
+    "/px4/imu",
+    "/camera/realsense2_camera/infra1/image_rect_raw",
+    "/camera/realsense2_camera/infra2/image_rect_raw",
 )
 
 
