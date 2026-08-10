@@ -21,6 +21,29 @@ Telemetry valid_telemetry()
   return telemetry;
 }
 
+void advance_gate_alignment_to_align(
+  MissionController & mission, Telemetry & telemetry, const double takeoff_altitude_m = 1.0)
+{
+  const double home_z = telemetry.z;
+  ASSERT_TRUE(mission.start(0.0));
+  mission.update(0.0, telemetry);
+  ASSERT_EQ(mission.state(), MissionState::WaitForArm);
+  telemetry.armed = true;
+  telemetry.landed = false;
+  mission.update(0.1, telemetry);
+  ASSERT_EQ(mission.state(), MissionState::Warmup);
+  mission.update(0.2, telemetry);
+  ASSERT_EQ(mission.state(), MissionState::WaitForOffboard);
+  telemetry.offboard = true;
+  mission.update(0.3, telemetry);
+  ASSERT_EQ(mission.state(), MissionState::Takeoff);
+  telemetry.z = home_z - takeoff_altitude_m;
+  mission.update(0.4, telemetry);
+  ASSERT_EQ(mission.state(), MissionState::Hover);
+  mission.update(0.5, telemetry);
+  ASSERT_EQ(mission.state(), MissionState::GateAlign);
+}
+
 TEST(MissionController, DefaultsDoNotPermitArming)
 {
   MissionController mission{MissionConfig{}};
@@ -204,6 +227,43 @@ TEST(MissionController, AbortBeforeArmingNeverRequestsLand)
   EXPECT_FALSE(output.request_land);
 }
 
+TEST(MissionController, GateAlignmentWaitsForRcArmBeforeRequestingOffboard)
+{
+  MissionConfig config{};
+  config.allow_mission_start = true;
+  config.allow_arming_command = false;
+  config.enable_gate_alignment = true;
+  config.warmup_duration_s = 1.0;
+  config.phase_timeout_s = 2.0;
+  MissionController mission{config};
+  auto telemetry = valid_telemetry();
+
+  ASSERT_TRUE(mission.start(0.0));
+  auto output = mission.update(0.0, telemetry);
+  ASSERT_EQ(mission.state(), MissionState::WaitForArm);
+  EXPECT_FALSE(output.request_offboard);
+  EXPECT_FALSE(output.request_arm);
+
+  output = mission.update(10.0, telemetry);
+  EXPECT_EQ(mission.state(), MissionState::WaitForArm);
+  EXPECT_FALSE(output.request_offboard);
+
+  telemetry.armed = true;
+  telemetry.landed = false;
+  output = mission.update(10.1, telemetry);
+  EXPECT_EQ(mission.state(), MissionState::Warmup);
+  EXPECT_FALSE(output.request_offboard);
+
+  output = mission.update(11.2, telemetry);
+  EXPECT_EQ(mission.state(), MissionState::WaitForOffboard);
+  EXPECT_TRUE(output.request_offboard);
+
+  telemetry.offboard = true;
+  output = mission.update(11.3, telemetry);
+  EXPECT_EQ(mission.state(), MissionState::Takeoff);
+  EXPECT_TRUE(output.publish_setpoint);
+}
+
 TEST(MissionController, GateAlignmentMovesOnlyRightAndVerticalInNed)
 {
   MissionConfig config{};
@@ -220,18 +280,7 @@ TEST(MissionController, GateAlignmentMovesOnlyRightAndVerticalInNed)
   telemetry.z = 0.2;
   telemetry.heading = M_PI_2;
 
-  ASSERT_TRUE(mission.start(0.0));
-  mission.update(0.0, telemetry);
-  mission.update(0.1, telemetry);
-  telemetry.offboard = true;
-  mission.update(0.2, telemetry);
-  telemetry.armed = true;
-  telemetry.landed = false;
-  mission.update(0.3, telemetry);
-  telemetry.z = -0.8;
-  mission.update(0.4, telemetry);
-  mission.update(0.5, telemetry);
-  ASSERT_EQ(mission.state(), MissionState::GateAlign);
+  advance_gate_alignment_to_align(mission, telemetry);
 
   telemetry.gate_guidance_valid = true;
   telemetry.gate_guidance_age_s = 0.0;
@@ -257,17 +306,7 @@ TEST(MissionController, GateAlignmentHoldsLastTargetWhenGuidanceIsInvalid)
   MissionController mission{config};
   auto telemetry = valid_telemetry();
 
-  ASSERT_TRUE(mission.start(0.0));
-  mission.update(0.0, telemetry);
-  mission.update(0.1, telemetry);
-  telemetry.offboard = true;
-  mission.update(0.2, telemetry);
-  telemetry.armed = true;
-  telemetry.landed = false;
-  mission.update(0.3, telemetry);
-  telemetry.z = -1.0;
-  mission.update(0.4, telemetry);
-  mission.update(0.5, telemetry);
+  advance_gate_alignment_to_align(mission, telemetry);
   telemetry.gate_guidance_valid = true;
   telemetry.gate_guidance_age_s = 0.0;
   telemetry.gate_horizontal_error_m = 0.2;
@@ -294,16 +333,7 @@ TEST(MissionController, GateAlignmentIgnoresStaleGuidance)
   MissionController mission{config};
   auto telemetry = valid_telemetry();
 
-  ASSERT_TRUE(mission.start(0.0));
-  mission.update(0.0, telemetry);
-  mission.update(0.1, telemetry);
-  telemetry.offboard = true;
-  mission.update(0.2, telemetry);
-  telemetry.armed = true;
-  telemetry.landed = false;
-  mission.update(0.3, telemetry);
-  telemetry.z = -1.0;
-  mission.update(0.4, telemetry);
+  advance_gate_alignment_to_align(mission, telemetry);
   const auto initial = mission.update(0.5, telemetry);
 
   telemetry.gate_guidance_valid = true;
@@ -328,17 +358,7 @@ TEST(MissionController, GateAlignmentLandsAfterContinuousCenteredHold)
   MissionController mission{config};
   auto telemetry = valid_telemetry();
 
-  ASSERT_TRUE(mission.start(0.0));
-  mission.update(0.0, telemetry);
-  mission.update(0.1, telemetry);
-  telemetry.offboard = true;
-  mission.update(0.2, telemetry);
-  telemetry.armed = true;
-  telemetry.landed = false;
-  mission.update(0.3, telemetry);
-  telemetry.z = -1.0;
-  mission.update(0.4, telemetry);
-  mission.update(0.5, telemetry);
+  advance_gate_alignment_to_align(mission, telemetry);
   telemetry.gate_guidance_valid = true;
   telemetry.gate_guidance_age_s = 0.0;
   telemetry.gate_centered = true;

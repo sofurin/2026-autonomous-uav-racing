@@ -45,7 +45,9 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
     home_z_ = telemetry.z;
     home_heading_ = telemetry.heading;
     home_captured_ = true;
-    transition(MissionState::Warmup, now_s);
+    transition(
+      config_.enable_gate_alignment ? MissionState::WaitForArm : MissionState::Warmup,
+      now_s);
     return output_for_state();
   }
 
@@ -58,7 +60,9 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
   if (telemetry.armed && state_requires_offboard() && !telemetry.offboard) {
     return fail(now_s, telemetry, "Offboard mode was lost during flight");
   }
-  if (phase_timed_out(now_s) && state_ != MissionState::Hover &&
+  const bool waiting_for_manual_gate_arm =
+    config_.enable_gate_alignment && state_ == MissionState::WaitForArm;
+  if (phase_timed_out(now_s) && !waiting_for_manual_gate_arm && state_ != MissionState::Hover &&
     state_ != MissionState::Landing && state_ != MissionState::AbortLanding)
   {
     return fail(now_s, telemetry, "mission phase timed out");
@@ -72,14 +76,20 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
       break;
     case MissionState::WaitForOffboard:
       if (telemetry.offboard) {
-        transition(MissionState::WaitForArm, now_s);
+        transition(
+          config_.enable_gate_alignment ? MissionState::Takeoff : MissionState::WaitForArm,
+          now_s);
       }
       break;
     case MissionState::WaitForArm:
-      if (!telemetry.offboard) {
-        transition(MissionState::WaitForOffboard, now_s);
+      if (config_.enable_gate_alignment) {
+        if (telemetry.armed) {
+          transition(MissionState::Warmup, now_s);
+        }
+      } else if (!telemetry.offboard) {
+          transition(MissionState::WaitForOffboard, now_s);
       } else if (telemetry.armed) {
-        transition(MissionState::Takeoff, now_s);
+          transition(MissionState::Takeoff, now_s);
       }
       break;
     case MissionState::Takeoff:
