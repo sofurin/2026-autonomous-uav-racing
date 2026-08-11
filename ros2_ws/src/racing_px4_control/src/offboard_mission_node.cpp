@@ -33,7 +33,6 @@ public:
     config.allow_mission_start = declare_parameter("allow_mission_start", false);
     config.allow_arming_command = declare_parameter("allow_arming_command", false);
     config.takeoff_altitude_m = declare_parameter("takeoff_altitude_m", 1.0);
-    config.takeoff_climb_rate_m_s = declare_parameter("takeoff_climb_rate_m_s", 0.0);
     config.forward_distance_m = declare_parameter("forward_distance_m", 1.0);
     config.hover_duration_s = declare_parameter("hover_duration_s", 5.0);
     config.warmup_duration_s = declare_parameter("warmup_duration_s", 1.0);

@@ -321,33 +321,6 @@ TEST(MissionController, GateSearchTransitionsToAlignmentAtConfirmedGate)
   EXPECT_NEAR(held.target_z, -0.65, 1e-6);
 }
 
-TEST(MissionController, GateTakeoffSetpointRampsAtConfiguredClimbRate)
-{
-  MissionConfig config{};
-  config.allow_mission_start = true;
-  config.enable_gate_alignment = true;
-  config.gate_search_hold_mode = true;
-  config.preflight_stable_s = 0.0;
-  config.warmup_duration_s = 0.0;
-  config.takeoff_altitude_m = 1.5;
-  config.takeoff_climb_rate_m_s = 0.35;
-  config.max_altitude_m = 1.6;
-  MissionController mission{config};
-  auto telemetry = valid_telemetry();
-
-  advance_gate_search_to_takeoff(mission, telemetry);
-
-  const auto first = mission.update(0.8, telemetry);
-  EXPECT_EQ(mission.state(), MissionState::Takeoff);
-  EXPECT_NEAR(first.target_z, -0.175, 1e-6);
-
-  const auto second = mission.update(1.3, telemetry);
-  EXPECT_NEAR(second.target_z, -0.350, 1e-6);
-
-  const auto capped = mission.update(10.0, telemetry);
-  EXPECT_NEAR(capped.target_z, -1.5, 1e-6);
-}
-
 TEST(MissionController, GateSearchHoldsAtConfiguredCapWithoutDetection)
 {
   MissionConfig config{};
