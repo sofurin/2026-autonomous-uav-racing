@@ -8,9 +8,10 @@ square_gate_detector:
     processing_rate_hz: 10.0
     min_depth_m: 0.5
     max_depth_m: 3.0
-    # 848x480 live profiling on the NUC: stride 4 took ~366 ms/frame;
-    # stride 8 took ~95 ms/frame while retaining enough samples on the frame.
-    pixel_stride: 8
+    # Flight bag gate_alignment_20260811_170507: stride 8 produced only sparse
+    # true-frame detections after takeoff.  Offline stride 6 recovered 51/204
+    # front-frame detections at 76 ms mean and 110 ms P95 on the NUC.
+    pixel_stride: 6
     # Flight bag gate_alignment_20260810_220428: 0.08 m kept the measured
     # 1.72 x 0.87 m gate connected; >=0.12 m began merging background clutter.
     cluster_tolerance_m: 0.08
@@ -35,6 +36,12 @@ square_gate_detector:
     tracker_max_center_jump_m: 0.45
     tracker_min_confirmations: 3
     tracker_timeout_s: 0.7
+    # Once the front square is confirmed, preserve its identity while the UAV
+    # climbs.  Allow the expected vertical image motion, but reject lateral or
+    # depth jumps characteristic of the rear ring and support structure.
+    target_lock_max_horizontal_jump_m: 0.35
+    target_lock_max_vertical_jump_m: 0.75
+    target_lock_max_depth_jump_m: 0.35
     # Flight gate_alignment_20260811_170507: the front square frame measured
     # 1.42-1.68 x 0.85-1.06 m.  Rear-ring/support candidates were at most
     # 1.31 m wide, so require the measured outer frame to exceed the nominal

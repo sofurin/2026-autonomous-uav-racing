@@ -11,8 +11,12 @@ def test_live_config_preserves_flight_bag_gate_calibration() -> None:
     ]["ros__parameters"]
 
     assert parameters["cluster_tolerance_m"] == pytest.approx(0.08)
+    assert parameters["pixel_stride"] == 6
     assert parameters["min_frame_score"] == pytest.approx(0.18)
     # Flight gate_alignment_20260811_170507: the intended front frame was
     # consistently at least 1.42 x 0.85 m.  Smaller accepted structures came
     # from the rear ring and its supports, so they must not enter tracking.
     assert parameters["min_outer_opening_scale"] == pytest.approx(1.10)
+    assert parameters["target_lock_max_horizontal_jump_m"] == pytest.approx(0.35)
+    assert parameters["target_lock_max_vertical_jump_m"] == pytest.approx(0.75)
+    assert parameters["target_lock_max_depth_jump_m"] == pytest.approx(0.35)

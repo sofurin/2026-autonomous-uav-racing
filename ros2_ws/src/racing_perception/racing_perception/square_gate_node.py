@@ -15,7 +15,12 @@ from std_msgs.msg import Bool, Float32
 
 from .depth_geometry import CameraIntrinsics
 from .gate_guidance import PassageEnvelope, evaluate_guidance
-from .gate_tracker import GateCenterTracker, TrackerConfig
+from .gate_tracker import (
+    GateCenterTracker,
+    GateTargetLock,
+    TargetLockConfig,
+    TrackerConfig,
+)
 from .ros_helpers import depth_buffer_to_array, normal_to_quaternion
 from .square_gate_detector import DetectorConfig, detect_square_gates
 
@@ -69,6 +74,9 @@ class SquareGateDetectorNode(Node):
         self.declare_parameter("tracker_max_center_jump_m", 0.45)
         self.declare_parameter("tracker_min_confirmations", 3)
         self.declare_parameter("tracker_timeout_s", 0.7)
+        self.declare_parameter("target_lock_max_horizontal_jump_m", 0.35)
+        self.declare_parameter("target_lock_max_vertical_jump_m", 0.75)
+        self.declare_parameter("target_lock_max_depth_jump_m", 0.35)
         self.declare_parameter("max_aspect_ratio_log_error", 0.35)
         self.declare_parameter("min_outer_opening_scale", 0.0)
         self.declare_parameter("min_facing_normal_z", 0.50)
@@ -120,6 +128,19 @@ class SquareGateDetectorNode(Node):
                     self.get_parameter("tracker_min_confirmations").value
                 ),
                 timeout_s=float(self.get_parameter("tracker_timeout_s").value),
+            )
+        )
+        self._target_lock = GateTargetLock(
+            TargetLockConfig(
+                max_horizontal_jump_m=float(
+                    self.get_parameter("target_lock_max_horizontal_jump_m").value
+                ),
+                max_vertical_jump_m=float(
+                    self.get_parameter("target_lock_max_vertical_jump_m").value
+                ),
+                max_depth_jump_m=float(
+                    self.get_parameter("target_lock_max_depth_jump_m").value
+                ),
             )
         )
         self._config = DetectorConfig(
@@ -265,12 +286,18 @@ class SquareGateDetectorNode(Node):
                 self.get_logger().warning(f"Rejected depth frame: {error}")
             return
 
+        selected_index = self._target_lock.select_index(
+            [detection.estimate.center for detection in detections]
+        )
+        selected_detection = (
+            detections[selected_index] if selected_index is not None else None
+        )
         valid = Bool()
-        valid.data = bool(detections)
+        valid.data = selected_detection is not None
         self._valid_publisher.publish(valid)
 
         self._processed_frames += 1
-        self._detected_frames += int(bool(detections))
+        self._detected_frames += int(selected_detection is not None)
         self._processing_total_s += processing_s
         if self._processed_frames == 1 or self._processed_frames % 25 == 0:
             mean_ms = 1000.0 * self._processing_total_s / self._processed_frames
@@ -293,7 +320,7 @@ class SquareGateDetectorNode(Node):
         centered.data = False
         guidance_valid = Bool()
         guidance_valid.data = False
-        if not detections:
+        if selected_detection is None:
             confidence = Float32()
             confidence.data = 0.0
             self._confidence_publisher.publish(confidence)
@@ -302,7 +329,7 @@ class SquareGateDetectorNode(Node):
             self._guidance_valid_publisher.publish(guidance_valid)
             return
 
-        estimate = detections[0].estimate
+        estimate = selected_detection.estimate
         frame_id = message.header.frame_id or self._frame_id
         pose = PoseStamped()
         pose.header = message.header
@@ -329,6 +356,7 @@ class SquareGateDetectorNode(Node):
         self._confidence_publisher.publish(confidence)
 
         track = self._tracker.update(estimate.center, stamp_s)
+        self._target_lock.observe(track.center, confirmed=track.confirmed)
         if not track.confirmed:
             self._centered_publisher.publish(centered)
             self._guidance_valid_publisher.publish(guidance_valid)

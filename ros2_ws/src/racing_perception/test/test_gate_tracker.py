@@ -1,6 +1,11 @@
 import numpy as np
 
-from racing_perception.gate_tracker import GateCenterTracker, TrackerConfig
+from racing_perception.gate_tracker import (
+    GateCenterTracker,
+    GateTargetLock,
+    TargetLockConfig,
+    TrackerConfig,
+)
 
 
 def test_tracker_confirms_and_smooths_consistent_observations() -> None:
@@ -55,3 +60,31 @@ def test_tracker_restarts_after_timeout() -> None:
 
     assert not restarted.confirmed
     assert restarted.confirmations == 1
+
+
+def test_confirmed_square_lock_ignores_higher_ranked_lateral_distractor() -> None:
+    target_lock = GateTargetLock(
+        TargetLockConfig(
+            max_horizontal_jump_m=0.35,
+            max_vertical_jump_m=0.75,
+            max_depth_jump_m=0.35,
+        )
+    )
+    target_lock.observe(np.array([0.02, -0.57, 1.98]), confirmed=True)
+
+    selected = target_lock.select_index(
+        [
+            np.array([0.79, -0.20, 2.10]),
+            np.array([0.01, -0.07, 2.09]),
+        ]
+    )
+
+    assert selected == 1
+
+
+def test_confirmed_square_lock_waits_instead_of_switching_targets() -> None:
+    target_lock = GateTargetLock(TargetLockConfig(max_horizontal_jump_m=0.35))
+    target_lock.observe(np.array([0.02, -0.57, 1.98]), confirmed=True)
+
+    assert target_lock.select_index([np.array([-0.45, -0.08, 2.06])]) is None
+    assert target_lock.select_index([np.array([0.08, -0.22, 1.98])]) == 0

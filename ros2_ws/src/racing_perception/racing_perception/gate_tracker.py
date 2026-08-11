@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Sequence
 
 import numpy as np
 
@@ -30,6 +31,67 @@ class TrackState:
     center: np.ndarray
     confirmations: int
     confirmed: bool
+
+
+@dataclass(frozen=True)
+class TargetLockConfig:
+    max_horizontal_jump_m: float = 0.35
+    max_vertical_jump_m: float = 0.75
+    max_depth_jump_m: float = 0.35
+
+    def __post_init__(self) -> None:
+        if self.max_horizontal_jump_m <= 0.0:
+            raise ValueError("max_horizontal_jump_m must be positive")
+        if self.max_vertical_jump_m <= 0.0:
+            raise ValueError("max_vertical_jump_m must be positive")
+        if self.max_depth_jump_m <= 0.0:
+            raise ValueError("max_depth_jump_m must be positive")
+
+
+class GateTargetLock:
+    """Keep a confirmed square target from hopping to scene distractors."""
+
+    def __init__(self, config: TargetLockConfig = TargetLockConfig()) -> None:
+        self._config = config
+        self._reference_center: np.ndarray | None = None
+        self._locked = False
+
+    def select_index(self, centers: Sequence[np.ndarray]) -> int | None:
+        observations = [self._validated_center(center) for center in centers]
+        if not observations:
+            return None
+        if self._reference_center is None:
+            return 0
+
+        reference = self._reference_center
+        admissible: list[tuple[float, int]] = []
+        for index, observation in enumerate(observations):
+            delta = np.abs(observation - reference)
+            if (
+                delta[0] <= self._config.max_horizontal_jump_m
+                and delta[1] <= self._config.max_vertical_jump_m
+                and delta[2] <= self._config.max_depth_jump_m
+            ):
+                normalized_distance = (
+                    (delta[0] / self._config.max_horizontal_jump_m) ** 2
+                    + (delta[1] / self._config.max_vertical_jump_m) ** 2
+                    + (delta[2] / self._config.max_depth_jump_m) ** 2
+                )
+                admissible.append((float(normalized_distance), index))
+        if admissible:
+            return min(admissible)[1]
+        return None if self._locked else 0
+
+    def observe(self, center: np.ndarray, *, confirmed: bool) -> None:
+        self._reference_center = self._validated_center(center).copy()
+        self._locked = self._locked or bool(confirmed)
+
+    @staticmethod
+    def _validated_center(center: np.ndarray) -> np.ndarray:
+        observation = np.asarray(center, dtype=float)
+        if observation.shape != (3,) or not np.all(np.isfinite(observation)):
+            raise ValueError("center must contain three finite coordinates")
+        return observation
 
 
 class GateCenterTracker:
