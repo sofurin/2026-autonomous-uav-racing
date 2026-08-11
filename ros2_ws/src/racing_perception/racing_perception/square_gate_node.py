@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import time
+from dataclasses import replace
 
 import rclpy
 from geometry_msgs.msg import PoseStamped, Vector3Stamped
@@ -13,7 +14,7 @@ from rclpy.qos import HistoryPolicy, QoSProfile, ReliabilityPolicy
 from sensor_msgs.msg import CameraInfo, Image
 from std_msgs.msg import Bool, Float32
 
-from .depth_geometry import CameraIntrinsics
+from .depth_geometry import CameraIntrinsics, crop_depth_roi
 from .gate_guidance import PassageEnvelope, evaluate_guidance
 from .gate_tracker import (
     GateCenterTracker,
@@ -55,6 +56,11 @@ class SquareGateDetectorNode(Node):
         self.declare_parameter("min_depth_m", 0.5)
         self.declare_parameter("max_depth_m", 3.0)
         self.declare_parameter("pixel_stride", 4)
+        self.declare_parameter("locked_pixel_stride", 4)
+        self.declare_parameter("locked_roi_x_min_fraction", 0.15)
+        self.declare_parameter("locked_roi_x_max_fraction", 0.85)
+        self.declare_parameter("locked_roi_y_min_fraction", 0.0)
+        self.declare_parameter("locked_roi_y_max_fraction", 0.90)
         self.declare_parameter("cluster_tolerance_m", 0.06)
         self.declare_parameter("min_cluster_points", 25)
         self.declare_parameter("max_cluster_points", 50_000)
@@ -165,6 +171,19 @@ class SquareGateDetectorNode(Node):
             min_facing_normal_z=float(
                 self.get_parameter("min_facing_normal_z").value
             ),
+        )
+        locked_pixel_stride = int(self.get_parameter("locked_pixel_stride").value)
+        if locked_pixel_stride < 1:
+            raise ValueError("locked_pixel_stride must be at least one")
+        self._locked_config = replace(
+            self._config,
+            pixel_stride=locked_pixel_stride,
+        )
+        self._locked_roi = (
+            float(self.get_parameter("locked_roi_x_min_fraction").value),
+            float(self.get_parameter("locked_roi_x_max_fraction").value),
+            float(self.get_parameter("locked_roi_y_min_fraction").value),
+            float(self.get_parameter("locked_roi_y_max_fraction").value),
         )
 
         pose_topic = str(self.get_parameter("pose_topic").value)
@@ -278,7 +297,25 @@ class SquareGateDetectorNode(Node):
                 is_bigendian=bool(message.is_bigendian),
             )
             processing_started = time.perf_counter()
-            detections = detect_square_gates(depth, self._intrinsics, self._config)
+            detection_depth = depth
+            detection_intrinsics = self._intrinsics
+            detection_config = self._config
+            if self._target_lock.locked:
+                x_min, x_max, y_min, y_max = self._locked_roi
+                detection_depth, detection_intrinsics = crop_depth_roi(
+                    depth,
+                    self._intrinsics,
+                    x_min_fraction=x_min,
+                    x_max_fraction=x_max,
+                    y_min_fraction=y_min,
+                    y_max_fraction=y_max,
+                )
+                detection_config = self._locked_config
+            detections = detect_square_gates(
+                detection_depth,
+                detection_intrinsics,
+                detection_config,
+            )
             processing_s = time.perf_counter() - processing_started
         except ValueError as error:
             self._errors += 1

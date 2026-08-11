@@ -86,5 +86,6 @@ def test_confirmed_square_lock_waits_instead_of_switching_targets() -> None:
     target_lock = GateTargetLock(TargetLockConfig(max_horizontal_jump_m=0.35))
     target_lock.observe(np.array([0.02, -0.57, 1.98]), confirmed=True)
 
+    assert target_lock.locked
     assert target_lock.select_index([np.array([-0.45, -0.08, 2.06])]) is None
     assert target_lock.select_index([np.array([0.08, -0.22, 1.98])]) == 0

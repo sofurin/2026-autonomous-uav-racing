@@ -144,7 +144,7 @@ class GateAlignmentLaunchContractTest(unittest.TestCase):
             detector,
         )
 
-    def test_gate_detector_starts_after_camera_and_uses_real_time_stride(self) -> None:
+    def test_gate_detector_starts_after_camera_and_uses_two_stage_stride(self) -> None:
         launch = (LAUNCH_DIR / "gate_alignment.launch.py").read_text(
             encoding="utf-8"
         )
@@ -156,7 +156,8 @@ class GateAlignmentLaunchContractTest(unittest.TestCase):
             "TimerAction(period=3.0, actions=[square_gate_perception])",
             launch,
         )
-        self.assertIn("pixel_stride: 8", detector)
+        self.assertIn("pixel_stride: 6", detector)
+        self.assertIn("locked_pixel_stride: 4", detector)
         self.assertIn(
             '"/camera/realsense2_camera/depth/image_rect_raw/compressedDepth"',
             launch,

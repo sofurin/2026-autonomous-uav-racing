@@ -56,6 +56,10 @@ class GateTargetLock:
         self._reference_center: np.ndarray | None = None
         self._locked = False
 
+    @property
+    def locked(self) -> bool:
+        return self._locked
+
     def select_index(self, centers: Sequence[np.ndarray]) -> int | None:
         observations = [self._validated_center(center) for center in centers]
         if not observations:

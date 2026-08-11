@@ -15,6 +15,47 @@ class CameraIntrinsics:
     cy: float
 
 
+def crop_depth_roi(
+    depth_mm: np.ndarray,
+    intrinsics: CameraIntrinsics,
+    *,
+    x_min_fraction: float,
+    x_max_fraction: float,
+    y_min_fraction: float,
+    y_max_fraction: float,
+) -> tuple[np.ndarray, CameraIntrinsics]:
+    """Crop a depth image while preserving camera-frame projection geometry."""
+    depth = np.asarray(depth_mm)
+    if depth.ndim != 2:
+        raise ValueError("depth_mm must be a two-dimensional image")
+    fractions = (
+        x_min_fraction,
+        x_max_fraction,
+        y_min_fraction,
+        y_max_fraction,
+    )
+    if not all(np.isfinite(value) for value in fractions):
+        raise ValueError("ROI fractions must be finite")
+    if not 0.0 <= x_min_fraction < x_max_fraction <= 1.0:
+        raise ValueError("horizontal ROI fractions must satisfy 0 <= min < max <= 1")
+    if not 0.0 <= y_min_fraction < y_max_fraction <= 1.0:
+        raise ValueError("vertical ROI fractions must satisfy 0 <= min < max <= 1")
+
+    height, width = depth.shape
+    x_min = int(np.floor(width * x_min_fraction))
+    x_max = int(np.ceil(width * x_max_fraction))
+    y_min = int(np.floor(height * y_min_fraction))
+    y_max = int(np.ceil(height * y_max_fraction))
+    cropped = depth[y_min:y_max, x_min:x_max]
+    cropped_intrinsics = CameraIntrinsics(
+        fx=intrinsics.fx,
+        fy=intrinsics.fy,
+        cx=intrinsics.cx - x_min,
+        cy=intrinsics.cy - y_min,
+    )
+    return cropped, cropped_intrinsics
+
+
 def depth_to_point_cloud(
     depth_mm: np.ndarray,
     intrinsics: CameraIntrinsics,
