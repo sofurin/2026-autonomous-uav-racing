@@ -7,7 +7,6 @@ from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import (
     DeclareLaunchArgument,
-    ExecuteProcess,
     IncludeLaunchDescription,
     LogInfo,
     OpaqueFunction,
@@ -16,6 +15,7 @@ from launch.actions import (
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import EnvironmentVariable, LaunchConfiguration
 from launch_ros.actions import Node
+from launch_ros.parameter_descriptions import ParameterValue
 
 
 def _start_bag(context):
@@ -64,16 +64,21 @@ def _start_bag(context):
         "/rosout",
     ]
     return [
-        ExecuteProcess(
-            cmd=[
-                "ros2",
-                "bag",
-                "record",
-                "--output",
-                str(output_dir / bag_name),
-                *topics,
-            ],
+        Node(
+            package="racing_bringup",
+            executable="mission_bag_recorder",
+            name="mission_bag_recorder",
             output="screen",
+            parameters=[
+                {
+                    "output_path": str(output_dir / bag_name),
+                    "stop_delay_s": ParameterValue(
+                        LaunchConfiguration("bag_stop_delay_s"),
+                        value_type=float,
+                    ),
+                    "topics": topics,
+                }
+            ],
         )
     ]
 
@@ -112,6 +117,7 @@ def generate_launch_description():
             DeclareLaunchArgument("enable_gate_crossing", default_value="true"),
             DeclareLaunchArgument("xrce_agent_port", default_value="8888"),
             DeclareLaunchArgument("record_bag", default_value="true"),
+            DeclareLaunchArgument("bag_stop_delay_s", default_value="5.0"),
             DeclareLaunchArgument(
                 "bag_output_dir", default_value="/root/docker_ws/uav/bags"
             ),

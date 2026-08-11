@@ -16,7 +16,9 @@
   <exec_depend>racing_perception</exec_depend>
   <exec_depend>racing_px4_control</exec_depend>
   <exec_depend>racing_simulation</exec_depend>
+  <exec_depend>rclpy</exec_depend>
   <exec_depend>rosbag2</exec_depend>
+  <exec_depend>std_msgs</exec_depend>
 
   <export>
     <build_type>ament_python</build_type>

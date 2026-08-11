@@ -181,3 +181,13 @@ class GateAlignmentLaunchContractTest(unittest.TestCase):
         self.assertIn('"/perception/square_gate/guidance_error"', source)
         self.assertIn('"/offboard_mission/state"', source)
         self.assertIn('strftime("gate_alignment_%Y%m%d_%H%M%S")', source)
+
+    def test_gate_alignment_stops_bag_after_terminal_mission_state(self) -> None:
+        source = (LAUNCH_DIR / "gate_alignment.launch.py").read_text(encoding="utf-8")
+
+        self.assertIn('executable="mission_bag_recorder"', source)
+        self.assertIn('"stop_delay_s":', source)
+        self.assertIn(
+            'DeclareLaunchArgument("bag_stop_delay_s", default_value="5.0")',
+            source,
+        )

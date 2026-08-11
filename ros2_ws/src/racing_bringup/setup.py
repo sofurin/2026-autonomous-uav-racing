@@ -20,4 +20,9 @@ setup(
     maintainer_email="486rem22@users.noreply.github.com",
     description="Unified hardware and simulation launch entry points.",
     license="Apache-2.0",
+    entry_points={
+        "console_scripts": [
+            "mission_bag_recorder = racing_bringup.mission_bag_recorder:main",
+        ],
+    },
 )
