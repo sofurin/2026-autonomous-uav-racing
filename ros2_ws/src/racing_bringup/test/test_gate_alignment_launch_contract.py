@@ -78,6 +78,14 @@ class GateAlignmentLaunchContractTest(unittest.TestCase):
         gate = (LAUNCH_DIR / "gate_alignment.launch.py").read_text(encoding="utf-8")
 
         self.assertIn(
+            '"max_position_prediction_error_m", default_value="0.025"',
+            hardware,
+        )
+        self.assertIn(
+            '"max_position_prediction_error_m": "0.08"',
+            gate,
+        )
+        self.assertIn(
             '"prediction_error_consecutive_samples", default_value="1"',
             hardware,
         )

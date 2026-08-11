@@ -149,6 +149,10 @@ def generate_launch_description():
                     "max_altitude_m": "1.6",
                     "max_horizontal_distance_m": "2.5",
                     "prediction_error_consecutive_samples": "3",
+                    # Flights 175106 and 184709 both produced repeatable
+                    # 0.06-0.069 m motor-on prediction transients.  Keep the
+                    # three-sample debounce and all other VIO safety gates.
+                    "max_position_prediction_error_m": "0.08",
                 }.items(),
             ),
             TimerAction(period=3.0, actions=[square_gate_perception]),

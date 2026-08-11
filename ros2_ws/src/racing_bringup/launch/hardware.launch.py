@@ -83,6 +83,9 @@ def generate_launch_description():
     prediction_error_consecutive_samples = LaunchConfiguration(
         "prediction_error_consecutive_samples"
     )
+    max_position_prediction_error_m = LaunchConfiguration(
+        "max_position_prediction_error_m"
+    )
     start_vio_inputs = LaunchConfiguration("start_vio_inputs")
     start_camera = LaunchConfiguration("start_camera")
     enable_color = LaunchConfiguration("enable_color")
@@ -122,7 +125,10 @@ def generate_launch_description():
                 "max_attitude_variance_rad2": 0.25,
                 "max_velocity_variance_m2_s2": 1.0,
                 "max_position_step_m": 0.05,
-                "max_position_prediction_error_m": 0.025,
+                "max_position_prediction_error_m": ParameterValue(
+                    max_position_prediction_error_m,
+                    value_type=float,
+                ),
                 "prediction_error_consecutive_samples": ParameterValue(
                     prediction_error_consecutive_samples,
                     value_type=int,
@@ -206,6 +212,9 @@ def generate_launch_description():
             ),
             DeclareLaunchArgument(
                 "prediction_error_consecutive_samples", default_value="1"
+            ),
+            DeclareLaunchArgument(
+                "max_position_prediction_error_m", default_value="0.025"
             ),
             DeclareLaunchArgument("start_vio_inputs", default_value="false"),
             DeclareLaunchArgument("start_camera", default_value="true"),
