@@ -15,6 +15,7 @@ def generate_launch_description():
             DeclareLaunchArgument("allow_arming_command", default_value="false"),
             DeclareLaunchArgument("auto_start", default_value="false"),
             DeclareLaunchArgument("takeoff_altitude_m", default_value="1.0"),
+            DeclareLaunchArgument("takeoff_climb_rate_m_s", default_value="0.0"),
             DeclareLaunchArgument("forward_distance_m", default_value="1.0"),
             DeclareLaunchArgument("hover_duration_s", default_value="5.0"),
             DeclareLaunchArgument("enable_gate_alignment", default_value="false"),
@@ -48,6 +49,9 @@ def generate_launch_description():
                         "auto_start": LaunchConfiguration("auto_start"),
                         "takeoff_altitude_m": LaunchConfiguration(
                             "takeoff_altitude_m"
+                        ),
+                        "takeoff_climb_rate_m_s": LaunchConfiguration(
+                            "takeoff_climb_rate_m_s"
                         ),
                         "forward_distance_m": LaunchConfiguration(
                             "forward_distance_m"

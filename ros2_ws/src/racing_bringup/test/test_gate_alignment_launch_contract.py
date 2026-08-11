@@ -34,6 +34,7 @@ class GateAlignmentLaunchContractTest(unittest.TestCase):
         self.assertIn('"gate_search_min_altitude_m": "0.30"', source)
         self.assertIn('"gate_search_timeout_s": "8.0"', source)
         self.assertIn('"takeoff_altitude_m": "1.5"', source)
+        self.assertIn('"takeoff_climb_rate_m_s": "0.35"', source)
         self.assertIn('"max_altitude_m": "1.6"', source)
         self.assertIn("aligns to the detected gate, crosses it, then lands", source)
 

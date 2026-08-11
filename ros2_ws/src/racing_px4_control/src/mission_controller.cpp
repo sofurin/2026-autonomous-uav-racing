@@ -122,6 +122,7 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
       }
       break;
     case MissionState::Takeoff:
+      update_takeoff_target(now_s);
       if (config_.gate_search_hold_mode) {
         const double altitude = home_z_ - telemetry.z;
         const double search_altitude =
@@ -595,10 +596,33 @@ void MissionController::capture_home(const Telemetry & telemetry)
   home_captured_ = true;
 }
 
+void MissionController::update_takeoff_target(const double now_s)
+{
+  const double commanded_altitude = std::clamp(
+    config_.takeoff_altitude_m, 0.0, std::max(0.0, config_.max_altitude_m));
+  const double final_target_z = home_z_ - commanded_altitude;
+  const double climb_rate = std::max(0.0, config_.takeoff_climb_rate_m_s);
+  if (climb_rate <= 0.0) {
+    takeoff_target_z_ = final_target_z;
+    takeoff_target_updated_s_ = now_s;
+    return;
+  }
+
+  const double elapsed_s = std::max(0.0, now_s - takeoff_target_updated_s_);
+  takeoff_target_z_ = std::max(
+    final_target_z, takeoff_target_z_ - climb_rate * elapsed_s);
+  takeoff_target_updated_s_ = now_s;
+}
+
 void MissionController::transition(const MissionState next, const double now_s)
 {
   state_ = next;
   phase_started_s_ = now_s;
+  if (next == MissionState::Takeoff) {
+    takeoff_target_z_ = home_z_;
+    takeoff_target_updated_s_ = now_s;
+    update_takeoff_target(now_s);
+  }
 }
 
 MissionOutput MissionController::output_for_state() const
@@ -618,11 +642,14 @@ MissionOutput MissionController::output_for_state() const
     case MissionState::WaitForArm:
       output.publish_setpoint = true;
       break;
-    case MissionState::Takeoff:
     case MissionState::Hover:
     case MissionState::Return:
       output.publish_setpoint = true;
       output.target_z = flight_z;
+      break;
+    case MissionState::Takeoff:
+      output.publish_setpoint = true;
+      output.target_z = takeoff_target_z_;
       break;
     case MissionState::GateSearchHold:
       output.publish_setpoint = true;

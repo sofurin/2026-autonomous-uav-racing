@@ -65,6 +65,7 @@ def generate_launch_description():
     allow_arming_command = LaunchConfiguration("allow_arming_command")
     auto_start = LaunchConfiguration("auto_start")
     takeoff_altitude_m = LaunchConfiguration("takeoff_altitude_m")
+    takeoff_climb_rate_m_s = LaunchConfiguration("takeoff_climb_rate_m_s")
     forward_distance_m = LaunchConfiguration("forward_distance_m")
     hover_duration_s = LaunchConfiguration("hover_duration_s")
     planned_descent_rate_m_s = LaunchConfiguration("planned_descent_rate_m_s")
@@ -147,6 +148,7 @@ def generate_launch_description():
             "allow_arming_command": allow_arming_command,
             "auto_start": auto_start,
             "takeoff_altitude_m": takeoff_altitude_m,
+            "takeoff_climb_rate_m_s": takeoff_climb_rate_m_s,
             "forward_distance_m": forward_distance_m,
             "enable_gate_crossing": enable_gate_crossing,
             "hover_duration_s": hover_duration_s,
@@ -196,6 +198,7 @@ def generate_launch_description():
             DeclareLaunchArgument("auto_start", default_value="false"),
             DeclareLaunchArgument("enable_gate_crossing", default_value="false"),
             DeclareLaunchArgument("takeoff_altitude_m", default_value="1.0"),
+            DeclareLaunchArgument("takeoff_climb_rate_m_s", default_value="0.0"),
             DeclareLaunchArgument("forward_distance_m", default_value="1.0"),
             DeclareLaunchArgument("hover_duration_s", default_value="5.0"),
             DeclareLaunchArgument("planned_descent_rate_m_s", default_value="0.15"),

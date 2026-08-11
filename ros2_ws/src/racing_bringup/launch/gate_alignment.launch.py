@@ -137,6 +137,7 @@ def generate_launch_description():
                     "allow_arming_command": "false",
                     "auto_start": "false",
                     "takeoff_altitude_m": "1.5",
+                    "takeoff_climb_rate_m_s": "0.35",
                     "forward_distance_m": "0.0",
                     "hover_duration_s": "3.0",
                     "planned_descent_rate_m_s": "0.15",

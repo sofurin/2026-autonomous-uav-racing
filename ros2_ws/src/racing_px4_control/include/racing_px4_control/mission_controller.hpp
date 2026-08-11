@@ -32,6 +32,7 @@ struct MissionConfig
   bool allow_mission_start{false};
   bool allow_arming_command{false};
   double takeoff_altitude_m{1.0};
+  double takeoff_climb_rate_m_s{0.0};
   double forward_distance_m{1.0};
   double hover_duration_s{5.0};
   double warmup_duration_s{1.0};
@@ -139,6 +140,7 @@ private:
   void begin_gate_alignment(const Telemetry & telemetry, double now_s);
   void reset_preflight_stability();
   void capture_home(const Telemetry & telemetry);
+  void update_takeoff_target(double now_s);
   void transition(MissionState next, double now_s);
   MissionOutput output_for_state() const;
   MissionOutput fail(double now_s, const Telemetry & telemetry, const std::string & reason);
@@ -152,6 +154,8 @@ private:
   double home_y_{0.0};
   double home_z_{0.0};
   double home_heading_{0.0};
+  double takeoff_target_z_{0.0};
+  double takeoff_target_updated_s_{0.0};
   bool preflight_stability_started_{false};
   double preflight_stable_since_s_{0.0};
   double preflight_anchor_x_{0.0};
