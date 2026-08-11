@@ -8,10 +8,13 @@ from launch.actions import (
     IncludeLaunchDescription,
     LogInfo,
     OpaqueFunction,
+    TimerAction,
 )
 from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import EnvironmentVariable, LaunchConfiguration
+from launch_ros.actions import Node
+from launch_ros.parameter_descriptions import ParameterValue
 
 from racing_bringup.hardware_transport import (
     serial_agent_command,
@@ -47,6 +50,8 @@ def _start_xrce_agent(context):
             cmd=command,
             output="screen",
             emulate_tty=True,
+            respawn=True,
+            respawn_delay=2.0,
         )
     ]
 
@@ -54,8 +59,101 @@ def _start_xrce_agent(context):
 def generate_launch_description():
     description_share = Path(get_package_share_directory("racing_description"))
     control_share = Path(get_package_share_directory("racing_px4_control"))
+    camera_share = Path(get_package_share_directory("racing_camera"))
     start_offboard_controller = LaunchConfiguration("start_offboard_controller")
     allow_mission_start = LaunchConfiguration("allow_mission_start")
+    allow_arming_command = LaunchConfiguration("allow_arming_command")
+    auto_start = LaunchConfiguration("auto_start")
+    takeoff_altitude_m = LaunchConfiguration("takeoff_altitude_m")
+    forward_distance_m = LaunchConfiguration("forward_distance_m")
+    hover_duration_s = LaunchConfiguration("hover_duration_s")
+    planned_descent_rate_m_s = LaunchConfiguration("planned_descent_rate_m_s")
+    land_handoff_height_m = LaunchConfiguration("land_handoff_height_m")
+    enable_gate_alignment = LaunchConfiguration("enable_gate_alignment")
+    enable_gate_crossing = LaunchConfiguration("enable_gate_crossing")
+    gate_search_hold_mode = LaunchConfiguration("gate_search_hold_mode")
+    gate_search_min_altitude_m = LaunchConfiguration(
+        "gate_search_min_altitude_m"
+    )
+    gate_search_timeout_s = LaunchConfiguration("gate_search_timeout_s")
+    max_altitude_m = LaunchConfiguration("max_altitude_m")
+    max_horizontal_distance_m = LaunchConfiguration(
+        "max_horizontal_distance_m"
+    )
+    prediction_error_consecutive_samples = LaunchConfiguration(
+        "prediction_error_consecutive_samples"
+    )
+    start_vio_inputs = LaunchConfiguration("start_vio_inputs")
+    start_camera = LaunchConfiguration("start_camera")
+    enable_color = LaunchConfiguration("enable_color")
+    color_profile = LaunchConfiguration("color_profile")
+    pointcloud_enable = LaunchConfiguration("pointcloud_enable")
+    pointcloud_stream_filter = LaunchConfiguration("pointcloud_stream_filter")
+    pointcloud_stream_index_filter = LaunchConfiguration(
+        "pointcloud_stream_index_filter"
+    )
+    pointcloud_allow_no_texture_points = LaunchConfiguration(
+        "pointcloud_allow_no_texture_points"
+    )
+    pointcloud_ordered = LaunchConfiguration("pointcloud_ordered")
+    start_imu_bridge = LaunchConfiguration("start_imu_bridge")
+    start_openvins = LaunchConfiguration("start_openvins")
+    start_rviz = LaunchConfiguration("start_rviz")
+    start_visual_odometry_bridge = LaunchConfiguration(
+        "start_visual_odometry_bridge"
+    )
+    calibration_approved = LaunchConfiguration("calibration_approved")
+    openvins_config_path = LaunchConfiguration("openvins_config_path")
+
+    visual_odometry_bridge = Node(
+        package="uav_controller",
+        executable="odom_bridge",
+        name="odom_bridge",
+        output="screen",
+        condition=IfCondition(start_visual_odometry_bridge),
+        parameters=[
+            {
+                "odom_topic_in": "/ov_msckf/odomimu",
+                "pose_topic_in": "/ov_msckf/poseimu",
+                "pose_fallback_delay_s": 0.12,
+                "max_output_rate_hz": 35.0,
+                "forward_velocity": False,
+                "max_position_variance_m2": 0.25,
+                "max_attitude_variance_rad2": 0.25,
+                "max_velocity_variance_m2_s2": 1.0,
+                "max_position_step_m": 0.05,
+                "max_position_prediction_error_m": 0.025,
+                "prediction_error_consecutive_samples": ParameterValue(
+                    prediction_error_consecutive_samples,
+                    value_type=int,
+                ),
+                "max_vio_speed_m_s": 2.0,
+            }
+        ],
+    )
+    offboard_controller = IncludeLaunchDescription(
+        PythonLaunchDescriptionSource(
+            str(control_share / "launch" / "offboard_mission.launch.py")
+        ),
+        condition=IfCondition(start_offboard_controller),
+        launch_arguments={
+            "allow_mission_start": allow_mission_start,
+            "allow_arming_command": allow_arming_command,
+            "auto_start": auto_start,
+            "takeoff_altitude_m": takeoff_altitude_m,
+            "forward_distance_m": forward_distance_m,
+            "enable_gate_crossing": enable_gate_crossing,
+            "hover_duration_s": hover_duration_s,
+            "planned_descent_rate_m_s": planned_descent_rate_m_s,
+            "land_handoff_height_m": land_handoff_height_m,
+            "enable_gate_alignment": enable_gate_alignment,
+            "gate_search_hold_mode": gate_search_hold_mode,
+            "gate_search_min_altitude_m": gate_search_min_altitude_m,
+            "gate_search_timeout_s": gate_search_timeout_s,
+            "max_altitude_m": max_altitude_m,
+            "max_horizontal_distance_m": max_horizontal_distance_m,
+        }.items(),
+    )
 
     return LaunchDescription(
         [
@@ -88,6 +186,50 @@ def generate_launch_description():
                 "start_offboard_controller", default_value="false"
             ),
             DeclareLaunchArgument("allow_mission_start", default_value="false"),
+            DeclareLaunchArgument("allow_arming_command", default_value="false"),
+            DeclareLaunchArgument("auto_start", default_value="false"),
+            DeclareLaunchArgument("enable_gate_crossing", default_value="false"),
+            DeclareLaunchArgument("takeoff_altitude_m", default_value="1.0"),
+            DeclareLaunchArgument("forward_distance_m", default_value="1.0"),
+            DeclareLaunchArgument("hover_duration_s", default_value="5.0"),
+            DeclareLaunchArgument("planned_descent_rate_m_s", default_value="0.15"),
+            DeclareLaunchArgument("land_handoff_height_m", default_value="0.10"),
+            DeclareLaunchArgument("enable_gate_alignment", default_value="false"),
+            DeclareLaunchArgument("gate_search_hold_mode", default_value="false"),
+            DeclareLaunchArgument(
+                "gate_search_min_altitude_m", default_value="0.30"
+            ),
+            DeclareLaunchArgument("gate_search_timeout_s", default_value="8.0"),
+            DeclareLaunchArgument("max_altitude_m", default_value="2.0"),
+            DeclareLaunchArgument(
+                "max_horizontal_distance_m", default_value="3.0"
+            ),
+            DeclareLaunchArgument(
+                "prediction_error_consecutive_samples", default_value="1"
+            ),
+            DeclareLaunchArgument("start_vio_inputs", default_value="false"),
+            DeclareLaunchArgument("start_camera", default_value="true"),
+            DeclareLaunchArgument("enable_color", default_value="false"),
+            DeclareLaunchArgument("color_profile", default_value="640x480x15"),
+            DeclareLaunchArgument("pointcloud_enable", default_value="true"),
+            DeclareLaunchArgument("pointcloud_stream_filter", default_value="0"),
+            DeclareLaunchArgument(
+                "pointcloud_stream_index_filter", default_value="-1"
+            ),
+            DeclareLaunchArgument(
+                "pointcloud_allow_no_texture_points", default_value="false"
+            ),
+            DeclareLaunchArgument("pointcloud_ordered", default_value="false"),
+            DeclareLaunchArgument("start_imu_bridge", default_value="true"),
+            DeclareLaunchArgument("start_openvins", default_value="false"),
+            DeclareLaunchArgument("start_rviz", default_value="false"),
+            DeclareLaunchArgument(
+                "start_visual_odometry_bridge", default_value="false"
+            ),
+            DeclareLaunchArgument(
+                "calibration_approved", default_value="false"
+            ),
+            DeclareLaunchArgument("openvins_config_path", default_value=""),
             IncludeLaunchDescription(
                 PythonLaunchDescriptionSource(
                     str(description_share / "launch" / "description.launch.py")
@@ -97,15 +239,29 @@ def generate_launch_description():
             OpaqueFunction(function=_start_xrce_agent),
             IncludeLaunchDescription(
                 PythonLaunchDescriptionSource(
-                    str(control_share / "launch" / "offboard_mission.launch.py")
+                    str(camera_share / "launch" / "d435_vio.launch.py")
                 ),
-                condition=IfCondition(start_offboard_controller),
+                condition=IfCondition(start_vio_inputs),
                 launch_arguments={
-                    "allow_mission_start": allow_mission_start,
-                    "allow_arming_command": "false",
-                    "auto_start": "false",
+                    "start_camera": start_camera,
+                    "enable_color": enable_color,
+                    "color_profile": color_profile,
+                    "pointcloud_enable": pointcloud_enable,
+                    "pointcloud_stream_filter": pointcloud_stream_filter,
+                    "pointcloud_stream_index_filter": pointcloud_stream_index_filter,
+                    "pointcloud_allow_no_texture_points": (
+                        pointcloud_allow_no_texture_points
+                    ),
+                    "pointcloud_ordered": pointcloud_ordered,
+                    "start_imu_bridge": start_imu_bridge,
+                    "start_openvins": start_openvins,
+                    "start_rviz": start_rviz,
+                    "calibration_approved": calibration_approved,
+                    "openvins_config_path": openvins_config_path,
                 }.items(),
             ),
+            TimerAction(period=5.0, actions=[visual_odometry_bridge]),
+            TimerAction(period=6.0, actions=[offboard_controller]),
             LogInfo(
                 msg=(
                     "Hardware mode selected. XRCE transport and Offboard control "

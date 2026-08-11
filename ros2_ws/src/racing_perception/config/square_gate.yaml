@@ -1,0 +1,41 @@
+square_gate_detector:
+  ros__parameters:
+    depth_topic: /camera/realsense2_camera/depth/image_rect_raw
+    camera_info_topic: /camera/realsense2_camera/depth/camera_info
+    # Flight bag gate_alignment_20260810_223508: 5 Hz was sampling-phase
+    # sensitive (4 detections in the live alignment window). Offline replay at
+    # 10 Hz produced confirmed three-frame tracks without relaxing geometry.
+    processing_rate_hz: 10.0
+    min_depth_m: 0.5
+    max_depth_m: 3.0
+    # 848x480 live profiling on the NUC: stride 4 took ~366 ms/frame;
+    # stride 8 took ~95 ms/frame while retaining enough samples on the frame.
+    pixel_stride: 8
+    # Flight bag gate_alignment_20260810_220428: 0.08 m kept the measured
+    # 1.72 x 0.87 m gate connected; >=0.12 m began merging background clutter.
+    cluster_tolerance_m: 0.08
+    min_cluster_points: 25
+    max_cluster_points: 50000
+    min_gate_size_m: 0.4
+    max_gate_size_m: 2.5
+    # The fabric frame scored 0.18-0.24 in flight while remaining stable under
+    # the facing-normal and opening-aspect priors.
+    min_frame_score: 0.18
+    max_plane_rms_m: 0.08
+    expected_opening_width_m: 1.2
+    expected_opening_height_m: 0.7
+    expected_center_height_m: 1.5
+    airframe_width_m: 0.4
+    airframe_height_m: 0.4
+    passage_safety_margin_m: 0.05
+    # Body-center position expressed in the D435 optical frame.
+    body_center_x_in_camera_m: 0.0
+    body_center_y_in_camera_m: 0.0
+    tracker_smoothing_alpha: 0.35
+    tracker_max_center_jump_m: 0.45
+    tracker_min_confirmations: 3
+    tracker_timeout_s: 0.7
+    # Hand measurements are approximate: use size/aspect as a soft prior only.
+    max_aspect_ratio_log_error: 0.35
+    min_outer_opening_scale: 0.0
+    min_facing_normal_z: 0.50

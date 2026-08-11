@@ -165,8 +165,14 @@ def test_hardware_launch_keeps_transport_and_motion_opt_in() -> None:
         hardware_launch,
     )
     assert '"allow_mission_start": allow_mission_start' in hardware_launch
-    assert '"allow_arming_command": "false"' in hardware_launch
-    assert '"auto_start": "false"' in hardware_launch
+    assert 'DeclareLaunchArgument("allow_arming_command", default_value="false")' in (
+        hardware_launch
+    )
+    assert 'DeclareLaunchArgument("auto_start", default_value="false")' in (
+        hardware_launch
+    )
+    assert '"allow_arming_command": allow_arming_command' in hardware_launch
+    assert '"auto_start": auto_start' in hardware_launch
     assert "serial_agent_command" in hardware_launch
     assert "udp_agent_command" in hardware_launch
     assert '"xrce_transport"' in hardware_launch

@@ -23,6 +23,12 @@ bool MissionController::start(const double now_s)
 
   reason_.clear();
   home_captured_ = false;
+  alignment_centered_ = false;
+  gate_cross_start_x_ = 0.0;
+  gate_cross_start_y_ = 0.0;
+  gate_cross_distance_m_ = 0.0;
+  gate_search_hold_z_ = 0.0;
+  reset_preflight_stability();
   transition(MissionState::WaitForPosition, now_s);
   return true;
 }
@@ -39,17 +45,46 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
     if (!position_is_fresh(telemetry) || !std::isfinite(telemetry.heading)) {
       return output_for_state();
     }
-    home_x_ = telemetry.x;
-    home_y_ = telemetry.y;
-    home_z_ = telemetry.z;
-    home_heading_ = telemetry.heading;
-    home_captured_ = true;
-    transition(MissionState::Warmup, now_s);
+    capture_home(telemetry);
+    const bool manual_gate_mission =
+      config_.enable_gate_alignment || config_.gate_search_hold_mode;
+    transition(manual_gate_mission ? MissionState::WaitForArm : MissionState::Warmup, now_s);
     return output_for_state();
   }
 
+  const bool manual_gate_mission =
+    config_.enable_gate_alignment || config_.gate_search_hold_mode;
+  if (manual_gate_mission && state_ == MissionState::WaitForArm) {
+    if (!telemetry.armed) {
+      reset_preflight_stability();
+      return output_for_state();
+    }
+    if (!gate_preflight_is_healthy(telemetry)) {
+      reset_preflight_stability();
+      return output_for_state();
+    }
+    if (!preflight_stability_started_) {
+      preflight_stability_started_ = true;
+      preflight_stable_since_s_ = now_s;
+      preflight_anchor_x_ = telemetry.x;
+      preflight_anchor_y_ = telemetry.y;
+      preflight_anchor_z_ = telemetry.z;
+    } else if (!gate_preflight_drift_is_stable(telemetry)) {
+      reset_preflight_stability();
+      return output_for_state();
+    }
+    if (now_s - preflight_stable_since_s_ >= config_.preflight_stable_s) {
+      capture_home(telemetry);
+      reset_preflight_stability();
+      transition(MissionState::Warmup, now_s);
+    }
+    return output_for_state();
+  }
   if (!position_is_fresh(telemetry)) {
     return fail(now_s, telemetry, "PX4 local position became invalid or stale");
+  }
+  if (telemetry.armed && !flight_is_healthy(telemetry)) {
+    return fail(now_s, telemetry, "flight health check failed");
   }
   if (telemetry.armed && flight_boundary_exceeded(telemetry)) {
     return fail(now_s, telemetry, "mission safety boundary exceeded");
@@ -57,7 +92,10 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
   if (telemetry.armed && state_requires_offboard() && !telemetry.offboard) {
     return fail(now_s, telemetry, "Offboard mode was lost during flight");
   }
-  if (phase_timed_out(now_s) && state_ != MissionState::Hover &&
+  const bool waiting_for_manual_gate_arm =
+    manual_gate_mission && state_ == MissionState::WaitForArm;
+  if (phase_timed_out(now_s) && !waiting_for_manual_gate_arm && state_ != MissionState::Hover &&
+    state_ != MissionState::GateSearchHold &&
     state_ != MissionState::Landing && state_ != MissionState::AbortLanding)
   {
     return fail(now_s, telemetry, "mission phase timed out");
@@ -71,24 +109,198 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
       break;
     case MissionState::WaitForOffboard:
       if (telemetry.offboard) {
-        transition(MissionState::WaitForArm, now_s);
+        transition(
+          manual_gate_mission ? MissionState::Takeoff : MissionState::WaitForArm,
+          now_s);
       }
       break;
     case MissionState::WaitForArm:
-      if (!telemetry.offboard) {
+      if (!manual_gate_mission && !telemetry.offboard) {
         transition(MissionState::WaitForOffboard, now_s);
-      } else if (telemetry.armed) {
+      } else if (!manual_gate_mission && telemetry.armed) {
         transition(MissionState::Takeoff, now_s);
       }
       break;
     case MissionState::Takeoff:
-      if (target_reached(telemetry, home_x_, home_y_, home_z_ - config_.takeoff_altitude_m)) {
+      if (config_.gate_search_hold_mode) {
+        const double altitude = home_z_ - telemetry.z;
+        const double search_altitude =
+          std::min(config_.takeoff_altitude_m, config_.max_altitude_m);
+        const double horizontal_error =
+          std::hypot(telemetry.x - home_x_, telemetry.y - home_y_);
+        const double cap_tolerance = std::min(
+          0.05, std::max(0.0, config_.target_tolerance_m));
+        const bool search_cap_reached =
+          altitude >= search_altitude - cap_tolerance &&
+          horizontal_error <= std::max(0.0, config_.target_tolerance_m);
+        if (!telemetry.landed && altitude >= config_.gate_search_min_altitude_m &&
+          gate_guidance_is_fresh(telemetry))
+        {
+          begin_gate_alignment(telemetry, now_s);
+        } else if (search_cap_reached) {
+          gate_search_hold_z_ = home_z_ - search_altitude;
+          transition(MissionState::GateSearchHold, now_s);
+        }
+      } else if (target_reached(
+          telemetry, home_x_, home_y_, home_z_ - config_.takeoff_altitude_m))
+      {
         transition(MissionState::Hover, now_s);
+      }
+      break;
+    case MissionState::GateSearchHold:
+      if (gate_guidance_is_fresh(telemetry)) {
+        begin_gate_alignment(telemetry, now_s);
+      } else if (now_s - phase_started_s_ > std::max(0.0, config_.gate_search_timeout_s)) {
+        return fail(now_s, telemetry, "gate search timed out without valid guidance");
       }
       break;
     case MissionState::Hover:
       if (now_s - phase_started_s_ >= config_.hover_duration_s) {
-        transition(MissionState::Forward, now_s);
+        if (config_.enable_gate_alignment) {
+          alignment_anchor_x_ = telemetry.x;
+          alignment_anchor_y_ = telemetry.y;
+          alignment_anchor_z_ = telemetry.z;
+          alignment_target_x_ = alignment_anchor_x_;
+          alignment_target_y_ = alignment_anchor_y_;
+          alignment_target_z_ = alignment_anchor_z_;
+          alignment_centered_ = false;
+          transition(MissionState::GateAlign, now_s);
+        } else {
+          transition(MissionState::Forward, now_s);
+        }
+      }
+      break;
+    case MissionState::GateAlign:
+      if (gate_guidance_is_fresh(telemetry)) {
+        const double right_x = -std::sin(home_heading_);
+        const double right_y = std::cos(home_heading_);
+        const double current_horizontal_offset =
+          (telemetry.x - alignment_anchor_x_) * right_x +
+          (telemetry.y - alignment_anchor_y_) * right_y;
+        const double horizontal_offset = std::clamp(
+          current_horizontal_offset +
+          config_.alignment_gain * telemetry.gate_horizontal_error_m,
+          -config_.max_alignment_horizontal_step_m,
+          config_.max_alignment_horizontal_step_m);
+        const double current_vertical_offset = telemetry.z - alignment_anchor_z_;
+        const double vertical_offset = std::clamp(
+          current_vertical_offset +
+          config_.alignment_gain * telemetry.gate_vertical_error_m,
+          -config_.max_alignment_vertical_step_m,
+          config_.max_alignment_vertical_step_m);
+        alignment_target_x_ = alignment_anchor_x_ + right_x * horizontal_offset;
+        alignment_target_y_ = alignment_anchor_y_ + right_y * horizontal_offset;
+        alignment_target_z_ = std::clamp(
+          alignment_anchor_z_ + vertical_offset,
+          home_z_ - config_.max_altitude_m,
+          home_z_ + 0.5);
+
+        const bool centered_for_phase = telemetry.gate_centered &&
+          (!config_.enable_gate_crossing || gate_cross_is_ready(telemetry));
+        if (centered_for_phase) {
+          if (!alignment_centered_) {
+            alignment_centered_ = true;
+            alignment_centered_since_s_ = now_s;
+          } else if (now_s - alignment_centered_since_s_ >= config_.alignment_hold_s) {
+            if (config_.enable_gate_crossing) {
+              const double standoff = std::max(0.0, config_.gate_approach_standoff_m);
+              const double approach_tolerance =
+                std::max(0.0, config_.gate_approach_tolerance_m);
+              if (telemetry.gate_forward_distance_m > standoff + approach_tolerance) {
+                gate_approach_start_x_ = telemetry.x;
+                gate_approach_start_y_ = telemetry.y;
+                gate_approach_distance_m_ = telemetry.gate_forward_distance_m - standoff;
+                gate_approach_target_x_ = gate_approach_start_x_ +
+                  gate_approach_distance_m_ * std::cos(home_heading_);
+                gate_approach_target_y_ = gate_approach_start_y_ +
+                  gate_approach_distance_m_ * std::sin(home_heading_);
+                gate_approach_target_z_ = alignment_target_z_;
+                transition(MissionState::GateApproach, now_s);
+                break;
+              }
+              const double clearance = std::max(0.0, config_.gate_cross_clearance_m);
+              const double maximum = std::max(0.0, config_.gate_cross_max_distance_m);
+              const double cross_distance = telemetry.gate_forward_distance_m + clearance;
+              if (!std::isfinite(cross_distance) || cross_distance > maximum) {
+                return fail(
+                  now_s, telemetry,
+                  "requested gate crossing distance exceeds configured maximum");
+              }
+              gate_cross_start_x_ = telemetry.x;
+              gate_cross_start_y_ = telemetry.y;
+              gate_cross_distance_m_ = cross_distance;
+              gate_cross_target_x_ =
+                gate_cross_start_x_ + cross_distance * std::cos(home_heading_);
+              gate_cross_target_y_ =
+                gate_cross_start_y_ + cross_distance * std::sin(home_heading_);
+              gate_cross_target_z_ = alignment_target_z_;
+              transition(MissionState::GateCross, now_s);
+            } else {
+              soft_descent_x_ = alignment_target_x_;
+              soft_descent_y_ = alignment_target_y_;
+              soft_descent_start_z_ = alignment_target_z_;
+              soft_descent_target_z_ = soft_descent_start_z_;
+              soft_descent_handoff_z_ =
+                home_z_ - std::max(0.0, config_.land_handoff_height_m);
+              transition(MissionState::SoftDescent, now_s);
+            }
+          }
+        } else {
+          alignment_centered_ = false;
+        }
+      } else if (config_.enable_gate_crossing ||
+        !std::isfinite(telemetry.gate_guidance_age_s) ||
+        telemetry.gate_guidance_age_s < 0.0 ||
+        telemetry.gate_guidance_age_s > config_.gate_guidance_timeout_s)
+      {
+        alignment_centered_ = false;
+      }
+      break;
+    case MissionState::GateApproach:
+      if (gate_guidance_is_fresh(telemetry) &&
+        telemetry.gate_forward_distance_m >
+        std::max(0.0, config_.gate_cross_visual_servo_min_distance_m))
+      {
+        update_gate_approach_visual_target(telemetry);
+      }
+      if (gate_approach_reached(telemetry)) {
+        begin_gate_alignment(telemetry, now_s);
+      }
+      break;
+    case MissionState::GateCross:
+      {
+        const double dx = telemetry.x - gate_cross_start_x_;
+        const double dy = telemetry.y - gate_cross_start_y_;
+        const double forward_progress =
+          dx * std::cos(home_heading_) + dy * std::sin(home_heading_);
+        const double gate_plane_progress = std::max(
+          0.0, gate_cross_distance_m_ - std::max(0.0, config_.gate_cross_clearance_m));
+      if (gate_guidance_is_fresh(telemetry) &&
+        telemetry.gate_forward_distance_m >
+        std::max(0.0, config_.gate_cross_visual_servo_min_distance_m) &&
+        forward_progress < gate_plane_progress)
+      {
+        update_gate_cross_visual_target(telemetry);
+      }
+      }
+      if (gate_cross_reached(telemetry)) {
+        soft_descent_x_ = gate_cross_target_x_;
+        soft_descent_y_ = gate_cross_target_y_;
+        soft_descent_start_z_ = gate_cross_target_z_;
+        soft_descent_target_z_ = soft_descent_start_z_;
+        soft_descent_handoff_z_ = home_z_ - std::max(0.0, config_.land_handoff_height_m);
+        transition(MissionState::SoftDescent, now_s);
+      }
+      break;
+    case MissionState::SoftDescent:
+      soft_descent_target_z_ = std::min(
+        soft_descent_start_z_ +
+        std::max(0.01, config_.planned_descent_rate_m_s) * (now_s - phase_started_s_),
+        soft_descent_handoff_z_);
+      if (soft_descent_target_z_ >= soft_descent_handoff_z_ &&
+        telemetry.z >= soft_descent_handoff_z_ - 0.05)
+      {
+        transition(MissionState::Landing, now_s);
       }
       break;
     case MissionState::Forward:
@@ -152,7 +364,12 @@ const char * MissionController::state_name(const MissionState state)
     case MissionState::WaitForOffboard: return "wait_for_offboard";
     case MissionState::WaitForArm: return "wait_for_arm";
     case MissionState::Takeoff: return "takeoff";
+    case MissionState::GateSearchHold: return "gate_search_hold";
     case MissionState::Hover: return "hover";
+    case MissionState::GateAlign: return "gate_align";
+    case MissionState::GateApproach: return "gate_approach";
+    case MissionState::GateCross: return "gate_cross";
+    case MissionState::SoftDescent: return "soft_descent";
     case MissionState::Forward: return "forward";
     case MissionState::Return: return "return";
     case MissionState::Landing: return "landing";
@@ -179,6 +396,110 @@ bool MissionController::target_reached(
   return std::sqrt(dx * dx + dy * dy + dz * dz) <= config_.target_tolerance_m;
 }
 
+bool MissionController::gate_cross_reached(const Telemetry & telemetry) const
+{
+  const double forward_x = std::cos(home_heading_);
+  const double forward_y = std::sin(home_heading_);
+  const double right_x = -forward_y;
+  const double right_y = forward_x;
+  const double dx = telemetry.x - gate_cross_start_x_;
+  const double dy = telemetry.y - gate_cross_start_y_;
+  const double forward_progress = dx * forward_x + dy * forward_y;
+  const double target_dx = telemetry.x - gate_cross_target_x_;
+  const double target_dy = telemetry.y - gate_cross_target_y_;
+  const double lateral_error = target_dx * right_x + target_dy * right_y;
+  const double vertical_error = telemetry.z - gate_cross_target_z_;
+  const double tolerance = std::max(0.0, config_.gate_cross_tolerance_m);
+  return forward_progress >= gate_cross_distance_m_ - tolerance &&
+         std::abs(lateral_error) <= tolerance &&
+         std::abs(vertical_error) <= tolerance;
+}
+
+bool MissionController::gate_approach_reached(const Telemetry & telemetry) const
+{
+  const double forward_x = std::cos(home_heading_);
+  const double forward_y = std::sin(home_heading_);
+  const double right_x = -forward_y;
+  const double right_y = forward_x;
+  const double dx = telemetry.x - gate_approach_start_x_;
+  const double dy = telemetry.y - gate_approach_start_y_;
+  const double forward_progress = dx * forward_x + dy * forward_y;
+  const double target_dx = telemetry.x - gate_approach_target_x_;
+  const double target_dy = telemetry.y - gate_approach_target_y_;
+  const double lateral_error = target_dx * right_x + target_dy * right_y;
+  const double vertical_error = telemetry.z - gate_approach_target_z_;
+  const double tolerance = std::max(0.0, config_.gate_approach_tolerance_m);
+  return forward_progress >= gate_approach_distance_m_ - tolerance &&
+         std::abs(lateral_error) <= tolerance &&
+         std::abs(vertical_error) <= tolerance;
+}
+
+bool MissionController::gate_cross_is_ready(const Telemetry & telemetry) const
+{
+  const double horizontal_speed = std::hypot(telemetry.vx, telemetry.vy);
+  return std::isfinite(horizontal_speed) && std::isfinite(telemetry.vz) &&
+         std::abs(telemetry.gate_horizontal_error_m) <=
+         std::max(0.0, config_.gate_cross_max_horizontal_error_m) &&
+         std::abs(telemetry.gate_vertical_error_m) <=
+         std::max(0.0, config_.gate_cross_max_vertical_error_m) &&
+         horizontal_speed <= std::max(0.0, config_.gate_cross_max_horizontal_speed_m_s) &&
+         std::abs(telemetry.vz) <= std::max(0.0, config_.gate_cross_max_vertical_speed_m_s);
+}
+
+void MissionController::update_gate_cross_visual_target(const Telemetry & telemetry)
+{
+  const double forward_x = std::cos(home_heading_);
+  const double forward_y = std::sin(home_heading_);
+  const double right_x = -forward_y;
+  const double right_y = forward_x;
+  const double target_forward =
+    gate_cross_target_x_ * forward_x + gate_cross_target_y_ * forward_y;
+  const double start_lateral =
+    gate_cross_start_x_ * right_x + gate_cross_start_y_ * right_y;
+  const double current_lateral = telemetry.x * right_x + telemetry.y * right_y;
+  const double desired_lateral = std::clamp(
+    current_lateral + config_.alignment_gain * telemetry.gate_horizontal_error_m,
+    start_lateral - std::max(0.0, config_.max_alignment_horizontal_step_m),
+    start_lateral + std::max(0.0, config_.max_alignment_horizontal_step_m));
+  gate_cross_target_x_ = target_forward * forward_x + desired_lateral * right_x;
+  gate_cross_target_y_ = target_forward * forward_y + desired_lateral * right_y;
+
+  const double vertical_limit = std::max(0.0, config_.max_alignment_vertical_step_m);
+  const double min_z = std::max(
+    home_z_ - config_.max_altitude_m, alignment_anchor_z_ - vertical_limit);
+  const double max_z = std::min(home_z_ + 0.5, alignment_anchor_z_ + vertical_limit);
+  gate_cross_target_z_ = std::clamp(
+    telemetry.z + config_.alignment_gain * telemetry.gate_vertical_error_m,
+    min_z, max_z);
+}
+
+void MissionController::update_gate_approach_visual_target(const Telemetry & telemetry)
+{
+  const double forward_x = std::cos(home_heading_);
+  const double forward_y = std::sin(home_heading_);
+  const double right_x = -forward_y;
+  const double right_y = forward_x;
+  const double target_forward =
+    gate_approach_target_x_ * forward_x + gate_approach_target_y_ * forward_y;
+  const double start_lateral =
+    gate_approach_start_x_ * right_x + gate_approach_start_y_ * right_y;
+  const double current_lateral = telemetry.x * right_x + telemetry.y * right_y;
+  const double desired_lateral = std::clamp(
+    current_lateral + config_.alignment_gain * telemetry.gate_horizontal_error_m,
+    start_lateral - std::max(0.0, config_.max_alignment_horizontal_step_m),
+    start_lateral + std::max(0.0, config_.max_alignment_horizontal_step_m));
+  gate_approach_target_x_ = target_forward * forward_x + desired_lateral * right_x;
+  gate_approach_target_y_ = target_forward * forward_y + desired_lateral * right_y;
+
+  const double vertical_limit = std::max(0.0, config_.max_alignment_vertical_step_m);
+  const double min_z = std::max(
+    home_z_ - config_.max_altitude_m, alignment_anchor_z_ - vertical_limit);
+  const double max_z = std::min(home_z_ + 0.5, alignment_anchor_z_ + vertical_limit);
+  gate_approach_target_z_ = std::clamp(
+    telemetry.z + config_.alignment_gain * telemetry.gate_vertical_error_m,
+    min_z, max_z);
+}
+
 bool MissionController::flight_boundary_exceeded(const Telemetry & telemetry) const
 {
   if (!home_captured_) {
@@ -192,6 +513,16 @@ bool MissionController::flight_boundary_exceeded(const Telemetry & telemetry) co
          altitude > config_.max_altitude_m || altitude < -0.5;
 }
 
+bool MissionController::gate_guidance_is_fresh(const Telemetry & telemetry) const
+{
+  return telemetry.gate_guidance_valid && telemetry.gate_guidance_age_s >= 0.0 &&
+         telemetry.gate_guidance_age_s <= config_.gate_guidance_timeout_s &&
+         std::isfinite(telemetry.gate_horizontal_error_m) &&
+         std::isfinite(telemetry.gate_vertical_error_m) &&
+         std::isfinite(telemetry.gate_forward_distance_m) &&
+         telemetry.gate_forward_distance_m >= 0.0;
+}
+
 bool MissionController::phase_timed_out(const double now_s) const
 {
   return now_s - phase_started_s_ > config_.phase_timeout_s;
@@ -200,7 +531,68 @@ bool MissionController::phase_timed_out(const double now_s) const
 bool MissionController::state_requires_offboard() const
 {
   return state_ == MissionState::Takeoff || state_ == MissionState::Hover ||
-         state_ == MissionState::Forward || state_ == MissionState::Return;
+         state_ == MissionState::GateSearchHold ||
+         state_ == MissionState::GateAlign || state_ == MissionState::GateApproach ||
+         state_ == MissionState::Forward ||
+         state_ == MissionState::GateCross || state_ == MissionState::Return ||
+         state_ == MissionState::SoftDescent;
+}
+
+bool MissionController::gate_preflight_is_healthy(const Telemetry & telemetry) const
+{
+  const double speed = std::sqrt(
+    telemetry.vx * telemetry.vx + telemetry.vy * telemetry.vy + telemetry.vz * telemetry.vz);
+  return position_is_fresh(telemetry) && telemetry.preflight_checks_pass &&
+         !telemetry.failsafe && telemetry.vio_sanity_ok && telemetry.estimator_healthy &&
+         telemetry.velocity_valid && telemetry.heading_good_for_control &&
+         !telemetry.dead_reckoning && std::isfinite(speed) &&
+         speed <= config_.preflight_max_speed_m_s;
+}
+
+bool MissionController::flight_is_healthy(const Telemetry & telemetry) const
+{
+  const bool velocity_finite = std::isfinite(telemetry.vx) &&
+    std::isfinite(telemetry.vy) && std::isfinite(telemetry.vz);
+  return position_is_fresh(telemetry) && !telemetry.failsafe &&
+         telemetry.vio_sanity_ok && telemetry.estimator_healthy &&
+         telemetry.velocity_valid && velocity_finite &&
+         telemetry.heading_good_for_control && !telemetry.dead_reckoning;
+}
+
+bool MissionController::gate_preflight_drift_is_stable(const Telemetry & telemetry) const
+{
+  return std::sqrt(
+    std::pow(telemetry.x - preflight_anchor_x_, 2) +
+    std::pow(telemetry.y - preflight_anchor_y_, 2) +
+    std::pow(telemetry.z - preflight_anchor_z_, 2)) <= config_.preflight_max_drift_m;
+}
+
+void MissionController::begin_gate_alignment(
+  const Telemetry & telemetry, const double now_s)
+{
+  alignment_anchor_x_ = telemetry.x;
+  alignment_anchor_y_ = telemetry.y;
+  alignment_anchor_z_ = telemetry.z;
+  alignment_target_x_ = alignment_anchor_x_;
+  alignment_target_y_ = alignment_anchor_y_;
+  alignment_target_z_ = alignment_anchor_z_;
+  alignment_centered_ = false;
+  transition(MissionState::GateAlign, now_s);
+}
+
+void MissionController::reset_preflight_stability()
+{
+  preflight_stability_started_ = false;
+  preflight_stable_since_s_ = 0.0;
+}
+
+void MissionController::capture_home(const Telemetry & telemetry)
+{
+  home_x_ = telemetry.x;
+  home_y_ = telemetry.y;
+  home_z_ = telemetry.z;
+  home_heading_ = telemetry.heading;
+  home_captured_ = true;
 }
 
 void MissionController::transition(const MissionState next, const double now_s)
@@ -212,7 +604,9 @@ void MissionController::transition(const MissionState next, const double now_s)
 MissionOutput MissionController::output_for_state() const
 {
   MissionOutput output{};
-  const double flight_z = home_z_ - config_.takeoff_altitude_m;
+  const double commanded_altitude = std::clamp(
+    config_.takeoff_altitude_m, 0.0, std::max(0.0, config_.max_altitude_m));
+  const double flight_z = home_z_ - commanded_altitude;
   output.target_x = home_x_;
   output.target_y = home_y_;
   output.target_z = home_z_;
@@ -229,6 +623,34 @@ MissionOutput MissionController::output_for_state() const
     case MissionState::Return:
       output.publish_setpoint = true;
       output.target_z = flight_z;
+      break;
+    case MissionState::GateSearchHold:
+      output.publish_setpoint = true;
+      output.target_z = gate_search_hold_z_;
+      break;
+    case MissionState::GateAlign:
+      output.publish_setpoint = true;
+      output.target_x = alignment_target_x_;
+      output.target_y = alignment_target_y_;
+      output.target_z = alignment_target_z_;
+      break;
+    case MissionState::GateApproach:
+      output.publish_setpoint = true;
+      output.target_x = gate_approach_target_x_;
+      output.target_y = gate_approach_target_y_;
+      output.target_z = gate_approach_target_z_;
+      break;
+    case MissionState::GateCross:
+      output.publish_setpoint = true;
+      output.target_x = gate_cross_target_x_;
+      output.target_y = gate_cross_target_y_;
+      output.target_z = gate_cross_target_z_;
+      break;
+    case MissionState::SoftDescent:
+      output.publish_setpoint = true;
+      output.target_x = soft_descent_x_;
+      output.target_y = soft_descent_y_;
+      output.target_z = soft_descent_target_z_;
       break;
     case MissionState::Forward:
       output.publish_setpoint = true;

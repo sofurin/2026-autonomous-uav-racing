@@ -45,40 +45,86 @@ The legacy local image and `uav_test` workspace remain usable until the new NUC
 image has been built and hardware transport has been revalidated. They are not
 the baseline for new machines.
 
-## Persistent real-PX4 DDS Agent
+## Launch-owned real-PX4 DDS Agent
 
-The legacy `ros2_humble_main` container does not have a Docker restart policy
-and normally starts an interactive shell. Install the project systemd service
-so one process owns the real-PX4 UDP Agent across NUC boots, container restarts
-and Agent failures:
+The real-PX4 UDP Agent is owned by the ROS 2 launch process, not by a boot
+service. On a NUC that previously installed the legacy service, migrate once:
+
+```bash
+cd /root/docker_ws/2026-autonomous-uav-racing
+sudo ./scripts/disable_xrce_agent_service.sh
+```
+
+The migration stops the service, disables boot startup, and removes any Agent
+process left in `ros2_humble_main`. It does not remove the existing narrow UFW
+rules or ROS shell defaults.
+
+After entering the container and sourcing the workspace, start the complete
+low-hover stack with:
+
+```bash
+ros2 launch racing_bringup low_hover.launch.py
+```
+
+RViz is available from the same entry point but remains off by default to
+avoid loading the NUC desktop during flight operation:
+
+```bash
+ros2 launch racing_bringup low_hover.launch.py start_rviz:=true
+```
+
+This launch starts `MicroXRCEAgent udp4 -p 8888`. If the Agent exits
+unexpectedly, launch restarts it after two seconds; stopping the launch also
+stops the Agent. Do not start another hardware launch that owns the same port.
+A secondary launch can explicitly opt out with `start_xrce_agent:=false`, and
+a different site port can be selected with `xrce_agent_port:=<port>`.
+
+The NUC default OpenVINS configuration is
+`/root/docker_ws/calibration-work/openvins-reviewed-20260804/estimator_config.yaml`.
+Its IMU noise values come from the 10,799.739-second Allan recording. Set
+`OPENVINS_CONFIG_PATH` or pass `openvins_config_path:=...` to test another
+reviewed configuration without editing the launch file.
+
+Starting this launch does not arm the aircraft or immediately execute the
+mission. Automatic arming remains disabled and mission execution remains idle
+until the operator uses the separate start interface.
+
+While the launch is running, verify the complete PX4-to-ROS path with:
+
+```bash
+racing-xrce-health
+```
+
+The check requires the container and Agent process to be running, the PX4
+Ethernet endpoint to respond, DDS discovery to complete, and
+`/fmu/out/vehicle_status_v1` to be visible. It does not require or restart a
+systemd Agent service.
+
+## QGroundControl through the NUC
+
+When QGroundControl is on a Wi-Fi workstation rather than the PX4 Ethernet
+subnet, install the bidirectional UDP proxy:
 
 ```bash
 cd /home/zjutdeus/docker_ws/2026-autonomous-uav-racing
-sudo ./scripts/install_xrce_agent_service.sh
+sudo ./scripts/install_mavlink_proxy_service.sh
 ```
 
-The service starts the existing container when needed, removes a stale
-`MicroXRCEAgent` instance, and supervises this foreground process:
-
-```text
-MicroXRCEAgent udp4 -p 8888
-```
-
-It does not launch the Offboard controller, arm the aircraft or publish any
-PX4 command topic. Do not manually start a second Agent while the service is
-enabled.
-
-Inspect or restart the owner with:
+The default endpoint is the NUC Wi-Fi address on UDP 14550. It forwards each
+QGC client session to the PX4 GCS endpoint at `10.41.10.2:14550`. Restrict the
+listener to the current workstation in UFW rather than exposing MAVLink to the
+whole Wi-Fi network:
 
 ```bash
-systemctl status racing-xrce-agent.service
-journalctl -u racing-xrce-agent.service -f
-sudo systemctl restart racing-xrce-agent.service
+sudo ufw allow in on wlo1 proto udp \
+  from <GCS_WIFI_IP> to any port 14550 \
+  comment 'QGroundControl MAVLink'
 ```
 
-Site-specific settings live in `/etc/default/racing-xrce-agent`. The installer
-creates that file only when it is absent, so reinstalling an updated service
-does not overwrite the selected container name or UDP port.
+In QGroundControl, add a UDP communication link with local port 14550 and the
+NUC Wi-Fi address as a remote host on port 14550. The proxy does not arm the
+aircraft or send commands by itself, but an attached ground station can issue
+MAVLink commands and must be treated as a control authority.
 
 ## Gazebo GUI authorization
 
