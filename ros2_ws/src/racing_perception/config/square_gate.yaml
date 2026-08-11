@@ -35,7 +35,10 @@ square_gate_detector:
     tracker_max_center_jump_m: 0.45
     tracker_min_confirmations: 3
     tracker_timeout_s: 0.7
-    # Hand measurements are approximate: use size/aspect as a soft prior only.
+    # Flight gate_alignment_20260811_170507: the front square frame measured
+    # 1.42-1.68 x 0.85-1.06 m.  Rear-ring/support candidates were at most
+    # 1.31 m wide, so require the measured outer frame to exceed the nominal
+    # opening by 10 percent on both axes.
     max_aspect_ratio_log_error: 0.35
-    min_outer_opening_scale: 0.0
+    min_outer_opening_scale: 1.10
     min_facing_normal_z: 0.50
