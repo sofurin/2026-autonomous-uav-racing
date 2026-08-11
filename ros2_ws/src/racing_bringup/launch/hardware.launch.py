@@ -71,6 +71,11 @@ def generate_launch_description():
     land_handoff_height_m = LaunchConfiguration("land_handoff_height_m")
     enable_gate_alignment = LaunchConfiguration("enable_gate_alignment")
     enable_gate_crossing = LaunchConfiguration("enable_gate_crossing")
+    gate_search_hold_mode = LaunchConfiguration("gate_search_hold_mode")
+    gate_search_min_altitude_m = LaunchConfiguration(
+        "gate_search_min_altitude_m"
+    )
+    gate_search_timeout_s = LaunchConfiguration("gate_search_timeout_s")
     max_altitude_m = LaunchConfiguration("max_altitude_m")
     max_horizontal_distance_m = LaunchConfiguration(
         "max_horizontal_distance_m"
@@ -80,6 +85,17 @@ def generate_launch_description():
     )
     start_vio_inputs = LaunchConfiguration("start_vio_inputs")
     start_camera = LaunchConfiguration("start_camera")
+    enable_color = LaunchConfiguration("enable_color")
+    color_profile = LaunchConfiguration("color_profile")
+    pointcloud_enable = LaunchConfiguration("pointcloud_enable")
+    pointcloud_stream_filter = LaunchConfiguration("pointcloud_stream_filter")
+    pointcloud_stream_index_filter = LaunchConfiguration(
+        "pointcloud_stream_index_filter"
+    )
+    pointcloud_allow_no_texture_points = LaunchConfiguration(
+        "pointcloud_allow_no_texture_points"
+    )
+    pointcloud_ordered = LaunchConfiguration("pointcloud_ordered")
     start_imu_bridge = LaunchConfiguration("start_imu_bridge")
     start_openvins = LaunchConfiguration("start_openvins")
     start_rviz = LaunchConfiguration("start_rviz")
@@ -126,11 +142,14 @@ def generate_launch_description():
             "auto_start": auto_start,
             "takeoff_altitude_m": takeoff_altitude_m,
             "forward_distance_m": forward_distance_m,
+            "enable_gate_crossing": enable_gate_crossing,
             "hover_duration_s": hover_duration_s,
             "planned_descent_rate_m_s": planned_descent_rate_m_s,
             "land_handoff_height_m": land_handoff_height_m,
             "enable_gate_alignment": enable_gate_alignment,
-            "enable_gate_crossing": enable_gate_crossing,
+            "gate_search_hold_mode": gate_search_hold_mode,
+            "gate_search_min_altitude_m": gate_search_min_altitude_m,
+            "gate_search_timeout_s": gate_search_timeout_s,
             "max_altitude_m": max_altitude_m,
             "max_horizontal_distance_m": max_horizontal_distance_m,
         }.items(),
@@ -169,13 +188,18 @@ def generate_launch_description():
             DeclareLaunchArgument("allow_mission_start", default_value="false"),
             DeclareLaunchArgument("allow_arming_command", default_value="false"),
             DeclareLaunchArgument("auto_start", default_value="false"),
+            DeclareLaunchArgument("enable_gate_crossing", default_value="false"),
             DeclareLaunchArgument("takeoff_altitude_m", default_value="1.0"),
             DeclareLaunchArgument("forward_distance_m", default_value="1.0"),
             DeclareLaunchArgument("hover_duration_s", default_value="5.0"),
             DeclareLaunchArgument("planned_descent_rate_m_s", default_value="0.15"),
             DeclareLaunchArgument("land_handoff_height_m", default_value="0.10"),
             DeclareLaunchArgument("enable_gate_alignment", default_value="false"),
-            DeclareLaunchArgument("enable_gate_crossing", default_value="false"),
+            DeclareLaunchArgument("gate_search_hold_mode", default_value="false"),
+            DeclareLaunchArgument(
+                "gate_search_min_altitude_m", default_value="0.30"
+            ),
+            DeclareLaunchArgument("gate_search_timeout_s", default_value="8.0"),
             DeclareLaunchArgument("max_altitude_m", default_value="2.0"),
             DeclareLaunchArgument(
                 "max_horizontal_distance_m", default_value="3.0"
@@ -185,6 +209,17 @@ def generate_launch_description():
             ),
             DeclareLaunchArgument("start_vio_inputs", default_value="false"),
             DeclareLaunchArgument("start_camera", default_value="true"),
+            DeclareLaunchArgument("enable_color", default_value="false"),
+            DeclareLaunchArgument("color_profile", default_value="640x480x15"),
+            DeclareLaunchArgument("pointcloud_enable", default_value="true"),
+            DeclareLaunchArgument("pointcloud_stream_filter", default_value="0"),
+            DeclareLaunchArgument(
+                "pointcloud_stream_index_filter", default_value="-1"
+            ),
+            DeclareLaunchArgument(
+                "pointcloud_allow_no_texture_points", default_value="false"
+            ),
+            DeclareLaunchArgument("pointcloud_ordered", default_value="false"),
             DeclareLaunchArgument("start_imu_bridge", default_value="true"),
             DeclareLaunchArgument("start_openvins", default_value="false"),
             DeclareLaunchArgument("start_rviz", default_value="false"),
@@ -209,6 +244,15 @@ def generate_launch_description():
                 condition=IfCondition(start_vio_inputs),
                 launch_arguments={
                     "start_camera": start_camera,
+                    "enable_color": enable_color,
+                    "color_profile": color_profile,
+                    "pointcloud_enable": pointcloud_enable,
+                    "pointcloud_stream_filter": pointcloud_stream_filter,
+                    "pointcloud_stream_index_filter": pointcloud_stream_index_filter,
+                    "pointcloud_allow_no_texture_points": (
+                        pointcloud_allow_no_texture_points
+                    ),
+                    "pointcloud_ordered": pointcloud_ordered,
                     "start_imu_bridge": start_imu_bridge,
                     "start_openvins": start_openvins,
                     "start_rviz": start_rviz,

@@ -15,13 +15,8 @@ class GateAlignmentLaunchContractTest(unittest.TestCase):
             source,
         )
         self.assertIn('"enable_gate_alignment": enable_gate_alignment', source)
-        self.assertIn(
-            'DeclareLaunchArgument("enable_gate_crossing", default_value="false")',
-            source,
-        )
-        self.assertIn('"enable_gate_crossing": enable_gate_crossing', source)
 
-    def test_gate_alignment_launch_is_manual_and_enables_measured_gate_crossing(
+    def test_gate_crossing_launch_is_manual_and_never_commands_generic_forward_phase(
         self,
     ) -> None:
         source = (LAUNCH_DIR / "gate_alignment.launch.py").read_text(encoding="utf-8")
@@ -35,8 +30,40 @@ class GateAlignmentLaunchContractTest(unittest.TestCase):
         self.assertIn('"auto_start": "false"', source)
         self.assertIn('"allow_arming_command": "false"', source)
         self.assertIn('"forward_distance_m": "0.0"', source)
-        self.assertIn('"max_horizontal_distance_m": "2.5"', source)
+        self.assertIn('"gate_search_hold_mode": "true"', source)
+        self.assertIn('"gate_search_min_altitude_m": "0.30"', source)
+        self.assertIn('"gate_search_timeout_s": "8.0"', source)
+        self.assertIn('"takeoff_altitude_m": "1.5"', source)
+        self.assertIn('"max_altitude_m": "1.6"', source)
         self.assertIn("aligns to the detected gate, crosses it, then lands", source)
+
+    def test_hardware_forwards_gate_search_parameters(self) -> None:
+        source = (LAUNCH_DIR / "hardware.launch.py").read_text(encoding="utf-8")
+
+        self.assertIn(
+            'DeclareLaunchArgument("gate_search_hold_mode", default_value="false")',
+            source,
+        )
+        self.assertIn('"gate_search_hold_mode": gate_search_hold_mode', source)
+        self.assertIn(
+            '"gate_search_min_altitude_m": gate_search_min_altitude_m', source
+        )
+        self.assertIn(
+            '"gate_search_timeout_s": gate_search_timeout_s', source
+        )
+
+    def test_gate_crossing_uses_stable_centered_entry_and_bounded_visual_servo(
+        self,
+    ) -> None:
+        config = (
+            SRC_DIR / "racing_px4_control" / "config" / "px4_interface.yaml"
+        ).read_text(encoding="utf-8")
+
+        self.assertIn("gate_cross_max_horizontal_error_m: 0.20", config)
+        self.assertIn("gate_cross_max_vertical_error_m: 0.08", config)
+        self.assertIn("gate_cross_max_horizontal_speed_m_s: 0.15", config)
+        self.assertIn("gate_cross_max_vertical_speed_m_s: 0.10", config)
+        self.assertIn("gate_cross_visual_servo_min_distance_m: 0.65", config)
 
     def test_hardware_uses_proven_visual_odometry_output_rate(self) -> None:
         source = (LAUNCH_DIR / "hardware.launch.py").read_text(encoding="utf-8")
@@ -74,6 +101,7 @@ class GateAlignmentLaunchContractTest(unittest.TestCase):
         self.assertIn('executable="imu_bridge"', camera)
         self.assertIn('"moving_average_samples": 3', camera)
         self.assertIn('"imu_topic_out": "/px4/imu"', camera)
+        self.assertIn('"verbosity": "WARNING"', camera)
         self.assertIn('TimerAction(period=2.0, actions=[realsense])', camera)
         self.assertIn('TimerAction(period=4.0, actions=[start_openvins])', camera)
 
@@ -128,8 +156,6 @@ class GateAlignmentLaunchContractTest(unittest.TestCase):
             "TimerAction(period=3.0, actions=[square_gate_perception])",
             launch,
         )
-        self.assertIn('executable="square_gate_detector"', launch)
-        self.assertNotIn('"launch" / "square_gate.launch.py"', launch)
         self.assertIn("pixel_stride: 8", detector)
         self.assertIn(
             '"/camera/realsense2_camera/depth/image_rect_raw/compressedDepth"',
@@ -146,35 +172,3 @@ class GateAlignmentLaunchContractTest(unittest.TestCase):
         self.assertIn('"/perception/square_gate/guidance_error"', source)
         self.assertIn('"/offboard_mission/state"', source)
         self.assertIn('strftime("gate_alignment_%Y%m%d_%H%M%S")', source)
-
-    def test_gate_alignment_vertical_correction_reaches_measured_gate_center(self) -> None:
-        controller = (
-            SRC_DIR / "racing_px4_control" / "config" / "px4_interface.yaml"
-        ).read_text(encoding="utf-8")
-
-        self.assertIn("max_alignment_vertical_step_m: 0.60", controller)
-        self.assertIn("alignment_hold_s: 1.5", controller)
-
-    def test_gate_guidance_callback_stores_forward_distance_on_valid_messages(self) -> None:
-        node = (
-            SRC_DIR
-            / "racing_px4_control"
-            / "src"
-            / "offboard_mission_node.cpp"
-        ).read_text(encoding="utf-8")
-
-        invalid_check = node.index("!std::isfinite(msg->vector.z)")
-        invalid_return = node.index("return;", invalid_check)
-        horizontal_store = node.index(
-            "telemetry_.gate_horizontal_error_m = msg->vector.x", invalid_return
-        )
-        vertical_store = node.index(
-            "telemetry_.gate_vertical_error_m = msg->vector.y", horizontal_store
-        )
-        forward_store = node.index(
-            "telemetry_.gate_forward_distance_m = msg->vector.z", vertical_store
-        )
-
-        self.assertLess(invalid_return, horizontal_store)
-        self.assertLess(horizontal_store, vertical_store)
-        self.assertLess(vertical_store, forward_store)

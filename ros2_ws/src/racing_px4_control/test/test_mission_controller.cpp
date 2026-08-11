@@ -50,6 +50,22 @@ void advance_gate_alignment_to_align(
   ASSERT_EQ(mission.state(), MissionState::GateAlign);
 }
 
+void advance_gate_search_to_takeoff(MissionController & mission, Telemetry & telemetry)
+{
+  ASSERT_TRUE(mission.start(0.0));
+  mission.update(0.0, telemetry);
+  ASSERT_EQ(mission.state(), MissionState::WaitForArm);
+  telemetry.armed = true;
+  telemetry.landed = false;
+  mission.update(0.1, telemetry);
+  ASSERT_EQ(mission.state(), MissionState::Warmup);
+  mission.update(0.2, telemetry);
+  ASSERT_EQ(mission.state(), MissionState::WaitForOffboard);
+  telemetry.offboard = true;
+  mission.update(0.3, telemetry);
+  ASSERT_EQ(mission.state(), MissionState::Takeoff);
+}
+
 TEST(MissionController, DefaultsDoNotPermitArming)
 {
   MissionController mission{MissionConfig{}};
@@ -241,7 +257,6 @@ TEST(MissionController, GateAlignmentWaitsForRcArmBeforeRequestingOffboard)
   config.enable_gate_alignment = true;
   config.preflight_stable_s = 0.0;
   config.warmup_duration_s = 1.0;
-  config.phase_timeout_s = 2.0;
   MissionController mission{config};
   auto telemetry = valid_telemetry();
 
@@ -269,6 +284,145 @@ TEST(MissionController, GateAlignmentWaitsForRcArmBeforeRequestingOffboard)
   output = mission.update(11.3, telemetry);
   EXPECT_EQ(mission.state(), MissionState::Takeoff);
   EXPECT_TRUE(output.publish_setpoint);
+}
+
+TEST(MissionController, GateSearchTransitionsToAlignmentAtConfirmedGate)
+{
+  MissionConfig config{};
+  config.allow_mission_start = true;
+  config.allow_arming_command = false;
+  config.enable_gate_alignment = true;
+  config.gate_search_hold_mode = true;
+  config.preflight_stable_s = 0.0;
+  config.warmup_duration_s = 0.0;
+  config.takeoff_altitude_m = 1.5;
+  config.max_altitude_m = 1.6;
+  config.gate_search_min_altitude_m = 0.3;
+  MissionController mission{config};
+  auto telemetry = valid_telemetry();
+
+  advance_gate_search_to_takeoff(mission, telemetry);
+  telemetry.z = -0.65;
+  telemetry.gate_guidance_valid = true;
+  telemetry.gate_guidance_age_s = 0.0;
+  const auto output = mission.update(0.4, telemetry);
+
+  EXPECT_EQ(mission.state(), MissionState::GateAlign);
+  EXPECT_TRUE(output.publish_setpoint);
+  EXPECT_NEAR(output.target_x, 0.0, 1e-6);
+  EXPECT_NEAR(output.target_y, 0.0, 1e-6);
+  EXPECT_NEAR(output.target_z, -0.65, 1e-6);
+  EXPECT_FALSE(output.request_land);
+
+  telemetry.z = -0.70;
+  telemetry.gate_guidance_valid = false;
+  const auto held = mission.update(0.5, telemetry);
+  EXPECT_EQ(mission.state(), MissionState::GateAlign);
+  EXPECT_NEAR(held.target_z, -0.65, 1e-6);
+}
+
+TEST(MissionController, GateSearchHoldsAtConfiguredCapWithoutDetection)
+{
+  MissionConfig config{};
+  config.allow_mission_start = true;
+  config.enable_gate_alignment = true;
+  config.gate_search_hold_mode = true;
+  config.preflight_stable_s = 0.0;
+  config.warmup_duration_s = 0.0;
+  config.takeoff_altitude_m = 1.5;
+  config.max_altitude_m = 1.6;
+  config.gate_search_timeout_s = 2.0;
+  MissionController mission{config};
+  auto telemetry = valid_telemetry();
+
+  advance_gate_search_to_takeoff(mission, telemetry);
+  telemetry.z = -1.5;
+  telemetry.gate_guidance_valid = false;
+  const auto output = mission.update(0.4, telemetry);
+
+  EXPECT_EQ(mission.state(), MissionState::GateSearchHold);
+  EXPECT_TRUE(output.publish_setpoint);
+  EXPECT_NEAR(output.target_z, -1.5, 1e-6);
+  EXPECT_FALSE(output.request_land);
+
+  const auto timed_out = mission.update(2.5, telemetry);
+  EXPECT_EQ(mission.state(), MissionState::AbortLanding);
+  EXPECT_TRUE(timed_out.request_land);
+  EXPECT_EQ(mission.reason(), "gate search timed out without valid guidance");
+}
+
+TEST(MissionController, GateSearchAtCapTransitionsToAlignmentWhenGuidanceArrives)
+{
+  MissionConfig config{};
+  config.allow_mission_start = true;
+  config.enable_gate_alignment = true;
+  config.gate_search_hold_mode = true;
+  config.preflight_stable_s = 0.0;
+  config.warmup_duration_s = 0.0;
+  config.takeoff_altitude_m = 1.5;
+  config.max_altitude_m = 1.6;
+  MissionController mission{config};
+  auto telemetry = valid_telemetry();
+
+  advance_gate_search_to_takeoff(mission, telemetry);
+  telemetry.z = -1.5;
+  mission.update(0.4, telemetry);
+  ASSERT_EQ(mission.state(), MissionState::GateSearchHold);
+
+  telemetry.gate_guidance_valid = true;
+  telemetry.gate_guidance_age_s = 0.0;
+  const auto aligned = mission.update(0.5, telemetry);
+
+  EXPECT_EQ(mission.state(), MissionState::GateAlign);
+  EXPECT_NEAR(aligned.target_x, telemetry.x, 1e-6);
+  EXPECT_NEAR(aligned.target_y, telemetry.y, 1e-6);
+  EXPECT_NEAR(aligned.target_z, telemetry.z, 1e-6);
+}
+
+TEST(MissionController, GateSearchDoesNotStopAtGenericWaypointTolerance)
+{
+  MissionConfig config{};
+  config.allow_mission_start = true;
+  config.enable_gate_alignment = true;
+  config.gate_search_hold_mode = true;
+  config.preflight_stable_s = 0.0;
+  config.warmup_duration_s = 0.0;
+  config.takeoff_altitude_m = 1.5;
+  config.max_altitude_m = 1.6;
+  config.target_tolerance_m = 0.25;
+  MissionController mission{config};
+  auto telemetry = valid_telemetry();
+
+  advance_gate_search_to_takeoff(mission, telemetry);
+  telemetry.z = -1.26;
+  const auto climbing = mission.update(0.4, telemetry);
+
+  EXPECT_EQ(mission.state(), MissionState::Takeoff);
+  EXPECT_NEAR(climbing.target_z, -1.5, 1e-6);
+
+  telemetry.z = -1.46;
+  const auto held = mission.update(0.5, telemetry);
+  EXPECT_EQ(mission.state(), MissionState::GateSearchHold);
+  EXPECT_NEAR(held.target_z, -1.5, 1e-6);
+}
+
+TEST(MissionController, GateSearchVioFailureRequestsImmediateLanding)
+{
+  MissionConfig config{};
+  config.allow_mission_start = true;
+  config.enable_gate_alignment = true;
+  config.gate_search_hold_mode = true;
+  config.preflight_stable_s = 0.0;
+  config.warmup_duration_s = 0.0;
+  MissionController mission{config};
+  auto telemetry = valid_telemetry();
+
+  advance_gate_search_to_takeoff(mission, telemetry);
+  telemetry.vio_sanity_ok = false;
+  const auto output = mission.update(0.4, telemetry);
+
+  EXPECT_EQ(mission.state(), MissionState::AbortLanding);
+  EXPECT_TRUE(output.request_land);
 }
 
 TEST(MissionController, GateAlignmentRequiresContinuousHealthyPreflightAfterArming)
@@ -654,7 +808,59 @@ TEST(MissionController, GateAlignmentSoftDescendsBeforeRequestingLand)
   EXPECT_TRUE(output.request_land);
 }
 
-TEST(MissionController, GateAlignmentCrossesUsingMeasuredDistanceBeforeDescending)
+TEST(MissionController, DistantGateUsesApproachWaypointBeforeFinalCrossing)
+{
+  MissionConfig config{};
+  config.allow_mission_start = true;
+  config.allow_arming_command = true;
+  config.warmup_duration_s = 0.0;
+  config.hover_duration_s = 0.0;
+  config.enable_gate_alignment = true;
+  config.enable_gate_crossing = true;
+  config.preflight_stable_s = 0.0;
+  config.alignment_hold_s = 1.0;
+  config.gate_approach_standoff_m = 1.0;
+  config.gate_approach_tolerance_m = 0.10;
+  config.gate_cross_clearance_m = 0.50;
+  config.gate_cross_max_distance_m = 2.20;
+  MissionController mission{config};
+  auto telemetry = valid_telemetry();
+
+  advance_gate_alignment_to_align(mission, telemetry);
+  telemetry.gate_guidance_valid = true;
+  telemetry.gate_guidance_age_s = 0.0;
+  telemetry.gate_forward_distance_m = 1.80;
+  telemetry.gate_centered = true;
+  mission.update(0.6, telemetry);
+
+  const auto approach = mission.update(1.7, telemetry);
+
+  ASSERT_EQ(mission.state(), MissionState::GateApproach);
+  EXPECT_TRUE(approach.publish_setpoint);
+  EXPECT_NEAR(approach.target_x, 0.80, 1e-6);
+  EXPECT_NEAR(approach.target_y, 0.0, 1e-6);
+  EXPECT_NEAR(approach.target_z, -1.0, 1e-6);
+
+  telemetry.x = 0.71;
+  telemetry.gate_forward_distance_m = 1.09;
+  const auto realign = mission.update(2.0, telemetry);
+
+  ASSERT_EQ(mission.state(), MissionState::GateAlign);
+  EXPECT_TRUE(realign.publish_setpoint);
+  EXPECT_NEAR(realign.target_x, telemetry.x, 1e-6);
+
+  telemetry.vx = 0.0;
+  telemetry.gate_centered = true;
+  mission.update(2.1, telemetry);
+  const auto crossing = mission.update(3.2, telemetry);
+
+  ASSERT_EQ(mission.state(), MissionState::GateCross);
+  EXPECT_NEAR(crossing.target_x, 2.30, 1e-6);
+  EXPECT_NEAR(crossing.target_y, 0.0, 1e-6);
+  EXPECT_NEAR(crossing.target_z, -1.0, 1e-6);
+}
+
+TEST(MissionController, GateCrossUsesDedicatedAlongHeadingCompletionTolerance)
 {
   MissionConfig config{};
   config.allow_mission_start = true;
@@ -667,13 +873,15 @@ TEST(MissionController, GateAlignmentCrossesUsingMeasuredDistanceBeforeDescendin
   config.alignment_hold_s = 1.0;
   config.gate_cross_clearance_m = 0.50;
   config.gate_cross_max_distance_m = 2.20;
+  config.gate_cross_tolerance_m = 0.10;
+  config.gate_approach_standoff_m = 1.70;
   MissionController mission{config};
   auto telemetry = valid_telemetry();
 
   advance_gate_alignment_to_align(mission, telemetry);
   telemetry.gate_guidance_valid = true;
   telemetry.gate_guidance_age_s = 0.0;
-  telemetry.gate_forward_distance_m = 1.55;
+  telemetry.gate_forward_distance_m = 1.70;
   telemetry.gate_centered = true;
   mission.update(0.6, telemetry);
 
@@ -681,20 +889,310 @@ TEST(MissionController, GateAlignmentCrossesUsingMeasuredDistanceBeforeDescendin
 
   EXPECT_EQ(mission.state(), MissionState::GateCross);
   EXPECT_TRUE(crossing.publish_setpoint);
-  EXPECT_NEAR(crossing.target_x, 2.05, 1e-6);
+  EXPECT_NEAR(crossing.target_x, 2.20, 1e-6);
   EXPECT_NEAR(crossing.target_y, 0.0, 1e-6);
   EXPECT_NEAR(crossing.target_z, -1.0, 1e-6);
   EXPECT_FALSE(crossing.request_land);
 
-  telemetry.x = crossing.target_x;
+  // The generic 0.25 m target tolerance would accept this position.  The
+  // crossing-specific 0.10 m progress requirement must not.
+  telemetry.x = 1.95;
   telemetry.y = crossing.target_y;
   telemetry.z = crossing.target_z;
-  const auto after_crossing = mission.update(2.0, telemetry);
+  auto after_crossing = mission.update(2.0, telemetry);
+
+  EXPECT_EQ(mission.state(), MissionState::GateCross);
+  EXPECT_TRUE(after_crossing.publish_setpoint);
+  EXPECT_FALSE(after_crossing.request_land);
+
+  telemetry.x = 2.10;
+  after_crossing = mission.update(2.1, telemetry);
 
   EXPECT_EQ(mission.state(), MissionState::SoftDescent);
   EXPECT_TRUE(after_crossing.publish_setpoint);
   EXPECT_NEAR(after_crossing.target_x, crossing.target_x, 1e-6);
   EXPECT_NEAR(after_crossing.target_y, crossing.target_y, 1e-6);
   EXPECT_NEAR(after_crossing.target_z, crossing.target_z, 1e-6);
+}
+
+TEST(MissionController, GateCrossRequiresLateralAndVerticalTolerance)
+{
+  MissionConfig config{};
+  config.allow_mission_start = true;
+  config.allow_arming_command = true;
+  config.warmup_duration_s = 0.0;
+  config.hover_duration_s = 0.0;
+  config.enable_gate_alignment = true;
+  config.enable_gate_crossing = true;
+  config.preflight_stable_s = 0.0;
+  config.alignment_hold_s = 1.0;
+  config.gate_cross_clearance_m = 0.50;
+  config.gate_cross_max_distance_m = 2.20;
+  config.gate_cross_tolerance_m = 0.10;
+  config.gate_approach_standoff_m = 1.70;
+  MissionController mission{config};
+  auto telemetry = valid_telemetry();
+
+  advance_gate_alignment_to_align(mission, telemetry);
+  telemetry.gate_guidance_valid = true;
+  telemetry.gate_guidance_age_s = 0.0;
+  telemetry.gate_forward_distance_m = 1.70;
+  telemetry.gate_centered = true;
+  mission.update(0.6, telemetry);
+  mission.update(1.7, telemetry);
+  ASSERT_EQ(mission.state(), MissionState::GateCross);
+
+  telemetry.x = 2.10;
+  telemetry.y = 0.11;
+  telemetry.z = -1.0;
+  mission.update(2.0, telemetry);
+  EXPECT_EQ(mission.state(), MissionState::GateCross);
+
+  telemetry.y = 0.0;
+  telemetry.z = -0.89;
+  mission.update(2.1, telemetry);
+  EXPECT_EQ(mission.state(), MissionState::GateCross);
+
+  telemetry.z = -0.90;
+  mission.update(2.2, telemetry);
+  EXPECT_EQ(mission.state(), MissionState::SoftDescent);
+}
+
+TEST(MissionController, GateCrossMeasuredDistanceStartsAtCurrentVehiclePosition)
+{
+  MissionConfig config{};
+  config.allow_mission_start = true;
+  config.allow_arming_command = true;
+  config.warmup_duration_s = 0.0;
+  config.hover_duration_s = 0.0;
+  config.enable_gate_alignment = true;
+  config.enable_gate_crossing = true;
+  config.preflight_stable_s = 0.0;
+  config.alignment_hold_s = 1.0;
+  config.gate_cross_clearance_m = 0.50;
+  config.gate_cross_max_distance_m = 2.20;
+  config.gate_cross_tolerance_m = 0.10;
+  config.gate_approach_standoff_m = 1.70;
+  MissionController mission{config};
+  auto telemetry = valid_telemetry();
+
+  advance_gate_alignment_to_align(mission, telemetry);
+  telemetry.gate_guidance_valid = true;
+  telemetry.gate_guidance_age_s = 0.0;
+  telemetry.gate_forward_distance_m = 1.70;
+  telemetry.gate_centered = true;
+  mission.update(0.6, telemetry);
+
+  // Simulate the vehicle being 0.30 m ahead of the alignment setpoint when
+  // the camera measures the 1.70 m gate distance.
+  telemetry.x = 0.30;
+  const auto crossing = mission.update(1.7, telemetry);
+
+  ASSERT_EQ(mission.state(), MissionState::GateCross);
+  EXPECT_NEAR(crossing.target_x, 2.50, 1e-6);
+  EXPECT_NEAR(crossing.target_y, 0.0, 1e-6);
+
+  telemetry.x = 2.40;
+  mission.update(2.0, telemetry);
+  EXPECT_EQ(mission.state(), MissionState::SoftDescent);
+}
+
+TEST(MissionController, GateCrossRejectsDistanceBeyondConfiguredMaximum)
+{
+  MissionConfig config{};
+  config.allow_mission_start = true;
+  config.allow_arming_command = true;
+  config.warmup_duration_s = 0.0;
+  config.hover_duration_s = 0.0;
+  config.enable_gate_alignment = true;
+  config.enable_gate_crossing = true;
+  config.preflight_stable_s = 0.0;
+  config.alignment_hold_s = 1.0;
+  config.gate_cross_clearance_m = 0.50;
+  config.gate_cross_max_distance_m = 2.20;
+  config.gate_approach_standoff_m = 2.0;
+  MissionController mission{config};
+  auto telemetry = valid_telemetry();
+
+  advance_gate_alignment_to_align(mission, telemetry);
+  telemetry.gate_guidance_valid = true;
+  telemetry.gate_guidance_age_s = 0.0;
+  telemetry.gate_forward_distance_m = 1.71;
+  telemetry.gate_centered = true;
+  mission.update(0.6, telemetry);
+  const auto rejected = mission.update(1.7, telemetry);
+
+  EXPECT_EQ(mission.state(), MissionState::AbortLanding);
+  EXPECT_TRUE(rejected.request_land);
+  EXPECT_EQ(
+    mission.reason(), "requested gate crossing distance exceeds configured maximum");
+}
+
+TEST(MissionController, GateCrossWaitsForTightCenteredErrors)
+{
+  MissionConfig config{};
+  config.allow_mission_start = true;
+  config.allow_arming_command = true;
+  config.warmup_duration_s = 0.0;
+  config.hover_duration_s = 0.0;
+  config.enable_gate_alignment = true;
+  config.enable_gate_crossing = true;
+  config.preflight_stable_s = 0.0;
+  config.alignment_hold_s = 1.0;
+  MissionController mission{config};
+  auto telemetry = valid_telemetry();
+
+  advance_gate_alignment_to_align(mission, telemetry);
+  telemetry.gate_guidance_valid = true;
+  telemetry.gate_guidance_age_s = 0.0;
+  telemetry.gate_forward_distance_m = 1.0;
+  telemetry.gate_centered = true;
+  telemetry.gate_horizontal_error_m = 0.21;
+  mission.update(0.6, telemetry);
+  mission.update(1.7, telemetry);
+  EXPECT_EQ(mission.state(), MissionState::GateAlign);
+
+  telemetry.gate_horizontal_error_m = 0.10;
+  mission.update(1.8, telemetry);
+  mission.update(2.9, telemetry);
+  EXPECT_EQ(mission.state(), MissionState::GateCross);
+}
+
+TEST(MissionController, GateCrossWaitsUntilVehicleIsStable)
+{
+  MissionConfig config{};
+  config.allow_mission_start = true;
+  config.allow_arming_command = true;
+  config.warmup_duration_s = 0.0;
+  config.hover_duration_s = 0.0;
+  config.enable_gate_alignment = true;
+  config.enable_gate_crossing = true;
+  config.preflight_stable_s = 0.0;
+  config.alignment_hold_s = 1.0;
+  MissionController mission{config};
+  auto telemetry = valid_telemetry();
+
+  advance_gate_alignment_to_align(mission, telemetry);
+  telemetry.gate_guidance_valid = true;
+  telemetry.gate_guidance_age_s = 0.0;
+  telemetry.gate_forward_distance_m = 1.0;
+  telemetry.gate_centered = true;
+  telemetry.vx = 0.16;
+  mission.update(0.6, telemetry);
+  mission.update(1.7, telemetry);
+  EXPECT_EQ(mission.state(), MissionState::GateAlign);
+
+  telemetry.vx = 0.0;
+  mission.update(1.8, telemetry);
+  mission.update(2.9, telemetry);
+  EXPECT_EQ(mission.state(), MissionState::GateCross);
+}
+
+TEST(MissionController, GateCrossRequiresContinuousFreshGuidance)
+{
+  MissionConfig config{};
+  config.allow_mission_start = true;
+  config.allow_arming_command = true;
+  config.warmup_duration_s = 0.0;
+  config.hover_duration_s = 0.0;
+  config.enable_gate_alignment = true;
+  config.enable_gate_crossing = true;
+  config.preflight_stable_s = 0.0;
+  config.alignment_hold_s = 1.0;
+  config.gate_guidance_timeout_s = 0.5;
+  MissionController mission{config};
+  auto telemetry = valid_telemetry();
+
+  advance_gate_alignment_to_align(mission, telemetry);
+  telemetry.gate_guidance_valid = true;
+  telemetry.gate_guidance_age_s = 0.0;
+  telemetry.gate_forward_distance_m = 1.0;
+  telemetry.gate_centered = true;
+  mission.update(0.6, telemetry);
+
+  telemetry.gate_guidance_valid = false;
+  telemetry.gate_guidance_age_s = 0.3;
+  mission.update(0.9, telemetry);
+
+  telemetry.gate_guidance_valid = true;
+  telemetry.gate_guidance_age_s = 0.0;
+  mission.update(1.7, telemetry);
+  EXPECT_EQ(mission.state(), MissionState::GateAlign);
+
+  mission.update(2.8, telemetry);
+  EXPECT_EQ(mission.state(), MissionState::GateCross);
+}
+
+TEST(MissionController, GateCrossUsesVisualCorrectionsWhileApproachingGate)
+{
+  MissionConfig config{};
+  config.allow_mission_start = true;
+  config.allow_arming_command = true;
+  config.warmup_duration_s = 0.0;
+  config.hover_duration_s = 0.0;
+  config.enable_gate_alignment = true;
+  config.enable_gate_crossing = true;
+  config.preflight_stable_s = 0.0;
+  config.alignment_hold_s = 1.0;
+  config.alignment_gain = 0.7;
+  config.gate_cross_visual_servo_min_distance_m = 0.65;
+  MissionController mission{config};
+  auto telemetry = valid_telemetry();
+
+  advance_gate_alignment_to_align(mission, telemetry);
+  telemetry.gate_guidance_valid = true;
+  telemetry.gate_guidance_age_s = 0.0;
+  telemetry.gate_forward_distance_m = 1.0;
+  telemetry.gate_centered = true;
+  mission.update(0.6, telemetry);
+  const auto crossing = mission.update(1.7, telemetry);
+  ASSERT_EQ(mission.state(), MissionState::GateCross);
+
+  telemetry.x = 0.30;
+  telemetry.gate_forward_distance_m = 0.80;
+  telemetry.gate_horizontal_error_m = 0.10;
+  telemetry.gate_vertical_error_m = -0.05;
+  const auto corrected = mission.update(1.8, telemetry);
+
+  EXPECT_EQ(mission.state(), MissionState::GateCross);
+  EXPECT_NEAR(corrected.target_x, crossing.target_x, 1e-6);
+  EXPECT_NEAR(corrected.target_y, 0.07, 1e-6);
+  EXPECT_NEAR(corrected.target_z, -1.035, 1e-6);
+}
+
+TEST(MissionController, GateCrossFreezesCenterlineInsideVisualServoCutoff)
+{
+  MissionConfig config{};
+  config.allow_mission_start = true;
+  config.allow_arming_command = true;
+  config.warmup_duration_s = 0.0;
+  config.hover_duration_s = 0.0;
+  config.enable_gate_alignment = true;
+  config.enable_gate_crossing = true;
+  config.preflight_stable_s = 0.0;
+  config.alignment_hold_s = 1.0;
+  config.gate_cross_visual_servo_min_distance_m = 0.65;
+  MissionController mission{config};
+  auto telemetry = valid_telemetry();
+
+  advance_gate_alignment_to_align(mission, telemetry);
+  telemetry.gate_guidance_valid = true;
+  telemetry.gate_guidance_age_s = 0.0;
+  telemetry.gate_forward_distance_m = 1.0;
+  telemetry.gate_centered = true;
+  mission.update(0.6, telemetry);
+  const auto crossing = mission.update(1.7, telemetry);
+  ASSERT_EQ(mission.state(), MissionState::GateCross);
+
+  telemetry.x = 0.30;
+  telemetry.gate_forward_distance_m = 0.60;
+  telemetry.gate_horizontal_error_m = 0.20;
+  telemetry.gate_vertical_error_m = -0.08;
+  const auto frozen = mission.update(1.8, telemetry);
+
+  EXPECT_EQ(mission.state(), MissionState::GateCross);
+  EXPECT_NEAR(frozen.target_x, crossing.target_x, 1e-6);
+  EXPECT_NEAR(frozen.target_y, crossing.target_y, 1e-6);
+  EXPECT_NEAR(frozen.target_z, crossing.target_z, 1e-6);
 }
 }  // namespace

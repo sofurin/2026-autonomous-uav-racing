@@ -19,6 +19,14 @@ def generate_launch_description():
             DeclareLaunchArgument("hover_duration_s", default_value="5.0"),
             DeclareLaunchArgument("enable_gate_alignment", default_value="false"),
             DeclareLaunchArgument("enable_gate_crossing", default_value="false"),
+            DeclareLaunchArgument("gate_cross_tolerance_m", default_value="0.10"),
+            DeclareLaunchArgument("gate_search_hold_mode", default_value="false"),
+            DeclareLaunchArgument(
+                "gate_search_min_altitude_m", default_value="0.30"
+            ),
+            DeclareLaunchArgument("gate_search_timeout_s", default_value="8.0"),
+            DeclareLaunchArgument("planned_descent_rate_m_s", default_value="0.15"),
+            DeclareLaunchArgument("land_handoff_height_m", default_value="0.10"),
             DeclareLaunchArgument("max_altitude_m", default_value="2.0"),
             DeclareLaunchArgument(
                 "max_horizontal_distance_m", default_value="3.0"
@@ -44,14 +52,32 @@ def generate_launch_description():
                         "forward_distance_m": LaunchConfiguration(
                             "forward_distance_m"
                         ),
+                        "enable_gate_crossing": LaunchConfiguration(
+                            "enable_gate_crossing"
+                        ),
+                        "gate_cross_tolerance_m": LaunchConfiguration(
+                            "gate_cross_tolerance_m"
+                        ),
                         "hover_duration_s": LaunchConfiguration(
                             "hover_duration_s"
                         ),
                         "enable_gate_alignment": LaunchConfiguration(
                             "enable_gate_alignment"
                         ),
-                        "enable_gate_crossing": LaunchConfiguration(
-                            "enable_gate_crossing"
+                        "gate_search_hold_mode": LaunchConfiguration(
+                            "gate_search_hold_mode"
+                        ),
+                        "gate_search_min_altitude_m": LaunchConfiguration(
+                            "gate_search_min_altitude_m"
+                        ),
+                        "gate_search_timeout_s": LaunchConfiguration(
+                            "gate_search_timeout_s"
+                        ),
+                        "planned_descent_rate_m_s": LaunchConfiguration(
+                            "planned_descent_rate_m_s"
+                        ),
+                        "land_handoff_height_m": LaunchConfiguration(
+                            "land_handoff_height_m"
                         ),
                         "max_altitude_m": LaunchConfiguration(
                             "max_altitude_m"

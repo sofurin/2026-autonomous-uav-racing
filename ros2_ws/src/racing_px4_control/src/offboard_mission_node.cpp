@@ -47,15 +47,34 @@ public:
       declare_parameter("max_horizontal_distance_m", 3.0);
     config.enable_gate_alignment = declare_parameter("enable_gate_alignment", false);
     config.enable_gate_crossing = declare_parameter("enable_gate_crossing", false);
+    config.gate_search_hold_mode = declare_parameter("gate_search_hold_mode", false);
+    config.gate_search_min_altitude_m = declare_parameter(
+      "gate_search_min_altitude_m", 0.30);
+    config.gate_search_timeout_s = declare_parameter("gate_search_timeout_s", 8.0);
     config.gate_guidance_timeout_s = declare_parameter("gate_guidance_timeout_s", 0.5);
     config.alignment_gain = declare_parameter("alignment_gain", 0.7);
+    config.gate_approach_standoff_m = declare_parameter(
+      "gate_approach_standoff_m", 1.0);
+    config.gate_approach_tolerance_m = declare_parameter(
+      "gate_approach_tolerance_m", 0.10);
     config.max_alignment_horizontal_step_m = declare_parameter(
       "max_alignment_horizontal_step_m", 0.25);
+    config.gate_cross_clearance_m = declare_parameter("gate_cross_clearance_m", 0.50);
+    config.gate_cross_max_distance_m = declare_parameter("gate_cross_max_distance_m", 2.20);
+    config.gate_cross_tolerance_m = declare_parameter("gate_cross_tolerance_m", 0.10);
+    config.gate_cross_max_horizontal_error_m = declare_parameter(
+      "gate_cross_max_horizontal_error_m", 0.20);
+    config.gate_cross_max_vertical_error_m = declare_parameter(
+      "gate_cross_max_vertical_error_m", 0.08);
+    config.gate_cross_max_horizontal_speed_m_s = declare_parameter(
+      "gate_cross_max_horizontal_speed_m_s", 0.15);
+    config.gate_cross_max_vertical_speed_m_s = declare_parameter(
+      "gate_cross_max_vertical_speed_m_s", 0.10);
+    config.gate_cross_visual_servo_min_distance_m = declare_parameter(
+      "gate_cross_visual_servo_min_distance_m", 0.65);
     config.max_alignment_vertical_step_m = declare_parameter(
       "max_alignment_vertical_step_m", 0.35);
     config.alignment_hold_s = declare_parameter("alignment_hold_s", 2.0);
-    config.gate_cross_clearance_m = declare_parameter("gate_cross_clearance_m", 0.50);
-    config.gate_cross_max_distance_m = declare_parameter("gate_cross_max_distance_m", 2.20);
     config.planned_descent_rate_m_s = declare_parameter("planned_descent_rate_m_s", 0.15);
     config.land_handoff_height_m = declare_parameter("land_handoff_height_m", 0.10);
     auto_start_ = declare_parameter("auto_start", false);
@@ -84,8 +103,8 @@ public:
       local_position_topic, input_qos,
       [this](const px4_msgs::msg::VehicleLocalPosition::SharedPtr msg) {
         telemetry_.position_valid = msg->xy_valid && msg->z_valid &&
-          std::isfinite(msg->x) && std::isfinite(msg->y) && std::isfinite(msg->z) &&
-          std::isfinite(msg->heading);
+        std::isfinite(msg->x) && std::isfinite(msg->y) && std::isfinite(msg->z) &&
+        std::isfinite(msg->heading);
         telemetry_.x = msg->x;
         telemetry_.y = msg->y;
         telemetry_.z = msg->z;
@@ -94,7 +113,7 @@ public:
         telemetry_.vy = msg->vy;
         telemetry_.vz = msg->vz;
         telemetry_.velocity_valid = msg->v_xy_valid && msg->v_z_valid &&
-          std::isfinite(msg->vx) && std::isfinite(msg->vy) && std::isfinite(msg->vz);
+        std::isfinite(msg->vx) && std::isfinite(msg->vy) && std::isfinite(msg->vz);
         telemetry_.heading_good_for_control = msg->heading_good_for_control;
         telemetry_.dead_reckoning = msg->dead_reckoning;
         last_position_rx_ = now();
@@ -105,7 +124,7 @@ public:
       [this](const px4_msgs::msg::VehicleStatus::SharedPtr msg) {
         telemetry_.armed = msg->arming_state == px4_msgs::msg::VehicleStatus::ARMING_STATE_ARMED;
         telemetry_.offboard =
-          msg->nav_state == px4_msgs::msg::VehicleStatus::NAVIGATION_STATE_OFFBOARD;
+        msg->nav_state == px4_msgs::msg::VehicleStatus::NAVIGATION_STATE_OFFBOARD;
         telemetry_.preflight_checks_pass = msg->pre_flight_checks_pass;
         telemetry_.failsafe = msg->failsafe;
         last_vehicle_status_rx_ = now();
@@ -115,8 +134,8 @@ public:
       estimator_status_topic, input_qos,
       [this](const px4_msgs::msg::EstimatorStatusFlags::SharedPtr msg) {
         telemetry_.estimator_healthy = msg->cs_ev_pos && msg->cs_ev_hgt &&
-          !msg->reject_hor_pos && !msg->reject_ver_pos &&
-          !msg->cs_inertial_dead_reckoning;
+        !msg->reject_hor_pos && !msg->reject_ver_pos &&
+        !msg->cs_inertial_dead_reckoning;
         last_estimator_status_rx_ = now();
         estimator_status_received_ = true;
       });
@@ -124,6 +143,8 @@ public:
       vio_sanity_topic, rclcpp::QoS(1).reliable().transient_local(),
       [this](const std_msgs::msg::Bool::SharedPtr msg) {
         telemetry_.vio_sanity_ok = msg->data;
+        last_vio_sanity_rx_ = now();
+        vio_sanity_received_ = true;
       });
     land_detected_sub_ = create_subscription<px4_msgs::msg::VehicleLandDetected>(
       land_detected_topic, input_qos,
@@ -171,8 +192,8 @@ public:
       std_srvs::srv::Trigger::Response::SharedPtr response) {
         response->success = mission_->start(seconds_now());
         response->message = response->success ?
-          "Offboard mission started; waiting for valid PX4 local position" :
-          "Mission start rejected (mission start disabled or mission already active)";
+        "Offboard mission started; waiting for valid PX4 local position" :
+        "Mission start rejected (mission start disabled or mission already active)";
         publish_state(true);
       });
     abort_service_ = create_service<std_srvs::srv::Trigger>(
@@ -234,6 +255,11 @@ private:
       (now() - last_estimator_status_rx_).seconds() > health_timeout_s_)
     {
       telemetry_.estimator_healthy = false;
+    }
+    if (!vio_sanity_received_ ||
+      (now() - last_vio_sanity_rx_).seconds() > health_timeout_s_)
+    {
+      telemetry_.vio_sanity_ok = false;
     }
 
     const auto previous_state = mission_->state();
@@ -329,6 +355,7 @@ private:
   bool position_received_{false};
   bool vehicle_status_received_{false};
   bool estimator_status_received_{false};
+  bool vio_sanity_received_{false};
   bool gate_guidance_received_{false};
   double command_retry_s_{1.0};
   double health_timeout_s_{1.5};
@@ -336,6 +363,7 @@ private:
   rclcpp::Time last_position_rx_{0, 0, RCL_ROS_TIME};
   rclcpp::Time last_vehicle_status_rx_{0, 0, RCL_ROS_TIME};
   rclcpp::Time last_estimator_status_rx_{0, 0, RCL_ROS_TIME};
+  rclcpp::Time last_vio_sanity_rx_{0, 0, RCL_ROS_TIME};
   rclcpp::Time last_gate_guidance_rx_{0, 0, RCL_ROS_TIME};
 
   rclcpp::Subscription<px4_msgs::msg::VehicleLocalPosition>::SharedPtr local_position_sub_;

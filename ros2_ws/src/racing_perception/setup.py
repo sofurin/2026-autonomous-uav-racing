@@ -23,6 +23,7 @@ setup(
     license="Apache-2.0",
     entry_points={
         "console_scripts": [
+            "gate_snapshot = racing_perception.gate_snapshot_node:main",
             "square_gate_detector = racing_perception.square_gate_node:main",
         ],
     },

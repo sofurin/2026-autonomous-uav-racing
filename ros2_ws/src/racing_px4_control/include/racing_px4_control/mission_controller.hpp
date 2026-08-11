@@ -13,9 +13,11 @@ enum class MissionState
   WaitForOffboard,
   WaitForArm,
   Takeoff,
+  GateSearchHold,
   Hover,
-  GateAlign,
+  GateApproach,
   GateCross,
+  GateAlign,
   SoftDescent,
   Forward,
   Return,
@@ -41,15 +43,26 @@ struct MissionConfig
   double target_tolerance_m{0.25};
   double max_altitude_m{2.0};
   double max_horizontal_distance_m{3.0};
-  bool enable_gate_alignment{false};
   bool enable_gate_crossing{false};
+  bool enable_gate_alignment{false};
+  bool gate_search_hold_mode{false};
+  double gate_search_min_altitude_m{0.30};
+  double gate_search_timeout_s{8.0};
   double gate_guidance_timeout_s{0.5};
   double alignment_gain{0.7};
+  double gate_approach_standoff_m{1.0};
+  double gate_approach_tolerance_m{0.10};
+  double gate_cross_clearance_m{0.50};
+  double gate_cross_max_distance_m{2.20};
+  double gate_cross_tolerance_m{0.10};
+  double gate_cross_max_horizontal_error_m{0.20};
+  double gate_cross_max_vertical_error_m{0.08};
+  double gate_cross_max_horizontal_speed_m_s{0.15};
+  double gate_cross_max_vertical_speed_m_s{0.10};
+  double gate_cross_visual_servo_min_distance_m{0.65};
   double max_alignment_horizontal_step_m{0.25};
   double max_alignment_vertical_step_m{0.35};
   double alignment_hold_s{2.0};
-  double gate_cross_clearance_m{0.50};
-  double gate_cross_max_distance_m{2.20};
   double planned_descent_rate_m_s{0.15};
   double land_handoff_height_m{0.10};
 };
@@ -77,10 +90,10 @@ struct Telemetry
   double vz{0.0};
   bool gate_guidance_valid{false};
   bool gate_centered{false};
+  double gate_forward_distance_m{0.0};
   double gate_guidance_age_s{0.0};
   double gate_horizontal_error_m{0.0};
   double gate_vertical_error_m{0.0};
-  double gate_forward_distance_m{0.0};
 };
 
 struct MissionOutput
@@ -111,12 +124,19 @@ public:
 private:
   bool position_is_fresh(const Telemetry & telemetry) const;
   bool target_reached(const Telemetry & telemetry, double x, double y, double z) const;
+  bool gate_approach_reached(const Telemetry & telemetry) const;
+  bool gate_cross_reached(const Telemetry & telemetry) const;
+  bool gate_cross_is_ready(const Telemetry & telemetry) const;
+  void update_gate_cross_visual_target(const Telemetry & telemetry);
+  void update_gate_approach_visual_target(const Telemetry & telemetry);
   bool flight_boundary_exceeded(const Telemetry & telemetry) const;
   bool gate_guidance_is_fresh(const Telemetry & telemetry) const;
   bool phase_timed_out(double now_s) const;
   bool state_requires_offboard() const;
   bool gate_preflight_is_healthy(const Telemetry & telemetry) const;
+  bool flight_is_healthy(const Telemetry & telemetry) const;
   bool gate_preflight_drift_is_stable(const Telemetry & telemetry) const;
+  void begin_gate_alignment(const Telemetry & telemetry, double now_s);
   void reset_preflight_stability();
   void capture_home(const Telemetry & telemetry);
   void transition(MissionState next, double now_s);
@@ -141,13 +161,23 @@ private:
   double alignment_anchor_y_{0.0};
   double alignment_anchor_z_{0.0};
   double alignment_target_x_{0.0};
+  double gate_approach_target_x_{0.0};
+  double gate_approach_target_y_{0.0};
+  double gate_approach_target_z_{0.0};
+  double gate_approach_start_x_{0.0};
+  double gate_approach_start_y_{0.0};
+  double gate_approach_distance_m_{0.0};
+  double gate_cross_target_x_{0.0};
+  double gate_cross_target_y_{0.0};
+  double gate_cross_target_z_{0.0};
+  double gate_cross_start_x_{0.0};
+  double gate_cross_start_y_{0.0};
+  double gate_cross_distance_m_{0.0};
   double alignment_target_y_{0.0};
   double alignment_target_z_{0.0};
   bool alignment_centered_{false};
   double alignment_centered_since_s_{0.0};
-  double gate_cross_target_x_{0.0};
-  double gate_cross_target_y_{0.0};
-  double gate_cross_target_z_{0.0};
+  double gate_search_hold_z_{0.0};
   double soft_descent_x_{0.0};
   double soft_descent_y_{0.0};
   double soft_descent_start_z_{0.0};

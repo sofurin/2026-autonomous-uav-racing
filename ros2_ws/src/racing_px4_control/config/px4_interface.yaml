@@ -21,8 +21,15 @@ offboard_mission:
     # Gate crossing is a separate opt-in so hover/square missions are unchanged.
     enable_gate_alignment: false
     enable_gate_crossing: false
+    gate_search_hold_mode: false
+    gate_search_min_altitude_m: 0.30
+    gate_search_timeout_s: 8.0
     gate_guidance_timeout_s: 0.5
     alignment_gain: 0.7
+    # Detect and align from farther away, then stop about 1 m in front of the
+    # gate for a second alignment check before committing to the crossing.
+    gate_approach_standoff_m: 1.0
+    gate_approach_tolerance_m: 0.10
     max_alignment_horizontal_step_m: 0.25
     # The 2026-08-11 flight entered alignment at 0.899 m and the old 0.45 m
     # bound clamped its target to 1.349 m, leaving 0.19-0.25 m vertical error.
@@ -37,6 +44,16 @@ offboard_mission:
     # beyond that plane, with a hard cap on the commanded crossing distance.
     gate_cross_clearance_m: 0.50
     gate_cross_max_distance_m: 2.20
+    # Crossing completion uses along-heading progress plus lateral/vertical bounds.
+    gate_cross_tolerance_m: 0.10
+    # Crossing begins only after the vehicle is tightly centered and settled.
+    gate_cross_max_horizontal_error_m: 0.20
+    gate_cross_max_vertical_error_m: 0.08
+    gate_cross_max_horizontal_speed_m_s: 0.15
+    gate_cross_max_vertical_speed_m_s: 0.10
+    # Keep visual corrections while approaching, then freeze the final centerline
+    # before the frame grows beyond the D435 field of view.
+    gate_cross_visual_servo_min_distance_m: 0.65
     # Proven landing profile: hold horizontal position, descend at 0.15 m/s,
     # then hand over to PX4 LAND close to the floor.
     planned_descent_rate_m_s: 0.15
