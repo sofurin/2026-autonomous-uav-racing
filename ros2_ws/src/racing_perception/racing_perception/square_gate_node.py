@@ -57,6 +57,9 @@ class SquareGateDetectorNode(Node):
         self.declare_parameter("max_depth_m", 3.0)
         self.declare_parameter("pixel_stride", 4)
         self.declare_parameter("locked_pixel_stride", 4)
+        self.declare_parameter("locked_cluster_tolerance_m", 0.10)
+        self.declare_parameter("locked_max_plane_rms_m", 0.14)
+        self.declare_parameter("locked_max_aspect_ratio_log_error", 0.42)
         self.declare_parameter("locked_roi_x_min_fraction", 0.15)
         self.declare_parameter("locked_roi_x_max_fraction", 0.85)
         self.declare_parameter("locked_roi_y_min_fraction", 0.0)
@@ -178,6 +181,15 @@ class SquareGateDetectorNode(Node):
         self._locked_config = replace(
             self._config,
             pixel_stride=locked_pixel_stride,
+            cluster_tolerance_m=float(
+                self.get_parameter("locked_cluster_tolerance_m").value
+            ),
+            max_plane_rms_m=float(
+                self.get_parameter("locked_max_plane_rms_m").value
+            ),
+            max_aspect_ratio_log_error=float(
+                self.get_parameter("locked_max_aspect_ratio_log_error").value
+            ),
         )
         self._locked_roi = (
             float(self.get_parameter("locked_roi_x_min_fraction").value),

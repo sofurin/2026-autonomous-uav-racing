@@ -127,3 +127,18 @@ def test_depth_subscription_matches_realsense_reliable_qos() -> None:
     finally:
         node.destroy_node()
         rclpy.shutdown()
+
+
+def test_locked_detector_tolerates_confirmed_fabric_frame_distortion() -> None:
+    rclpy.init()
+    node = square_gate_node.SquareGateDetectorNode()
+    try:
+        assert node._locked_config.cluster_tolerance_m == 0.10
+        assert node._locked_config.max_plane_rms_m == 0.14
+        assert node._locked_config.max_aspect_ratio_log_error == 0.42
+        assert node._locked_config.min_outer_opening_scale == (
+            node._config.min_outer_opening_scale
+        )
+    finally:
+        node.destroy_node()
+        rclpy.shutdown()
