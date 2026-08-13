@@ -196,8 +196,9 @@ the five retained bags and run records are the evidence.
       inventories captured with SHA-256 manifests (2026-08-13 snapshot).
 - [x] Current NUC project packages build from an empty isolated prefix and all
       registered `uav_*` tests pass (2026-08-13 software gate).
-- [ ] Captured `uav_*` sources and the OpenVINS patch imported into clean,
-      immutable Git revisions.
+- [x] Captured `uav_*`, OpenVINS, and competition working trees imported into
+      clean Git revisions, exported as verified bundles, and rebuilt from an
+      empty prefix (2026-08-13 snapshot).
 - [ ] Reproducible `racing_*` NUC profile builds and passes its full tests.
 - [x] Reviewed OpenVINS files use the frozen topic contract (verified on the
       NUC on 2026-08-13).

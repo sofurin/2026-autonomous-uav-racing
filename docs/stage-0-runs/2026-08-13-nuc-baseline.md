@@ -2,16 +2,16 @@
 
 ## Result
 
-The current NUC software gate passed: the audited source state was archived,
-the current runtime packages built from an empty isolated prefix, all
-project-owned `uav_*` tests passed, and the C++ obstacle detector produced
-results comparable to the historical Python detector on the same offline D435
-segment.
+The current NUC software gate passed: the audited source state was archived and
+imported into clean Git snapshot commits, those commits rebuilt from an empty
+isolated prefix, all project-owned `uav_*` tests passed, and the C++ obstacle
+detector produced results comparable to the historical Python detector on the
+same offline D435 segment.
 
-Stage 0 as a whole is **not complete**. The current source state has not yet
-been imported into immutable Git revisions, the live disarmed sensor/VIO graph
-has not been revalidated from the isolated install, and five consecutive
-square-gate flights with retained bags remain outstanding.
+Stage 0 as a whole is **not complete**. The live disarmed sensor/VIO graph and
+PX4/FMU integration have not been revalidated from the isolated install, the
+reproducible `racing_*` migration profile remains outstanding, and five
+consecutive square-gate flights with retained bags have not been completed.
 
 ## Audited runtime
 
@@ -52,6 +52,29 @@ It is 151 MiB, mode `0700`, and contains:
 Every archive was listed successfully and every original SHA-256 entry passed
 verification before the container was started.
 
+## Immutable Git baselines
+
+The three captured source trees were imported without modifying the runtime
+working directories. Clean snapshot repositories are stored at:
+
+```text
+/home/zjutdeus/docker_ws/stage0_git_baselines/20260813T184000+0800
+```
+
+Each repository has branch `stage0/nuc-20260813T184000+0800`, annotated tag
+`stage0-nuc-20260813T184000+0800`, and a self-contained verified Git bundle
+under the snapshot evidence directory:
+
+| Snapshot | Commit | Parent | Files |
+| --- | --- | --- | ---: |
+| NUC `uav_*` runtime | `af0053d3506c7737bbb2f4bb3d839df0cd4a5c7b` | root | 40 |
+| OpenVINS working tree | `ba8b0c70651f13fb2ee5547d78405629cf0dcf35` | `69488123ed9362dd44b6f28e7f4680abbff1442b` | 444 |
+| Competition working tree | `60e35985b84a1924e1d0ecfee6909dee105324cc` | `22b31dd7c29a13b835d8ab2b83d34feaae0eeb35` | 191 |
+
+`MANIFEST.txt`, the three bundles, and `SHA256SUMS` are stored at
+`evidence/git-baseline`. Bundle verification, ref enumeration, and all hashes
+passed. All three snapshot worktrees were clean after final verification.
+
 ## Isolated build
 
 Build root:
@@ -69,6 +92,21 @@ seconds: `ov_core`, `px4_msgs`, `uav_perception`, `ov_init`, `px4_ros2_cpp`,
 `ov_msckf`, `uav_controller`, and `uav_bringup`.
 
 OpenVINS emitted Eigen and deprecated ROS-header warnings but no build errors.
+
+The immutable Git snapshots were then rebuilt independently into:
+
+```text
+/home/zjutdeus/docker_ws/stage0_builds/
+  20260813T184000+0800-git-baseline
+```
+
+This second build also completed all eight packages in 24 minutes 33 seconds.
+Its project test run reported 55 tests, zero errors and zero failures; the three
+launch-contract tests also passed. Two tracked Python cache files regenerated
+by pytest were restored to their snapshot contents after their paths were
+validated. Build/test logs, the preflight shell-initialization failure, the
+final summary, and SHA-256 checks are retained at
+`evidence/git-baseline-build`.
 
 ## Tests
 
@@ -133,8 +171,8 @@ Raw logs, pose streams, counts, statistics, and their SHA-256 manifest are at:
 
 ## Remaining gates
 
-1. Import the captured `uav_*` source and OpenVINS patch into reviewed Git
-   commits, then reproduce the isolated build from those commits.
+1. Promote the reviewed snapshot revisions into the canonical dependency
+   manifests and validate the reproducible `racing_*` NUC profile.
 2. With the aircraft disarmed, validate D435/IMU rates, OpenVINS initialization,
    covariance, latency, drift, resets, and coordinate frames from the isolated
    install.
