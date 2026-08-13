@@ -22,6 +22,9 @@ def test_external_dependencies_are_machine_readable_and_pinned() -> None:
     expected_revisions = {
         "PX4-Autopilot": "6737fe1c3754a81a983b8f5aea6797b7d1669be6",
         "px4_msgs": "aed8488dcf71184231a7b3019a179268696b7ea1",
+        "px4-ros2-interface-lib": (
+            "4a3370f084ac6f1ef001a4afa2b007845ffd0837"
+        ),
         "Micro-XRCE-DDS-Agent": "155cfaaf8b7abac2e85d4a62d3649b09ace0be55",
     }
     for repository, revision in expected_revisions.items():
@@ -43,6 +46,9 @@ def test_container_image_has_shared_simulation_and_nuc_stages() -> None:
     assert "install_team_racer_px4.sh" in dockerfile
     assert "MicroXRCEAgent" in dockerfile
     assert "/opt/px4_msgs/install/setup.bash" in dockerfile
+    assert "px4-ros2-interface-lib" in dockerfile
+    assert "4a3370f084ac6f1ef001a4afa2b007845ffd0837" in dockerfile
+    assert "ros2 pkg prefix px4_ros2_cpp" in dockerfile
     assert "USER racing" in dockerfile
 
 

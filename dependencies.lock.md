@@ -8,11 +8,14 @@ branches.
 | --- | --- | --- | --- |
 | PX4 Autopilot | `https://github.com/PX4/PX4-Autopilot.git` | `release/1.17` | `6737fe1c3754a81a983b8f5aea6797b7d1669be6` |
 | px4_msgs | `https://github.com/PX4/px4_msgs.git` | `main` | `aed8488dcf71184231a7b3019a179268696b7ea1` |
+| PX4 ROS 2 interface library | `https://github.com/Auterion/px4-ros2-interface-lib.git` | `release/1.17` | `4a3370f084ac6f1ef001a4afa2b007845ffd0837` |
 | Micro XRCE-DDS Agent | `https://github.com/eProsima/Micro-XRCE-DDS-Agent.git` | `master` | `155cfaaf8b7abac2e85d4a62d3649b09ace0be55` |
 
 ## Compatibility rule
 
-`px4_msgs` definitions must remain compatible with the PX4 firmware deployed to the flight controller. Updating either repository requires an explicit compatibility check before flight testing.
+`px4_msgs` definitions and `px4_ros2_cpp` must remain compatible with the PX4
+firmware deployed to the flight controller. Updating any of these repositories
+requires an explicit compatibility check before flight testing.
 
 The pinned PX4 revision exports `VehicleStatus` message version 1. The
 `px4_msgs` revision above was selected because its versioned PX4 ROS 2 message

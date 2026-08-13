@@ -20,6 +20,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       git \
       gnupg \
       libasio-dev \
+      libeigen3-dev \
       libtinyxml2-dev \
       lsb-release \
       ninja-build \
@@ -32,6 +33,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       ros-humble-ament-cmake-pytest \
       ros-humble-camera-info-manager \
       ros-humble-cv-bridge \
+      ros-humble-eigen3-cmake-module \
       ros-humble-image-transport \
       ros-humble-robot-state-publisher \
       ros-humble-realsense2-camera \
@@ -50,16 +52,21 @@ RUN mkdir -p /opt/upstream \
     && git -C /opt/upstream/Micro-XRCE-DDS-Agent submodule update --init --recursive \
     && test "$(git -C /opt/upstream/PX4-Autopilot rev-parse HEAD)" = "6737fe1c3754a81a983b8f5aea6797b7d1669be6" \
     && test "$(git -C /opt/upstream/px4_msgs rev-parse HEAD)" = "aed8488dcf71184231a7b3019a179268696b7ea1" \
+    && test "$(git -C /opt/upstream/px4-ros2-interface-lib rev-parse HEAD)" = "4a3370f084ac6f1ef001a4afa2b007845ffd0837" \
     && test "$(git -C /opt/upstream/Micro-XRCE-DDS-Agent rev-parse HEAD)" = "155cfaaf8b7abac2e85d4a62d3649b09ace0be55"
 
 RUN source /opt/ros/humble/setup.bash \
-    && colcon --log-base /tmp/px4-msgs-log build \
-      --base-paths /opt/upstream/px4_msgs \
-      --build-base /tmp/px4-msgs-build \
+    && colcon --log-base /tmp/px4-ros2-log build \
+      --base-paths \
+        /opt/upstream/px4_msgs \
+        /opt/upstream/px4-ros2-interface-lib \
+      --build-base /tmp/px4-ros2-build \
       --install-base /opt/px4_msgs/install \
       --merge-install \
     && test -f /opt/px4_msgs/install/setup.bash \
-    && rm -rf /tmp/px4-msgs-build /tmp/px4-msgs-log
+    && source /opt/px4_msgs/install/setup.bash \
+    && test "$(ros2 pkg prefix px4_ros2_cpp)" = "/opt/px4_msgs/install" \
+    && rm -rf /tmp/px4-ros2-build /tmp/px4-ros2-log
 
 RUN cmake \
       -S /opt/upstream/Micro-XRCE-DDS-Agent \
