@@ -125,3 +125,40 @@ def test_capture_rejects_a_dirty_runtime_dependency(tmp_path: Path) -> None:
     assert result.returncode == 4
     assert "clean: false" in result.stdout
     assert "uav_controller source checkout is dirty" in result.stderr
+
+
+def test_capture_redacts_credentials_embedded_in_remote_url(
+    tmp_path: Path,
+) -> None:
+    fake_bin, command_log = _fake_tools(tmp_path)
+    openvins = tmp_path / "open_vins"
+    controller = tmp_path / "uav_controller"
+    openvins.mkdir()
+    controller.mkdir()
+    fake_git = fake_bin / "git"
+    fake_git.write_text(
+        fake_git.read_text(encoding="utf-8").replace(
+            'printf "https://example.test/%s.git\\n" '
+            '"$(basename "$source_dir")"',
+            'printf "https://secret-token@example.test/%s.git\\n" '
+            '"$(basename "$source_dir")"',
+        ),
+        encoding="utf-8",
+    )
+    environment = os.environ.copy()
+    environment["PATH"] = f"{fake_bin}:{environment['PATH']}"
+    environment["COMMAND_LOG"] = str(command_log)
+    environment["OPENVINS_SOURCE_DIR"] = str(openvins)
+    environment["UAV_CONTROLLER_SOURCE_DIR"] = str(controller)
+
+    result = subprocess.run(
+        ["bash", str(SCRIPT)],
+        check=False,
+        capture_output=True,
+        text=True,
+        env=environment,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert "secret-token" not in result.stdout
+    assert "https://<redacted>@example.test/open_vins.git" in result.stdout

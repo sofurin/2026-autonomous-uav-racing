@@ -15,14 +15,27 @@ require_source_directory() {
   fi
 }
 
+redact_remote_credentials() {
+  local url="$1"
+  local scheme remainder
+  if [[ "$url" == *"://"*"@"* ]]; then
+    scheme="${url%%://*}://"
+    remainder="${url#*://}"
+    printf '%s<redacted>@%s\n' "$scheme" "${remainder#*@}"
+    return
+  fi
+  printf '%s\n' "$url"
+}
+
 capture_component() {
   local component="$1"
   local ros_package="$2"
   local source_dir="$3"
-  local ros_prefix repository commit worktree_status
+  local ros_prefix repository raw_repository commit worktree_status
 
   ros_prefix="$(ros2 pkg prefix "$ros_package")"
-  repository="$(git -C "$source_dir" remote get-url origin)"
+  raw_repository="$(git -C "$source_dir" remote get-url origin)"
+  repository="$(redact_remote_credentials "$raw_repository")"
   commit="$(git -C "$source_dir" rev-parse HEAD)"
   worktree_status="$(git -C "$source_dir" status --porcelain)"
 
