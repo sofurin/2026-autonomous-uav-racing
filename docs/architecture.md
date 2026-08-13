@@ -1,95 +1,106 @@
 # System Architecture
 
-## Responsibility boundary
+## Source-of-truth boundary
+
+As of 2026-08-13, the project has one target architecture but two runtime
+generations. They must not be described as one interchangeable workspace.
+
+| Layer | Location | Role | Status |
+| --- | --- | --- | --- |
+| Canonical project repository | this Git repository | Team-owned `racing_*` packages, reproducible container, tests and documentation | Migration target; clean candidate built and tested on the NUC |
+| Current NUC flight runtime | `/home/zjutdeus/docker_ws/uav` | Legacy `uav_*`, modified OpenVINS and PX4 ROS 2 interface underlay | Current hardware truth; frozen during migration |
+| Old NUC competition checkout | `/home/zjutdeus/docker_ws/2026-autonomous-uav-racing` | Historical dirty checkout | Not a deployment or migration source |
+| Stage-0 evidence | `/home/zjutdeus/docker_ws/stage0_*` and local `.codex_tmp/` | Snapshots, bundles, logs, probes and isolated builds | Audit-only; never sourced by flight launch |
+
+The canonical repository does not yet reproduce the complete flight underlay
+on a new machine. `racing_camera` still launches bridge functionality supplied
+by `uav_controller`, and the reviewed OpenVINS modifications are not imported
+by `dependencies.repos`. Until those dependencies are migrated or published at
+controlled revisions, the legacy NUC runtime remains the hardware baseline.
+
+See
+[`ADR-003`](decisions/ADR-003-canonical-source-and-legacy-runtime.md) for the
+decision and migration rule.
+
+## Target package architecture
 
 ```text
-Developer workstation
-  |  Wi-Fi / SSH
-  v
-Intel NUC (Ubuntu 22.04)
-  |-- Docker: ROS 2 Humble development environment
-  |-- D435 driver and adapter (selected, not implemented)
-  |-- Perception and localization (planned)
-  |-- Racing mission and trajectory logic (planned)
-  `-- Micro XRCE-DDS Agent (planned runtime process)
-           |  serial or UDP, transport not yet verified
-           v
-PX4 flight controller
-  |-- sensor fusion and state estimation
-  |-- attitude / position control loops
-  |-- arming, failsafe and flight safety
-  `-- actuator mixing
-           v
-        ESC / motors
+racing_bringup                 launch ownership and runtime composition
+├── racing_description         vehicle model, sensor extrinsics and TF
+├── racing_camera              D435, PX4 IMU adaptation and VIO entry point
+├── racing_perception          gate geometry, tracking and guidance
+├── racing_px4_control         mission state and PX4 Offboard interface
+└── racing_simulation          PX4 SITL, Gazebo worlds and sensor adapters
 ```
 
-The workstation is a development and monitoring endpoint. It is not part of the flight-control loop. The NUC owns compute-heavy and mission-level autonomy. The flight controller remains responsible for stable flight and safety-critical control.
-
-## ROS 2 to PX4 boundary
-
-The intended bridge is PX4's native uXRCE-DDS path rather than MAVROS:
+The package names describe responsibility, not process order. Runtime data
+flows through the following boundaries:
 
 ```text
-ROS 2 application nodes
-  <-> px4_msgs topics
-  <-> Micro XRCE-DDS Agent on the NUC
-  <-> PX4 uXRCE-DDS Client
-  <-> PX4 uORB topics
+D435 infrared/depth ──> racing_camera ──> OpenVINS ──> vehicle state
+          │                                      │
+          └────────> racing_perception           │
+                         │ gate guidance          │
+                         v                        v
+                  racing_px4_control ── /fmu/in/* ──> PX4
+                                              /fmu/out/* ──┘
+
+racing_bringup owns which processes start; racing_description owns TF;
+racing_simulation substitutes hardware adapters without changing downstream
+topic contracts.
 ```
 
-Commands into PX4 use `/fmu/in/*`; telemetry and state from PX4 use `/fmu/out/*`. Topic names, message definitions and QoS must match the selected PX4 release.
+There is intentionally no empty `racing_localization`, `racing_planning` or
+custom-message package yet. Those packages should be created only when their
+first owned interface and executable are implemented.
 
-## Container boundary
+## Responsibility boundaries
 
-The reproducible baseline derives `simulation` and `nuc` stages from one pinned
-ROS 2 Humble image. Both run as the configurable non-root `racing` UID/GID,
-source the image-built `px4_msgs` underlay and mount this repository at
-`/workspace/project`.
+- The workstation is for development and monitoring; it is not in the flight
+  control loop.
+- The NUC owns camera/VIO processing, perception, mission decisions and
+  high-level trajectories.
+- PX4 owns state estimation used by its controllers, stabilization, failsafe,
+  arming authority, actuator mixing and motor output.
+- Team ROS 2 nodes communicate with PX4 through version-matched `px4_msgs` and
+  Micro XRCE-DDS topics. Commands enter on `/fmu/in/*`; telemetry leaves on
+  `/fmu/out/*`.
+- Hardware launches start idle. Automatic arming is forbidden outside the
+  dedicated SITL demonstration entry point.
 
-Both profiles use host networking and default `ROS_DOMAIN_ID` to `0`. The NUC
-profile temporarily retains privileged `/dev` access for legacy hardware
-bring-up; simulation receives only the X11 socket. Neither profile starts any
-ROS, camera or flight process automatically.
+## Current verified state
 
-The old root container `ros2_humble_main`, local image
-`ros2:humble-desktopV1.0` and `/root/docker_ws` layout are migration-only. They
-remain documented so the current NUC is not disrupted before hardware
-revalidation.
+The evidence levels below are deliberately separate.
 
-## Verification status on 2026-07-23
-
-| Layer | Status | Evidence |
+| Capability | Evidence on 2026-08-13 | Boundary |
 | --- | --- | --- |
-| NUC network and SSH | Verified | `nuc-13` reachable at `192.168.1.129` over Wi-Fi |
-| ROS 2 container | Verified running | `ros2_humble_main` was running |
-| ROS 2 application graph | Simulation bridge verified | project launch started TF and exposed PX4 DDS topics |
-| PX4 source baseline | Verified on disk | `release/1.17` checkout found |
-| XRCE Agent process | Verified on demand | project launch established a UDP 8888 session with PX4 SITL |
-| Flight-controller transport launcher | Implemented, not hardware-verified | opt-in serial XRCE launch requires `/dev/serial/by-id/...` and never starts automatically |
-| Flight-controller transport on hardware | Not verified | no real serial session or `/fmu/*` telemetry has been observed in this checkout |
-| Competition camera | D435 selected | physical camera is available; ROS driver, calibration and localization remain pending |
-| Real motor/flight behavior | Not tested | no claim of hardware or flight success |
+| Legacy NUC source recovery | Runtime, OpenVINS and competition working trees archived and imported as immutable Git snapshots | Snapshots are local evidence, not yet controlled dependencies |
+| Legacy clean build | Eight packages built twice from isolated prefixes; project tests passed | Proves software build/test only |
+| Canonical candidate on NUC | Six `racing_*` packages built; VIO contract and workspace tests passed | Candidate used the frozen legacy underlay |
+| Disarmed PX4 input | PX4 reported disarmed; no `/fmu/in` publishers or control nodes were present | No command, arming or motor verification |
+| Live D435/VIO input | Camera, IMU and VIO rates and a 45-second static quality sample were observed | Read-only sensor/VIO validation, not flight validation |
+| Square-gate flight | Historical Python square-gate chain has flight evidence | Current C++/canonical chain still needs the five-flight gate |
+| Raw stereo rosbag retention | Camera publishes near 30 Hz, but raw stereo recording did not retain the full rate in the tested configuration | Recording throughput remains an open stage-0 risk |
 
-## Required decisions before hardware integration
+Detailed evidence and acceptance thresholds live in
+[`stage-0-acceptance.md`](stage-0-acceptance.md) and
+[`stage-0-runs/2026-08-13-nuc-baseline.md`](stage-0-runs/2026-08-13-nuc-baseline.md).
 
-1. Pin and integrate the D435 ROS 2 driver.
-2. Record the real `/dev/serial/by-id/...` identity and verify the serial DDS session.
-3. Record the exact flight-controller board and flashed PX4 revision.
-4. Define and flight-test offboard-loss behavior and manual takeover.
-5. Add the team's localization, perception and planning nodes with interface contracts.
+## Migration gates
 
-## Hardware and simulation parity
+The canonical repository becomes the NUC flight source only after all of these
+are true:
 
-The perception and autonomy layers must not depend directly on a vendor camera SDK or a Gazebo plugin. Hardware and simulation adapters publish the same ROS 2 topic contract:
+1. The required OpenVINS and bridge/controller revisions are available from a
+   controlled source and locked by the repository, or their required code is
+   migrated into an owned package.
+2. A clean NUC image builds the complete underlay and the six `racing_*`
+   packages without sourcing `/home/zjutdeus/docker_ws/uav/install`.
+3. The isolated install passes disarmed D435, IMU, VIO and PX4 DDS checks.
+4. Rosbag settings retain the acceptance topics at their required rates.
+5. The designated operator completes the stage-0 flight gate with retained
+   bags and no safety violation.
 
-```text
-Hardware camera driver ----\
-                            -> racing_camera -> perception -> localization/planning
-Gazebo virtual camera -----/                                      |
-                                                                  v
-                                                    racing_px4_control
-                                                        /        \
-                                                PX4 hardware    PX4 SITL
-```
-
-The bring-up layer selects the adapter and PX4 endpoint. Downstream perception, localization and planning nodes remain unchanged between hardware and simulation.
+Until then, do not copy individual files between `uav_*` and `racing_*` during
+flight preparation. Changes move through reviewed Git commits and are tested in
+an isolated candidate checkout.

@@ -81,6 +81,7 @@ NUC 应使用上面的 Compose profile。
 - [`docs/stage-0-acceptance.md`](docs/stage-0-acceptance.md)：阶段 0 的话题、依赖、标定、构建和五连飞验收门槛
 - [`docs/decisions/ADR-001-px4-native-ros2-dds.md`](docs/decisions/ADR-001-px4-native-ros2-dds.md)：采用 PX4 原生 ROS 2 DDS 桥接的决策
 - [`docs/decisions/ADR-002-reproducible-container-profiles.md`](docs/decisions/ADR-002-reproducible-container-profiles.md)：本地仿真与 NUC 环境统一方案
+- [`docs/decisions/ADR-003-canonical-source-and-legacy-runtime.md`](docs/decisions/ADR-003-canonical-source-and-legacy-runtime.md)：主仓库、NUC 旧运行栈与审计产物的边界
 
 ## ROS 2 包结构
 
@@ -134,4 +135,5 @@ ros2 service call /offboard_mission/abort std_srvs/srv/Trigger '{}'
 
 - 自研代码进入本仓库，上游源码使用固定版本重新拉取。
 - 不提交 `build/`、`install/`、`log/`、飞行日志、录包、视频和本地密钥。
+- `.codex_tmp/`、`tmp/`、`test_results/` 和 `output/` 仅用于本地审计、测试与导出，不属于产品源码。
 - 硬件未接入或进程未启动时，文档必须写“未验证”，不能把构建成功当作真机通信成功。

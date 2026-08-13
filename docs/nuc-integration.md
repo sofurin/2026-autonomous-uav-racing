@@ -1,5 +1,13 @@
 # NUC Integration
 
+> **Current-state note (2026-08-13):** the hardware runtime still lives at
+> `/home/zjutdeus/docker_ws/uav` and uses the legacy `uav_*`/OpenVINS underlay.
+> The commands below describe the target `racing_*` migration environment unless
+> a section explicitly says "legacy runtime". Do not deploy the old dirty
+> `/home/zjutdeus/docker_ws/2026-autonomous-uav-racing` checkout. See
+> [`architecture.md`](architecture.md) and
+> [`ADR-003`](decisions/ADR-003-canonical-source-and-legacy-runtime.md).
+
 ## Reproducible deployment ownership
 
 The new `nuc` image owns the shared software underlay:
@@ -28,22 +36,22 @@ owners.
 
 ## Legacy NUC ownership during migration
 
-The NUC keeps upstream and legacy simulation dependencies outside this repository:
+The NUC currently keeps the flight runtime and migration candidates outside
+the canonical checkout:
 
 ```text
-/root/docker_ws/
-├── uav_test/
-│   ├── src/PX4-Autopilot/          # PX4 SITL and Gazebo dependency
-│   ├── src/px4_msgs/               # ROS 2 interface dependency
-│   ├── src/Micro-XRCE-DDS-Agent/   # Agent source
-│   └── install/px4_msgs/            # ROS 2 underlay
-└── 2026-autonomous-uav-racing/
-    └── ros2_ws/                     # Project-owned ROS 2 overlay
+/home/zjutdeus/docker_ws/
+├── uav/                             # current legacy flight workspace
+├── 2026-autonomous-uav-racing/      # old dirty checkout; do not deploy
+├── stage0_candidate_repos/          # isolated canonical candidates
+├── stage0_git_baselines/            # immutable source snapshots
+└── stage0_builds/                    # isolated build/test roots
 ```
 
-The legacy local image and `uav_test` workspace remain usable until the new NUC
-image has been built and hardware transport has been revalidated. They are not
-the baseline for new machines.
+Inside `ros2_humble_main`, the host directory is mounted at `/root/docker_ws`.
+The legacy `uav` workspace remains the hardware baseline until the new NUC
+image owns OpenVINS and the required bridge code and passes all migration gates.
+None of the `stage0_*` directories may be sourced by a flight launch.
 
 ## Launch-owned real-PX4 DDS Agent
 
@@ -51,7 +59,7 @@ The real-PX4 UDP Agent is owned by the ROS 2 launch process, not by a boot
 service. On a NUC that previously installed the legacy service, migrate once:
 
 ```bash
-cd /root/docker_ws/2026-autonomous-uav-racing
+cd <canonical-checkout>
 sudo ./scripts/disable_xrce_agent_service.sh
 ```
 
@@ -106,7 +114,7 @@ When QGroundControl is on a Wi-Fi workstation rather than the PX4 Ethernet
 subnet, install the bidirectional UDP proxy:
 
 ```bash
-cd /home/zjutdeus/docker_ws/2026-autonomous-uav-racing
+cd <canonical-checkout>
 sudo ./scripts/install_mavlink_proxy_service.sh
 ```
 
@@ -144,19 +152,18 @@ Inside the container, set `DISPLAY=:0` before launching the simulation. The
 authorization is tied to the active graphical login and is refreshed
 automatically at the next GNOME login.
 
-## Build on the NUC
+## Validate a candidate on the NUC
 
-Inside the legacy `ros2_humble_main` only:
+Do not build or deploy the old dirty competition checkout. Transfer a verified
+Git commit or bundle into an isolated directory under `stage0_candidate_repos`,
+and use separate build, install and log roots under `stage0_builds`. The
+2026-08-13 candidate was intentionally tested as an overlay on the frozen
+legacy underlay; that procedure proves compatibility but not an independently
+reproducible deployment.
 
-```bash
-export ROS_DOMAIN_ID=0
-source /opt/ros/humble/setup.bash
-source /root/docker_ws/uav_test/install/setup.bash
-
-cd /root/docker_ws/2026-autonomous-uav-racing/ros2_ws
-colcon build --symlink-install
-source install/setup.bash
-```
+For the target environment, build the complete `nuc` profile from the canonical
+checkout using the commands under "Reproducible deployment ownership". It must
+not source `/root/docker_ws/uav/install` or the old competition checkout.
 
 ## Default one-command simulation
 

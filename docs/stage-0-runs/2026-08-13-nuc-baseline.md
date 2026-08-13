@@ -8,10 +8,10 @@ isolated prefix, all project-owned `uav_*` tests passed, and the C++ obstacle
 detector produced results comparable to the historical Python detector on the
 same offline D435 segment.
 
-Stage 0 as a whole is **not complete**. The live disarmed sensor/VIO graph and
-PX4/FMU integration have not been revalidated from the isolated install, the
-frozen runtime dependencies do not yet have a canonical distribution path, and
-five consecutive square-gate flights with retained bags have not been
+Stage 0 as a whole is **not complete**. The disarmed live-input gate passed,
+but the frozen runtime dependencies do not yet have a canonical distribution
+path, raw stereo rosbag recording did not retain the full camera rate, and five
+consecutive square-gate flights with complete retained bags have not been
 completed.
 
 ## Audited runtime
@@ -143,6 +143,37 @@ snapshot commits exist only in local bundles. They need a controlled remote or
 must be migrated into the repository before a new machine can construct the
 same underlay.
 
+## Disarmed live-input validation
+
+The candidate overlay and frozen baseline underlay were then exercised against
+live inputs with the aircraft disarmed. No mission or control node was running,
+there were no publishers on `/fmu/in/*`, and no arming or flight command was
+issued. PX4 `VehicleStatus` reported arming state `1`, matching the message
+constant for `DISARMED` in the pinned interface.
+
+The project XRCE health check passed against the live FMU session. A 45-second
+static input sample observed approximately:
+
+| Signal | Observed rate or quality |
+| --- | ---: |
+| D435 camera info | 30 Hz |
+| D435 infrared 1 | 30 Hz |
+| D435 infrared 2 | 30 Hz |
+| PX4 IMU bridge | 100 Hz |
+| VIO odometry | 59.6 Hz |
+| Static VIO displacement | 0.35 mm |
+| VIO timestamp latency P95 | 13.2 ms |
+
+No VIO position jump was observed during that sample. These results validate
+the read-only sensor, VIO and PX4 DDS input path; they do not validate Offboard
+commands, arming, motors or flight behavior.
+
+The camera itself sustained approximately 30 Hz, but raw stereo rosbag trials
+with the default cache and a 512 MiB cache did not retain the complete input
+rate. Recording throughput therefore remains open. A future flight bag cannot
+be accepted merely because a bag directory exists: the retained topic counts
+and rates must pass the stage-0 acceptance check.
+
 ## Tests
 
 All current project-owned tests passed from the isolated build:
@@ -210,11 +241,8 @@ Raw logs, pose streams, counts, statistics, and their SHA-256 manifest are at:
    remotes and lock them in the dependency manifests, or migrate their required
    runtime code into this repository; then build the complete NUC image from
    that canonical source path.
-2. With the aircraft disarmed, validate D435/IMU rates, OpenVINS initialization,
-   covariance, latency, drift, resets, and coordinate frames from the isolated
-   install.
-3. Validate the live PX4 DDS/FMU integration without issuing arming or mission
-   commands.
-4. Under the designated operator's control, complete five consecutive
+2. Select and verify a rosbag storage/cache/topic configuration that retains
+   the required D435, VIO, perception and PX4 topics at the acceptance rates.
+3. Under the designated operator's control, complete five consecutive
    square-gate flights with complete bags and no takeover, collision, VIO reset,
    stale target, or incomplete recording.

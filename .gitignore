@@ -34,3 +34,10 @@ __pycache__/
 *.py[cod]
 .venv/
 docker/calibration/.sources/
+
+# Local audit, test and scratch artifacts
+/.codex_tmp/
+/tmp/
+/test_results/
+/output/
+/.pytest_cache/
