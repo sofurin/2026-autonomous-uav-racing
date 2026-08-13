@@ -47,6 +47,17 @@ ros2 pkg prefix ov_msckf
 ros2 pkg executables uav_controller
 ```
 
+Then run the read-only capture helper against the source directories:
+
+```bash
+OPENVINS_SOURCE_DIR=<OpenVINS-source-directory> \
+UAV_CONTROLLER_SOURCE_DIR=<uav-controller-source-directory> \
+  ./scripts/capture_runtime_dependencies.sh
+```
+
+The helper exits with status 4 if either checkout is dirty. It prints evidence
+only and does not edit the dependency manifests.
+
 For each corresponding source checkout, record:
 
 ```bash
