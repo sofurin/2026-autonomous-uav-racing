@@ -11,7 +11,7 @@
 - ROS 环境：Docker 容器中的 ROS 2 Humble
 - 飞控栈：PX4 `release/1.17`
 - ROS 2 与 PX4 接口：`px4_msgs` + Micro XRCE-DDS Agent
-- 相机：Intel RealSense D435 已选定并到货；驱动、标定和视觉定位尚未接入
+- 相机与定位：Intel RealSense D435 双红外 + PX4 IMU + OpenVINS 已形成真机飞行基线；运行话题与标定文件仍按阶段 0 验收流程固化
 - 仿真载具：默认使用项目自有的 `gz_team_racer`；`gz_x500_depth` 仍可通过 launch 参数选择
 
 ## 目标数据链路
@@ -78,6 +78,7 @@ NUC 应使用上面的 Compose profile。
 - [`docs/architecture.md`](docs/architecture.md)：系统边界、链路与当前验证状态
 - [`docs/simulation-and-camera.md`](docs/simulation-and-camera.md)：仿真、相机抽象和真机/仿真切换约定
 - [`docs/bringup.md`](docs/bringup.md)：建议的上电和启动顺序
+- [`docs/stage-0-acceptance.md`](docs/stage-0-acceptance.md)：阶段 0 的话题、依赖、标定、构建和五连飞验收门槛
 - [`docs/decisions/ADR-001-px4-native-ros2-dds.md`](docs/decisions/ADR-001-px4-native-ros2-dds.md)：采用 PX4 原生 ROS 2 DDS 桥接的决策
 - [`docs/decisions/ADR-002-reproducible-container-profiles.md`](docs/decisions/ADR-002-reproducible-container-profiles.md)：本地仿真与 NUC 环境统一方案
 
@@ -93,8 +94,10 @@ ros2_ws/src/
 └─ racing_simulation/       # PX4 SITL、Gazebo 场景和虚拟传感器
 ```
 
-以上 6 个包均可构建。仿真进程、PX4 DDS 传输和最小 Offboard
-任务闭环已经接通；真机串口启动入口已经实现但尚未连接实物验证，感知和定位仍未实现。
+以上 6 个包均可构建。仿真进程、PX4 DDS 传输、最小 Offboard
+任务闭环以及单方门感知/穿越链路已经实现。当前真机基线使用 D435、
+OpenVINS、PX4 和 `uav_controller`；依赖版本、话题合约和连续飞行记录
+必须通过阶段 0 验收后才能作为可复现比赛基线。
 
 在本地仿真电脑上验证最小任务（自动解锁、起飞 1 m、悬停 5 s、
 前进 1 m、返回并降落）：

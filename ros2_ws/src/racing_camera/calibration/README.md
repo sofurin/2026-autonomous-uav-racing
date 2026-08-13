@@ -7,8 +7,8 @@ The hardware adapter must publish the topic and frame contract in `config/topic_
 The selected Intel RealSense D435 has no IMU. OpenVINS therefore consumes the
 flight controller IMU through `/px4/imu` and the two rectified infrared streams:
 
-- `/camera/camera/infra1/image_rect_raw`
-- `/camera/camera/infra2/image_rect_raw`
+- `/camera/realsense2_camera/infra1/image_rect_raw`
+- `/camera/realsense2_camera/infra2/image_rect_raw`
 
 An approved OpenVINS directory must contain `estimator_config.yaml` plus the
 referenced Kalibr IMU and IMU-camera chain files. The calibration files must use

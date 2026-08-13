@@ -11,7 +11,7 @@ All recording scripts are input-only. They require PX4 to report
 
 | Dataset | Sensors | Motion | Recommended duration | Typical size |
 | --- | --- | --- | ---: | ---: |
-| Allan | `/vio/imu` only | Completely stationary | At least 3 h | About 0.3–0.5 GB at 100 Hz |
+| Allan | `/px4/imu` only | Completely stationary | At least 3 h | About 0.3–0.5 GB at 100 Hz |
 | Stereo | Two infrared images | Move board or camera smoothly | 1–3 min | About 1.5–4 GB |
 | IMU-camera | IMU + two infrared images | Excite three rotation axes and translation | 1–3 min | About 1.5–4 GB |
 
@@ -44,7 +44,7 @@ export VIO_BAG_ROOT=/root/docker_ws/calibration-work/ros2
 scripts/calibration/record_allan_imu_bag.sh
 ```
 
-The default is 10,800 seconds (3 hours) and only `/vio/imu` is recorded.
+The default is 10,800 seconds (3 hours) and only `/px4/imu` is recorded.
 
 ## 3. Record AprilGrid data
 

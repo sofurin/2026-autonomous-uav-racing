@@ -46,11 +46,15 @@ An empty node list is valid before applications start. A traceback caused by an 
 
 ## 3. Start the selected camera driver
 
-The Intel RealSense D435 is selected, but its driver and calibration are not
-part of the runtime yet. The hardware launch intentionally works without a
-camera so flight-controller transport can be validated first. When the D435
-adapter is added, verification must include image timestamps, frame IDs,
+The Intel RealSense D435 driver and OpenVINS input launch are available through
+`racing_camera/d435_vio.launch.py`. The hardware launch still permits camera
+startup to be disabled so flight-controller transport can be validated
+independently. Camera verification must include image timestamps, frame IDs,
 resolution, frame rate and exposure behavior—not only USB enumeration.
+
+The stage-0 hardware topic contract is `/px4/imu` plus the two rectified
+infrared streams under `/camera/realsense2_camera/infra1` and
+`/camera/realsense2_camera/infra2`.
 
 ## 4. Start the PX4 bridge
 
