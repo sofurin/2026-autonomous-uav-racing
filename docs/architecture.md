@@ -13,9 +13,10 @@ generations. They must not be described as one interchangeable workspace.
 | Stage-0 evidence | `/home/zjutdeus/docker_ws/stage0_*` and local `.codex_tmp/` | Snapshots, bundles, logs, probes and isolated builds | Audit-only; never sourced by flight launch |
 
 The canonical repository does not yet reproduce the complete flight underlay
-on a new machine. `racing_camera` still launches bridge functionality supplied
-by `uav_controller`, and the reviewed OpenVINS modifications are not imported
-by `dependencies.repos`. Until those dependencies are migrated or published at
+on a new machine. `racing_camera` now owns the PX4-to-ROS IMU bridge, but
+`racing_bringup` still launches the visual-odometry bridge supplied by
+`uav_controller`, and the reviewed OpenVINS modifications are not imported by
+`dependencies.repos`. Until those dependencies are migrated or published at
 controlled revisions, the legacy NUC runtime remains the hardware baseline.
 
 See

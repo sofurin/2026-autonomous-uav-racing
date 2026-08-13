@@ -5,8 +5,8 @@ from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import Imu
 
 from racing_camera.px4_imu import (
+    CenteredImuMovingAverage,
     SensorCombinedSample,
-    convert_sensor_combined,
 )
 
 
@@ -15,13 +15,20 @@ class Px4ImuBridge(Node):
         super().__init__("px4_imu_bridge")
         self.declare_parameter("input_topic", "/fmu/out/sensor_combined")
         self.declare_parameter("output_topic", "/px4/imu")
-        self.declare_parameter("frame_id", "base_link")
+        self.declare_parameter("frame_id", "imu_link")
+        self.declare_parameter("moving_average_samples", 3)
         self.declare_parameter("max_sensor_skew_us", 2_000)
         self.declare_parameter("max_clock_offset_s", 0.1)
 
         self._frame_id = str(self.get_parameter("frame_id").value)
         self._max_sensor_skew_us = int(
             self.get_parameter("max_sensor_skew_us").value
+        )
+        self._moving_average = CenteredImuMovingAverage(
+            sample_count=int(
+                self.get_parameter("moving_average_samples").value
+            ),
+            max_sensor_skew_us=self._max_sensor_skew_us,
         )
         self._max_clock_offset_ns = int(
             float(self.get_parameter("max_clock_offset_s").value)
@@ -51,7 +58,7 @@ class Px4ImuBridge(Node):
 
     def _sensor_callback(self, message: SensorCombined) -> None:
         try:
-            converted = convert_sensor_combined(
+            converted = self._moving_average.add(
                 SensorCombinedSample(
                     timestamp_us=message.timestamp,
                     gyro_rad=message.gyro_rad,
@@ -62,10 +69,12 @@ class Px4ImuBridge(Node):
                     accelerometer_clipping=message.accelerometer_clipping,
                     gyro_clipping=message.gyro_clipping,
                 ),
-                max_sensor_skew_us=self._max_sensor_skew_us,
             )
         except ValueError as error:
             self._reject(str(error))
+            return
+
+        if converted is None:
             return
 
         seconds, nanoseconds = converted.stamp
@@ -87,11 +96,13 @@ class Px4ImuBridge(Node):
         output.angular_velocity.x, output.angular_velocity.y, (
             output.angular_velocity.z
         ) = converted.angular_velocity
-        output.angular_velocity_covariance[0] = -1.0
+        for index in (0, 4, 8):
+            output.angular_velocity_covariance[index] = 1.6e-7
         output.linear_acceleration.x, output.linear_acceleration.y, (
             output.linear_acceleration.z
         ) = converted.linear_acceleration
-        output.linear_acceleration_covariance[0] = -1.0
+        for index in (0, 4, 8):
+            output.linear_acceleration_covariance[index] = 4.0e-6
         self._publisher.publish(output)
 
     def _reject(self, reason: str) -> None:

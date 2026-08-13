@@ -7,6 +7,20 @@ SRC_DIR = Path(__file__).resolve().parents[2]
 
 
 class GateAlignmentLaunchContractTest(unittest.TestCase):
+    def test_bringup_declares_remaining_visual_odometry_bridge_dependency(
+        self,
+    ) -> None:
+        launch = (LAUNCH_DIR / "hardware.launch.py").read_text(
+            encoding="utf-8"
+        )
+        package = (LAUNCH_DIR.parent / "package.xml").read_text(
+            encoding="utf-8"
+        )
+
+        self.assertIn('package="uav_controller"', launch)
+        self.assertIn('executable="odom_bridge"', launch)
+        self.assertIn("<exec_depend>uav_controller</exec_depend>", package)
+
     def test_hardware_launch_forwards_gate_alignment_opt_in(self) -> None:
         source = (LAUNCH_DIR / "hardware.launch.py").read_text(encoding="utf-8")
 
@@ -105,10 +119,11 @@ class GateAlignmentLaunchContractTest(unittest.TestCase):
         self.assertIn('"depth_module.enable_auto_exposure": False', camera)
         self.assertIn('"depth_module.exposure": 8500', camera)
         self.assertIn('"depth_module.gain": 16', camera)
-        self.assertIn('package="uav_controller"', camera)
-        self.assertIn('executable="imu_bridge"', camera)
+        self.assertIn('package="racing_camera"', camera)
+        self.assertIn('executable="px4_imu_bridge"', camera)
         self.assertIn('"moving_average_samples": 3', camera)
-        self.assertIn('"imu_topic_out": "/px4/imu"', camera)
+        self.assertIn('"output_topic": "/px4/imu"', camera)
+        self.assertIn('"frame_id": "imu_link"', camera)
         self.assertIn('"verbosity": "WARNING"', camera)
         self.assertIn('TimerAction(period=2.0, actions=[realsense])', camera)
         self.assertIn('TimerAction(period=4.0, actions=[start_openvins])', camera)

@@ -130,15 +130,16 @@ def generate_launch_description():
         ],
     )
     imu_bridge = Node(
-        package="uav_controller",
-        executable="imu_bridge",
+        package="racing_camera",
+        executable="px4_imu_bridge",
         name="imu_bridge",
         output="screen",
         condition=IfCondition(LaunchConfiguration("start_imu_bridge")),
         parameters=[
             {
-                "sensor_combined_topic": "fmu/out/sensor_combined",
-                "imu_topic_out": "/px4/imu",
+                "input_topic": "fmu/out/sensor_combined",
+                "output_topic": "/px4/imu",
+                "frame_id": "imu_link",
                 "moving_average_samples": 3,
             }
         ],

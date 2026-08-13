@@ -17,11 +17,11 @@ repository also exists on the NUC, but it does not represent either the current
 flight source or the latest canonical repository state.
 
 The canonical repository has a cleaner six-package `racing_*` architecture and
-passed an isolated NUC candidate build. It still consumes bridge functionality
+passed an isolated NUC candidate build. Its IMU bridge has now moved into
+`racing_camera`, but hardware bringup still consumes the visual-odometry bridge
 from `uav_controller`, and the exact OpenVINS/runtime snapshot is not available
 through `dependencies.repos`. Treating the candidate as independently
-deployable would therefore hide an undeclared dependency on the legacy
-underlay.
+deployable would therefore hide a dependency on the legacy underlay.
 
 Stage-0 work also produces snapshots, Git bundles, build roots, logs and local
 probe scripts. Mixing those artifacts into the source tree makes Git status and
