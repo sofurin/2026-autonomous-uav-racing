@@ -199,7 +199,12 @@ the five retained bags and run records are the evidence.
 - [x] Captured `uav_*`, OpenVINS, and competition working trees imported into
       clean Git revisions, exported as verified bundles, and rebuilt from an
       empty prefix (2026-08-13 snapshot).
-- [ ] Reproducible `racing_*` NUC profile builds and passes its full tests.
+- [x] Current repository candidate `7a86542` builds all six `racing_*` packages
+      on the NUC and passes 13 VIO contract plus 139 workspace tests from the
+      frozen runtime underlay.
+- [ ] Frozen OpenVINS and `uav_controller` revisions are available through
+      controlled remotes in the dependency manifests or replaced by reviewed
+      in-repository migrations, and the complete NUC image builds from them.
 - [x] Reviewed OpenVINS files use the frozen topic contract (verified on the
       NUC on 2026-08-13).
 - [ ] Five consecutive square-gate flights pass with retained bags.

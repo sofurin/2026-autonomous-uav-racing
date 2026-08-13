@@ -10,8 +10,9 @@ same offline D435 segment.
 
 Stage 0 as a whole is **not complete**. The live disarmed sensor/VIO graph and
 PX4/FMU integration have not been revalidated from the isolated install, the
-reproducible `racing_*` migration profile remains outstanding, and five
-consecutive square-gate flights with retained bags have not been completed.
+frozen runtime dependencies do not yet have a canonical distribution path, and
+five consecutive square-gate flights with retained bags have not been
+completed.
 
 ## Audited runtime
 
@@ -108,6 +109,40 @@ validated. Build/test logs, the preflight shell-initialization failure, the
 final summary, and SHA-256 checks are retained at
 `evidence/git-baseline-build`.
 
+## Reproducible repository migration
+
+The archived NUC competition working tree at
+`60e35985b84a1924e1d0ecfee6909dee105324cc` is not a valid migration
+candidate. Its source-root VIO contract run reproducibly reported 5 failures
+and 7 passes, including old `/vio/imu` and launch-structure expectations that
+disagree with its implementation. Redirecting Python bytecode to a separate
+cache produced the same result, ruling out the archived `__pycache__` files as
+the remaining cause. The failed-run logs and hashes are retained at
+`evidence/racing-snapshot-build`.
+
+The current repository candidate was transferred as a complete Git bundle and
+checked out without changing either NUC working repository:
+
+```text
+commit: 7a865424929e95d2eda62b13c2cd4aabc226aa6a
+bundle SHA-256: 3a8b79fa3e436b609662c1c514f9c96ccb86b823d74a0eea10c566a111ca75c4
+candidate: /home/zjutdeus/docker_ws/stage0_candidate_repos/
+  20260813T184000+0800/racing-current
+```
+
+Using the clean Git-baseline install as its underlay, this candidate passed all
+13 repository VIO contract tests, built all six `racing_*` packages in 21.8
+seconds, and reported 139 workspace tests with zero errors, failures, or skips.
+The candidate worktree remained clean and the container was restored to
+`exited`. Logs and hashes are retained at `evidence/racing-current-build`.
+
+This validates the repository overlay on the audited NUC. It does not yet make
+the NUC image independently reproducible: `dependencies.repos` imports PX4,
+`px4_msgs`, and XRCE Agent, but the frozen OpenVINS and `uav_controller`
+snapshot commits exist only in local bundles. They need a controlled remote or
+must be migrated into the repository before a new machine can construct the
+same underlay.
+
 ## Tests
 
 All current project-owned tests passed from the isolated build:
@@ -171,8 +206,10 @@ Raw logs, pose streams, counts, statistics, and their SHA-256 manifest are at:
 
 ## Remaining gates
 
-1. Promote the reviewed snapshot revisions into the canonical dependency
-   manifests and validate the reproducible `racing_*` NUC profile.
+1. Publish the reviewed OpenVINS and NUC runtime revisions to controlled
+   remotes and lock them in the dependency manifests, or migrate their required
+   runtime code into this repository; then build the complete NUC image from
+   that canonical source path.
 2. With the aircraft disarmed, validate D435/IMU rates, OpenVINS initialization,
    covariance, latency, drift, resets, and coordinate frames from the isolated
    install.
