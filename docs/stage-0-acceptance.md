@@ -4,6 +4,14 @@ Stage 0 freezes the already demonstrated square-gate flight stack before new
 perception or planning features are added. Hardware inventory is intentionally
 tracked separately and is not part of this document.
 
+As of 2026-08-13, the NUC runtime source of truth is the non-Git workspace
+`/home/zjutdeus/docker_ws/uav`, containing `uav_bringup`, `uav_controller`,
+`uav_perception`, and a locally modified OpenVINS checkout. The `racing_*`
+packages in this repository remain the reproducible migration target, not the
+authority for claims about the current NUC runtime. See
+[`stage-0-runs/2026-08-13-nuc-baseline.md`](stage-0-runs/2026-08-13-nuc-baseline.md)
+for the first audited execution record.
+
 ## Frozen runtime topic contract
 
 The flight baseline uses these topics:
@@ -36,8 +44,11 @@ substitute for a live measurement.
 
 ## Runtime dependency capture
 
-The exact source revisions that produced the successful flight must be
-captured from the NUC. Do not replace them with the latest upstream revisions.
+The exact source state that produced the current NUC binaries must be captured
+from the NUC. Do not replace it with the latest upstream revisions. A commit ID
+is sufficient only for a clean Git checkout; the current `uav_*` directories
+have no Git metadata and therefore require a content-addressed archive before
+they can be imported into this repository.
 
 After sourcing the same underlay used for flight, locate both packages:
 
@@ -55,8 +66,10 @@ UAV_CONTROLLER_SOURCE_DIR=<uav-controller-source-directory> \
   ./scripts/capture_runtime_dependencies.sh
 ```
 
-The helper exits with status 4 if either checkout is dirty. It prints evidence
-only and does not edit the dependency manifests.
+The helper exits with status 4 if either Git checkout is dirty. It prints
+evidence only and does not edit the dependency manifests. For a non-Git source
+directory, record a tar archive, file inventory, and SHA-256 manifest instead
+of inventing a revision.
 
 For each corresponding source checkout, record:
 
@@ -70,7 +83,9 @@ Add the immutable commits to `dependencies.repos` and
 `dependencies.lock.md`. If either checkout contains local changes, preserve a
 patch and review it before calling the dependency frozen. A clean container
 build must install both packages rather than relying on an undocumented NUC
-underlay.
+underlay. The current NUC validation uses separate `build/install/log`
+directories under `/home/zjutdeus/docker_ws/stage0_builds`; it must not reuse
+`/home/zjutdeus/docker_ws/uav/build` or `install`.
 
 ## Calibration acceptance
 
@@ -91,7 +106,39 @@ output to PX4 until this input-only check passes.
 
 ## Software verification
 
-From the repository root:
+For the current NUC `uav_*` runtime, source only ROS 2 Humble and build into a
+new isolated prefix. Keep build parallelism at one on the 4 GB NUC:
+
+```bash
+source /opt/ros/humble/setup.bash
+export CMAKE_BUILD_PARALLEL_LEVEL=1
+export MAKEFLAGS=-j1
+
+colcon --log-base <stage0-root>/log build \
+  --base-paths /root/docker_ws/uav/src \
+  --build-base <stage0-root>/build \
+  --install-base <stage0-root>/install \
+  --executor sequential \
+  --packages-up-to ov_msckf uav_bringup uav_controller uav_perception \
+  --cmake-args -DBUILD_TESTING=ON
+```
+
+Then test the project-owned runtime packages from the same prefix:
+
+```bash
+source <stage0-root>/install/setup.bash
+colcon test \
+  --base-paths /root/docker_ws/uav/src \
+  --build-base <stage0-root>/build \
+  --install-base <stage0-root>/install \
+  --packages-select uav_perception uav_controller uav_bringup \
+  --executor sequential \
+  --return-code-on-test-failure
+colcon test-result --test-result-base <stage0-root>/build --verbose
+```
+
+The reproducible repository migration must independently pass, from the
+repository root:
 
 ```bash
 python3 -m pytest tests/test_vio_launch_contract.py -q
@@ -99,18 +146,29 @@ python3 -m pytest tests/test_vio_launch_contract.py -q
 colcon test-result --verbose
 ```
 
-Acceptance requires all 13 VIO contract tests and the complete workspace test
-suite to pass in the pinned NUC environment. A host-only pytest run does not
-prove that ROS packages build or that hardware topics are live.
+Acceptance requires the current NUC project tests, all 13 repository VIO
+contract tests, and the reproducible workspace suite to pass in their declared
+environments. Upstream tests that explicitly require a live FMU are recorded
+as hardware integration gates rather than silently started during a software
+build. A host-only pytest run does not prove that ROS packages build or that
+hardware topics are live.
 
 ## Five-flight square-gate gate
 
-Use the existing manual-start flight entry point with automatic bag recording:
+For the current NUC C++ stack, use its manual-start hardware entry point with
+bag recording enabled:
 
 ```bash
-ros2 launch racing_bringup gate_alignment.launch.py
-ros2 service call /offboard_mission/start std_srvs/srv/Trigger '{}'
+ros2 launch uav_bringup hardware.launch.py \
+  mission_profile:=obs_crossing \
+  record_bag:=true
 ```
+
+Do not infer or issue an arming/start command from this document. The designated
+operator must confirm the current service name, RC/manual-arm state, propeller
+safety, PX4 health, and abort path from the live graph before each attempt.
+The historical `racing_bringup/gate_alignment.launch.py` Python stack is retained
+only as a replay/reference baseline unless it is explicitly redeployed.
 
 Each attempt must start from a reset mission and tracker state. A run passes
 only when the aircraft takes off, finds and aligns to the fixed square gate,
@@ -134,7 +192,13 @@ the five retained bags and run records are the evidence.
 
 - [x] One repository-wide VIO and camera topic contract.
 - [x] VIO contract regression tests pass locally.
-- [ ] OpenVINS and `uav_controller` source revisions captured from the NUC.
-- [ ] Clean pinned NUC environment builds and passes all tests.
-- [ ] Reviewed OpenVINS files use the frozen topic contract.
+- [x] Current NUC `uav_*`, OpenVINS, container, calibration, logs, and bag
+      inventories captured with SHA-256 manifests (2026-08-13 snapshot).
+- [x] Current NUC project packages build from an empty isolated prefix and all
+      registered `uav_*` tests pass (2026-08-13 software gate).
+- [ ] Captured `uav_*` sources and the OpenVINS patch imported into clean,
+      immutable Git revisions.
+- [ ] Reproducible `racing_*` NUC profile builds and passes its full tests.
+- [x] Reviewed OpenVINS files use the frozen topic contract (verified on the
+      NUC on 2026-08-13).
 - [ ] Five consecutive square-gate flights pass with retained bags.
