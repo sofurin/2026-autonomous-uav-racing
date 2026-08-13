@@ -32,8 +32,8 @@ if pgrep -af "ros2 bag record" >/dev/null; then
 fi
 
 topics=(
-  /camera/camera/infra1/image_rect_raw
-  /camera/camera/infra2/image_rect_raw
+  /camera/realsense2_camera/infra1/image_rect_raw
+  /camera/realsense2_camera/infra2/image_rect_raw
 )
 available="$(ros2 topic list)"
 for topic in "${topics[@]}"; do

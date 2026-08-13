@@ -25,8 +25,8 @@ if ! [[ "${duration_seconds}" =~ ^[0-9]+$ ]] \
 fi
 
 image_topics=(
-  /camera/camera/infra1/image_rect_raw
-  /camera/camera/infra2/image_rect_raw
+  /camera/realsense2_camera/infra1/image_rect_raw
+  /camera/realsense2_camera/infra2/image_rect_raw
 )
 case "${profile}" in
   stereo)
@@ -37,7 +37,7 @@ case "${profile}" in
       echo "Set CALIBRATION_ESC_POWER_CONFIRMED_OFF=yes only after ESC/main battery power is physically disconnected." >&2
       exit 3
     fi
-    topics=(/vio/imu "${image_topics[@]}")
+    topics=(/px4/imu "${image_topics[@]}")
     ;;
   *)
     usage

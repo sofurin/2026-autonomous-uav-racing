@@ -7,7 +7,8 @@ def test_allan_recorder_is_imu_only_and_defaults_to_three_hours() -> None:
     ).read_text(encoding="utf-8")
 
     assert 'duration_seconds="${1:-10800}"' in script
-    assert "/vio/imu" in script
+    assert "/px4/imu" in script
+    assert "/vio/imu" not in script
     assert "/fmu/out/vehicle_status_v1" in script
     assert 'grep -q "^arming_state: 1$"' in script
     assert "image_rect_raw" not in script
@@ -87,8 +88,8 @@ def test_stereo_preflight_is_input_only_and_checks_both_cameras() -> None:
     assert '[[ -z "${ROS_DOMAIN_ID:-}" ]]' in script
     assert "export ROS_DOMAIN_ID=0" in script
     assert 'grep -q "^arming_state: 1$"' in script
-    assert "/camera/camera/infra1/image_rect_raw" in script
-    assert "/camera/camera/infra2/image_rect_raw" in script
+    assert "/camera/realsense2_camera/infra1/image_rect_raw" in script
+    assert "/camera/realsense2_camera/infra2/image_rect_raw" in script
     assert "ros2 bag record" in script
     assert "/fmu/in/" not in script
 
@@ -103,8 +104,10 @@ def test_kalibr_wrappers_use_documented_commands_and_read_only_mounts() -> None:
     assert "rosrun kalibr" in script
     assert '--cams "/data/${camchain_yaml}"' in script
     assert "--models pinhole-radtan pinhole-radtan" in script
-    assert "--topics /camera/camera/infra1/image_rect_raw" in script
-    assert "/camera/camera/infra2/image_rect_raw" in script
+    assert (
+        "--topics /camera/realsense2_camera/infra1/image_rect_raw" in script
+    )
+    assert "/camera/realsense2_camera/infra2/image_rect_raw" in script
     assert "calibration_approved" not in script
 
 

@@ -28,8 +28,8 @@ if ! grep -q "^arming_state: 1$" <<<"${status}"; then
   exit 3
 fi
 
-if ! ros2 topic list | grep -Fxq '/vio/imu'; then
-  echo "Required topic /vio/imu is not available." >&2
+if ! ros2 topic list | grep -Fxq '/px4/imu'; then
+  echo "Required topic /px4/imu is not available." >&2
   exit 3
 fi
 
@@ -39,7 +39,7 @@ echo "Keep the aircraft completely still and do not arm it."
 
 set +e
 timeout --signal=INT --kill-after=15s "${duration_seconds}s" \
-  ros2 bag record --output "${output_path}" /vio/imu
+  ros2 bag record --output "${output_path}" /px4/imu
 record_status=$?
 set -e
 

@@ -27,11 +27,11 @@ if ! grep -q "^arming_state: 1$" <<<"$status"; then
 fi
 
 topics=(
-  /vio/imu
-  /camera/camera/infra1/image_rect_raw
-  /camera/camera/infra2/image_rect_raw
-  /camera/camera/infra1/camera_info
-  /camera/camera/infra2/camera_info
+  /px4/imu
+  /camera/realsense2_camera/infra1/image_rect_raw
+  /camera/realsense2_camera/infra2/image_rect_raw
+  /camera/realsense2_camera/infra1/camera_info
+  /camera/realsense2_camera/infra2/camera_info
   /fmu/out/timesync_status
 )
 

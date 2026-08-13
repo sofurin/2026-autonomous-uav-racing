@@ -11,9 +11,9 @@ from typing import Any
 import yaml
 
 
-IMU_TOPIC = "/vio/imu"
-LEFT_IMAGE_TOPIC = "/camera/camera/infra1/image_rect_raw"
-RIGHT_IMAGE_TOPIC = "/camera/camera/infra2/image_rect_raw"
+IMU_TOPIC = "/px4/imu"
+LEFT_IMAGE_TOPIC = "/camera/realsense2_camera/infra1/image_rect_raw"
+RIGHT_IMAGE_TOPIC = "/camera/realsense2_camera/infra2/image_rect_raw"
 
 PROFILE_REQUIREMENTS = {
     "allan": {

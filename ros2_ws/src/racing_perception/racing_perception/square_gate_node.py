@@ -29,8 +29,14 @@ from .square_gate_detector import DetectorConfig, detect_square_gates
 class SquareGateDetectorNode(Node):
     def __init__(self) -> None:
         super().__init__("square_gate_detector")
-        self.declare_parameter("depth_topic", "/camera/camera/depth/image_rect_raw")
-        self.declare_parameter("camera_info_topic", "/camera/camera/depth/camera_info")
+        self.declare_parameter(
+            "depth_topic",
+            "/camera/realsense2_camera/depth/image_rect_raw",
+        )
+        self.declare_parameter(
+            "camera_info_topic",
+            "/camera/realsense2_camera/depth/camera_info",
+        )
         self.declare_parameter("pose_topic", "/perception/square_gate/pose")
         self.declare_parameter("size_topic", "/perception/square_gate/size")
         self.declare_parameter(

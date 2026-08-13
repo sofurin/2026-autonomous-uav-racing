@@ -14,7 +14,7 @@ class Px4ImuBridge(Node):
     def __init__(self) -> None:
         super().__init__("px4_imu_bridge")
         self.declare_parameter("input_topic", "/fmu/out/sensor_combined")
-        self.declare_parameter("output_topic", "/vio/imu")
+        self.declare_parameter("output_topic", "/px4/imu")
         self.declare_parameter("frame_id", "base_link")
         self.declare_parameter("max_sensor_skew_us", 2_000)
         self.declare_parameter("max_clock_offset_s", 0.1)

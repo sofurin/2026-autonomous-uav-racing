@@ -10,8 +10,8 @@ sys.path.insert(0, str(Path("scripts/calibration").resolve()))
 from prepare_openvins import prepare_openvins  # noqa: E402
 
 
-LEFT = "/camera/camera/infra1/image_rect_raw"
-RIGHT = "/camera/camera/infra2/image_rect_raw"
+LEFT = "/camera/realsense2_camera/infra1/image_rect_raw"
+RIGHT = "/camera/realsense2_camera/infra2/image_rect_raw"
 
 
 def _write_yaml(path: Path, value: dict) -> None:
@@ -27,7 +27,7 @@ def _inputs(tmp_path: Path) -> tuple[Path, Path]:
             "accelerometer_random_walk": 0.001,
             "gyroscope_noise_density": 0.0002,
             "gyroscope_random_walk": 0.00002,
-            "rostopic": "/vio/imu",
+            "rostopic": "/px4/imu",
             "update_rate": 100.0,
         },
     )
@@ -100,7 +100,7 @@ def test_prepare_openvins_inverts_kalibr_transform_and_stages_files(
     assert "*id" not in imu_text
     assert "  T_i_b:\n    - - 1.0" in imu_text
     imu_chain = yaml.safe_load(imu_text.split("\n", 2)[2])
-    assert imu_chain["imu0"]["rostopic"] == "/vio/imu"
+    assert imu_chain["imu0"]["rostopic"] == "/px4/imu"
 
 
 def test_prepare_openvins_rejects_wrong_hardware_topic(tmp_path: Path) -> None:

@@ -13,10 +13,10 @@ from typing import Any
 import yaml
 
 
-IMU_TOPIC = "/vio/imu"
+IMU_TOPIC = "/px4/imu"
 CAMERA_TOPICS = (
-    "/camera/camera/infra1/image_rect_raw",
-    "/camera/camera/infra2/image_rect_raw",
+    "/camera/realsense2_camera/infra1/image_rect_raw",
+    "/camera/realsense2_camera/infra2/image_rect_raw",
 )
 NOISE_KEYS = (
     "accelerometer_noise_density",

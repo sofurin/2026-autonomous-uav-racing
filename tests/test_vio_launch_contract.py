@@ -22,15 +22,15 @@ def _write_valid_config(directory: Path) -> Path:
     )
     (directory / "kalibr_imu_chain.yaml").write_text(
         '%YAML:1.0\n'
-        'rostopic: "/vio/imu"\n',
+        'rostopic: "/px4/imu"\n',
         encoding="utf-8",
     )
     (directory / "kalibr_imucam_chain.yaml").write_text(
         '%YAML:1.0\n'
         'cam0:\n'
-        '  rostopic: "/camera/camera/infra1/image_rect_raw"\n'
+        '  rostopic: "/camera/realsense2_camera/infra1/image_rect_raw"\n'
         'cam1:\n'
-        '  rostopic: "/camera/camera/infra2/image_rect_raw"\n',
+        '  rostopic: "/camera/realsense2_camera/infra2/image_rect_raw"\n',
         encoding="utf-8",
     )
     return estimator
@@ -71,7 +71,7 @@ def test_openvins_config_rejects_topics_outside_the_hardware_contract(
         'rostopic: "/imu0"\n', encoding="utf-8"
     )
 
-    with pytest.raises(ValueError, match="/vio/imu"):
+    with pytest.raises(ValueError, match="/px4/imu"):
         validate_openvins_config(str(estimator), approved=True)
 
 
@@ -97,20 +97,25 @@ def test_d435_launch_uses_stereo_infra_and_does_not_enable_px4_fusion() -> None:
         "ros2_ws/src/racing_camera/launch/d435_vio.launch.py"
     ).read_text(encoding="utf-8")
 
-    assert '"enable_infra1": "true"' in launch_file
-    assert '"enable_infra2": "true"' in launch_file
-    assert '"enable_color": "false"' in launch_file
-    assert "px4_imu_bridge" in launch_file
+    assert '"enable_infra1": True' in launch_file
+    assert '"enable_infra2": True' in launch_file
+    assert '"enable_color": enable_color' in launch_file
+    assert 'package="uav_controller"' in launch_file
+    assert 'executable="imu_bridge"' in launch_file
+    assert '"imu_topic_out": "/px4/imu"' in launch_file
     assert "/fmu/in/" not in launch_file
 
 
-def test_d435_launch_isolates_realsense_from_parent_launch_arguments() -> None:
+def test_d435_launch_uses_the_verified_realsense_node_identity() -> None:
     launch_file = Path(
         "ros2_ws/src/racing_camera/launch/d435_vio.launch.py"
     ).read_text(encoding="utf-8")
 
-    assert "GroupAction" in launch_file
-    assert "forwarding=False" in launch_file
+    assert 'package="realsense2_camera"' in launch_file
+    assert 'executable="realsense2_camera_node"' in launch_file
+    assert 'namespace="camera"' in launch_file
+    assert 'name="realsense2_camera"' in launch_file
+    assert '"camera_name": "camera"' in launch_file
 
 
 def test_hardware_launch_keeps_visual_odometry_bridge_opt_in() -> None:
@@ -121,7 +126,27 @@ def test_hardware_launch_keeps_visual_odometry_bridge_opt_in() -> None:
     assert '"start_visual_odometry_bridge", default_value="false"' in launch_file
     assert 'package="uav_controller"' in launch_file
     assert 'executable="odom_bridge"' in launch_file
-    assert 'parameters=[{"odom_topic_in": "/ov_msckf/odomimu"}]' in launch_file
+    assert '"odom_topic_in": "/ov_msckf/odomimu"' in launch_file
+    assert '"pose_topic_in": "/ov_msckf/poseimu"' in launch_file
+    assert '"forward_velocity": False' in launch_file
+
+
+def test_repository_topic_contract_matches_verified_flight_topics() -> None:
+    contract = Path(
+        "ros2_ws/src/racing_camera/config/topic_contract.yaml"
+    ).read_text(encoding="utf-8")
+
+    assert "imu_topic: /px4/imu" in contract
+    assert (
+        "infra1_image_topic: "
+        "/camera/realsense2_camera/infra1/image_rect_raw"
+    ) in contract
+    assert (
+        "infra2_image_topic: "
+        "/camera/realsense2_camera/infra2/image_rect_raw"
+    ) in contract
+    assert "/vio/imu" not in contract
+    assert "/camera/camera/" not in contract
 
 
 def test_low_hover_launch_uses_safe_stationary_mission_defaults() -> None:

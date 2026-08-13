@@ -18,19 +18,19 @@ script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 
 case "${profile}" in
   allan)
-    topics=(/vio/imu)
+    topics=(/px4/imu)
     ;;
   stereo)
     topics=(
-      /camera/camera/infra1/image_rect_raw
-      /camera/camera/infra2/image_rect_raw
+      /camera/realsense2_camera/infra1/image_rect_raw
+      /camera/realsense2_camera/infra2/image_rect_raw
     )
     ;;
   imu-camera)
     topics=(
-      /vio/imu
-      /camera/camera/infra1/image_rect_raw
-      /camera/camera/infra2/image_rect_raw
+      /px4/imu
+      /camera/realsense2_camera/infra1/image_rect_raw
+      /camera/realsense2_camera/infra2/image_rect_raw
     )
     ;;
   *)

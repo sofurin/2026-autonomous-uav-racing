@@ -43,8 +43,8 @@ case "${mode}" in
       --bag "/data/${bag_file}" \
       --target "/data/${target_yaml}" \
       --models pinhole-radtan pinhole-radtan \
-      --topics /camera/camera/infra1/image_rect_raw \
-        /camera/camera/infra2/image_rect_raw \
+      --topics /camera/realsense2_camera/infra1/image_rect_raw \
+        /camera/realsense2_camera/infra2/image_rect_raw \
       --bag-freq "${bag_freq}" \
       --dont-show-report
     ;;
