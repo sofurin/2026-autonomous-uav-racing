@@ -7,6 +7,45 @@
 namespace uav_controller
 {
 
+CommandRetryPolicy::CommandRetryPolicy(const double retry_s)
+{
+  set_retry_s(retry_s);
+}
+
+void CommandRetryPolicy::set_retry_s(const double retry_s)
+{
+  retry_s_ = std::max(0.0, retry_s);
+}
+
+VehicleCommandRequest CommandRetryPolicy::next_request(
+  const double now_s, const MissionOutput & output) const
+{
+  if (output.request_land) {
+    return now_s - last_land_command_s_ >= retry_s_ ?
+           VehicleCommandRequest::Land : VehicleCommandRequest::None;
+  }
+  if (now_s - last_normal_command_s_ < retry_s_) {
+    return VehicleCommandRequest::None;
+  }
+  if (output.request_offboard) {
+    return VehicleCommandRequest::Offboard;
+  }
+  if (output.request_arm) {
+    return VehicleCommandRequest::Arm;
+  }
+  return VehicleCommandRequest::None;
+}
+
+void CommandRetryPolicy::mark_sent(
+  const VehicleCommandRequest request, const double now_s)
+{
+  if (request == VehicleCommandRequest::Land) {
+    last_land_command_s_ = now_s;
+  } else if (request != VehicleCommandRequest::None) {
+    last_normal_command_s_ = now_s;
+  }
+}
+
 MissionController::MissionController(MissionConfig config)
 : config_(std::move(config))
 {
@@ -272,8 +311,10 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
       }
       break;
     case MissionState::ObsApproach:
-      if (obs_guidance_is_fresh(telemetry) &&
-        telemetry.obs_forward_distance_m >
+      if (!obs_guidance_is_fresh(telemetry)) {
+        return fail(now_s, telemetry, "obstacle guidance became invalid or stale during approach");
+      }
+      if (telemetry.obs_forward_distance_m >
         std::max(0.0, config_.obs_cross_visual_servo_min_distance_m))
       {
         update_obs_approach_visual_target(telemetry);
@@ -290,6 +331,10 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
           dx * std::cos(home_heading_) + dy * std::sin(home_heading_);
         const double obs_plane_progress = std::max(
           0.0, obs_cross_distance_m_ - std::max(0.0, config_.obs_cross_clearance_m));
+      if (!obs_guidance_is_fresh(telemetry) && forward_progress < obs_plane_progress) {
+        return fail(
+          now_s, telemetry, "obstacle guidance became invalid or stale before gate crossing");
+      }
       if (obs_guidance_is_fresh(telemetry) &&
         telemetry.obs_forward_distance_m >
         std::max(0.0, config_.obs_cross_visual_servo_min_distance_m) &&
@@ -329,12 +374,12 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
       }
       break;
     case MissionState::Landing:
-      if (telemetry.landed) {
+      if (telemetry.landed && landed_is_fresh(telemetry)) {
         transition(MissionState::Complete, now_s);
       }
       break;
     case MissionState::AbortLanding:
-      if (telemetry.landed) {
+      if (telemetry.landed && landed_is_fresh(telemetry)) {
         transition(MissionState::Aborted, now_s);
       }
       break;
@@ -535,6 +580,12 @@ bool MissionController::obs_guidance_is_fresh(const Telemetry & telemetry) const
          std::isfinite(telemetry.obs_vertical_error_m) &&
          std::isfinite(telemetry.obs_forward_distance_m) &&
          telemetry.obs_forward_distance_m >= 0.0;
+}
+
+bool MissionController::landed_is_fresh(const Telemetry & telemetry) const
+{
+  return std::isfinite(telemetry.landed_age_s) && telemetry.landed_age_s >= 0.0 &&
+         telemetry.landed_age_s <= std::max(0.0, config_.landed_timeout_s);
 }
 
 bool MissionController::phase_timed_out(const double now_s) const

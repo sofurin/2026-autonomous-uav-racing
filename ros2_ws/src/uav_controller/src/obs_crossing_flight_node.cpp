@@ -78,8 +78,10 @@ public:
     config.alignment_hold_s = declare_parameter("alignment_hold_s", 2.0);
     config.planned_descent_rate_m_s = declare_parameter("planned_descent_rate_m_s", 0.15);
     config.land_handoff_height_m = declare_parameter("land_handoff_height_m", 0.10);
+    config.landed_timeout_s = declare_parameter("landed_timeout_s", 1.5);
     auto_start_ = declare_parameter("auto_start", false);
     command_retry_s_ = declare_parameter("command_retry_s", 1.0);
+    command_retry_policy_.set_retry_s(command_retry_s_);
     health_timeout_s_ = declare_parameter("health_timeout_s", 1.5);
     const auto local_position_topic = declare_parameter(
       "local_position_topic", std::string{"/fmu/out/vehicle_local_position_v1"});
@@ -157,6 +159,8 @@ public:
       land_detected_topic, input_qos,
       [this](const px4_msgs::msg::VehicleLandDetected::SharedPtr msg) {
         telemetry_.landed = msg->landed;
+        last_land_detected_rx_ = now();
+        land_detected_received_ = true;
       });
     obs_guidance_sub_ = create_subscription<geometry_msgs::msg::Vector3Stamped>(
       obs_guidance_topic, 10,
@@ -253,6 +257,9 @@ private:
     telemetry_.obs_guidance_age_s = obs_guidance_received_ ?
       (now() - last_obs_guidance_rx_).seconds() :
       std::numeric_limits<double>::infinity();
+    telemetry_.landed_age_s = land_detected_received_ ?
+      (now() - last_land_detected_rx_).seconds() :
+      std::numeric_limits<double>::infinity();
     if (!vehicle_status_received_ ||
       (now() - last_vehicle_status_rx_).seconds() > health_timeout_s_)
     {
@@ -286,22 +293,25 @@ private:
     }
 
     const double current_s = seconds_now();
-    if (current_s - last_command_s_ < command_retry_s_) {
-      return;
+    const auto request = command_retry_policy_.next_request(current_s, output);
+    switch (request) {
+      case VehicleCommandRequest::Land:
+        publish_vehicle_command(
+          px4_msgs::msg::VehicleCommand::VEHICLE_CMD_NAV_LAND, 0.0F, 0.0F);
+        break;
+      case VehicleCommandRequest::Offboard:
+        publish_vehicle_command(
+          px4_msgs::msg::VehicleCommand::VEHICLE_CMD_DO_SET_MODE, 1.0F, 6.0F);
+        break;
+      case VehicleCommandRequest::Arm:
+        publish_vehicle_command(
+          px4_msgs::msg::VehicleCommand::VEHICLE_CMD_COMPONENT_ARM_DISARM,
+          static_cast<float>(px4_msgs::msg::VehicleCommand::ARMING_ACTION_ARM), 0.0F);
+        break;
+      case VehicleCommandRequest::None:
+        return;
     }
-    if (output.request_offboard) {
-      publish_vehicle_command(
-        px4_msgs::msg::VehicleCommand::VEHICLE_CMD_DO_SET_MODE, 1.0F, 6.0F);
-      last_command_s_ = current_s;
-    } else if (output.request_arm) {
-      publish_vehicle_command(
-        px4_msgs::msg::VehicleCommand::VEHICLE_CMD_COMPONENT_ARM_DISARM,
-        static_cast<float>(px4_msgs::msg::VehicleCommand::ARMING_ACTION_ARM), 0.0F);
-      last_command_s_ = current_s;
-    } else if (output.request_land) {
-      publish_vehicle_command(px4_msgs::msg::VehicleCommand::VEHICLE_CMD_NAV_LAND, 0.0F, 0.0F);
-      last_command_s_ = current_s;
-    }
+    command_retry_policy_.mark_sent(request, current_s);
   }
 
   void publish_offboard_mode()
@@ -365,16 +375,18 @@ private:
   bool estimator_status_received_{false};
   bool vio_sanity_received_{false};
   bool obs_guidance_received_{false};
+  bool land_detected_received_{false};
   uint8_t target_system_{1};
   uint8_t target_component_{1};
   double command_retry_s_{1.0};
   double health_timeout_s_{1.5};
-  double last_command_s_{-std::numeric_limits<double>::infinity()};
+  CommandRetryPolicy command_retry_policy_{1.0};
   rclcpp::Time last_position_rx_{0, 0, RCL_ROS_TIME};
   rclcpp::Time last_vehicle_status_rx_{0, 0, RCL_ROS_TIME};
   rclcpp::Time last_estimator_status_rx_{0, 0, RCL_ROS_TIME};
   rclcpp::Time last_vio_sanity_rx_{0, 0, RCL_ROS_TIME};
   rclcpp::Time last_obs_guidance_rx_{0, 0, RCL_ROS_TIME};
+  rclcpp::Time last_land_detected_rx_{0, 0, RCL_ROS_TIME};
 
   rclcpp::Subscription<px4_msgs::msg::VehicleLocalPosition>::SharedPtr local_position_sub_;
   rclcpp::Subscription<px4_msgs::msg::VehicleStatus>::SharedPtr vehicle_status_sub_;

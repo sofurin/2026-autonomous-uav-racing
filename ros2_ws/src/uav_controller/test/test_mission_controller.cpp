@@ -10,6 +10,8 @@ using uav_controller::MissionConfig;
 using uav_controller::MissionController;
 using uav_controller::MissionState;
 using uav_controller::Telemetry;
+using uav_controller::CommandRetryPolicy;
+using uav_controller::VehicleCommandRequest;
 
 Telemetry valid_telemetry()
 {
@@ -17,6 +19,7 @@ Telemetry valid_telemetry()
   telemetry.position_valid = true;
   telemetry.position_age_s = 0.0;
   telemetry.landed = true;
+  telemetry.landed_age_s = 0.0;
   telemetry.heading = 0.0;
   telemetry.preflight_checks_pass = true;
   telemetry.vio_sanity_ok = true;
@@ -1194,6 +1197,215 @@ TEST(MissionController, ObsCrossFreezesCenterlineInsideVisualServoCutoff)
   EXPECT_NEAR(frozen.target_x, crossing.target_x, 1e-6);
   EXPECT_NEAR(frozen.target_y, crossing.target_y, 1e-6);
   EXPECT_NEAR(frozen.target_z, crossing.target_z, 1e-6);
+}
+
+TEST(MissionController, ObsApproachStaleGuidanceRequestsImmediateLanding)
+{
+  MissionConfig config{};
+  config.allow_mission_start = true;
+  config.allow_arming_command = true;
+  config.warmup_duration_s = 0.0;
+  config.hover_duration_s = 0.0;
+  config.enable_obs_alignment = true;
+  config.enable_obs_crossing = true;
+  config.preflight_stable_s = 0.0;
+  config.alignment_hold_s = 1.0;
+  config.obs_guidance_timeout_s = 0.5;
+  config.obs_approach_standoff_m = 1.0;
+  MissionController mission{config};
+  auto telemetry = valid_telemetry();
+
+  advance_obs_alignment_to_align(mission, telemetry);
+  telemetry.obs_guidance_valid = true;
+  telemetry.obs_guidance_age_s = 0.0;
+  telemetry.obs_forward_distance_m = 1.8;
+  telemetry.obs_centered = true;
+  mission.update(0.6, telemetry);
+  mission.update(1.7, telemetry);
+  ASSERT_EQ(mission.state(), MissionState::ObsApproach);
+
+  telemetry.obs_guidance_age_s = 0.6;
+  const auto output = mission.update(1.8, telemetry);
+
+  EXPECT_EQ(mission.state(), MissionState::AbortLanding);
+  EXPECT_TRUE(output.request_land);
+  EXPECT_FALSE(output.publish_setpoint);
+}
+
+TEST(MissionController, ObsCrossStaleGuidanceBeforeGatePlaneRequestsImmediateLanding)
+{
+  MissionConfig config{};
+  config.allow_mission_start = true;
+  config.allow_arming_command = true;
+  config.warmup_duration_s = 0.0;
+  config.hover_duration_s = 0.0;
+  config.enable_obs_alignment = true;
+  config.enable_obs_crossing = true;
+  config.preflight_stable_s = 0.0;
+  config.alignment_hold_s = 1.0;
+  config.obs_guidance_timeout_s = 0.5;
+  config.obs_cross_clearance_m = 0.5;
+  MissionController mission{config};
+  auto telemetry = valid_telemetry();
+
+  advance_obs_alignment_to_align(mission, telemetry);
+  telemetry.obs_guidance_valid = true;
+  telemetry.obs_guidance_age_s = 0.0;
+  telemetry.obs_forward_distance_m = 1.0;
+  telemetry.obs_centered = true;
+  mission.update(0.6, telemetry);
+  const auto crossing = mission.update(1.7, telemetry);
+  ASSERT_EQ(mission.state(), MissionState::ObsCross);
+
+  telemetry.x = 0.4;
+  telemetry.obs_guidance_age_s = 0.6;
+  const auto output = mission.update(1.8, telemetry);
+
+  EXPECT_EQ(mission.state(), MissionState::AbortLanding);
+  EXPECT_TRUE(output.request_land);
+  EXPECT_FALSE(output.publish_setpoint);
+  EXPECT_TRUE(crossing.publish_setpoint);
+}
+
+TEST(MissionController, ObsCrossStaleGuidanceAfterGatePlaneCompletesFrozenClearance)
+{
+  MissionConfig config{};
+  config.allow_mission_start = true;
+  config.allow_arming_command = true;
+  config.warmup_duration_s = 0.0;
+  config.hover_duration_s = 0.0;
+  config.enable_obs_alignment = true;
+  config.enable_obs_crossing = true;
+  config.preflight_stable_s = 0.0;
+  config.alignment_hold_s = 1.0;
+  config.obs_guidance_timeout_s = 0.5;
+  config.obs_cross_clearance_m = 0.5;
+  config.obs_cross_tolerance_m = 0.1;
+  MissionController mission{config};
+  auto telemetry = valid_telemetry();
+
+  advance_obs_alignment_to_align(mission, telemetry);
+  telemetry.obs_guidance_valid = true;
+  telemetry.obs_guidance_age_s = 0.0;
+  telemetry.obs_forward_distance_m = 1.0;
+  telemetry.obs_centered = true;
+  mission.update(0.6, telemetry);
+  const auto crossing = mission.update(1.7, telemetry);
+  ASSERT_EQ(mission.state(), MissionState::ObsCross);
+
+  telemetry.x = 1.05;
+  telemetry.obs_guidance_age_s = 0.6;
+  telemetry.obs_horizontal_error_m = 0.2;
+  telemetry.obs_vertical_error_m = -0.08;
+  auto output = mission.update(1.8, telemetry);
+
+  EXPECT_EQ(mission.state(), MissionState::ObsCross);
+  EXPECT_TRUE(output.publish_setpoint);
+  EXPECT_FALSE(output.request_land);
+  EXPECT_NEAR(output.target_x, crossing.target_x, 1e-6);
+  EXPECT_NEAR(output.target_y, crossing.target_y, 1e-6);
+  EXPECT_NEAR(output.target_z, crossing.target_z, 1e-6);
+
+  telemetry.x = 1.4;
+  output = mission.update(1.9, telemetry);
+  EXPECT_EQ(mission.state(), MissionState::SoftDescent);
+  EXPECT_TRUE(output.publish_setpoint);
+  EXPECT_FALSE(output.request_land);
+}
+
+TEST(MissionController, StaleLandedTelemetryCannotCompleteLanding)
+{
+  MissionConfig config{};
+  config.allow_mission_start = true;
+  config.allow_arming_command = true;
+  config.warmup_duration_s = 0.0;
+  config.hover_duration_s = 0.0;
+  config.forward_distance_m = 0.0;
+  config.takeoff_altitude_m = 0.5;
+  config.land_handoff_height_m = 0.1;
+  config.landed_timeout_s = 0.5;
+  MissionController mission{config};
+  auto telemetry = valid_telemetry();
+
+  ASSERT_TRUE(mission.start(0.0));
+  mission.update(0.0, telemetry);
+  mission.update(0.1, telemetry);
+  telemetry.offboard = true;
+  mission.update(0.2, telemetry);
+  telemetry.armed = true;
+  telemetry.landed = false;
+  mission.update(0.3, telemetry);
+  telemetry.z = -0.5;
+  mission.update(0.4, telemetry);
+  mission.update(0.5, telemetry);
+  telemetry.z = -0.1;
+  mission.update(4.0, telemetry);
+  ASSERT_EQ(mission.state(), MissionState::Landing);
+
+  telemetry.landed = true;
+  telemetry.landed_age_s = 0.6;
+  auto output = mission.update(4.1, telemetry);
+  EXPECT_EQ(mission.state(), MissionState::Landing);
+  EXPECT_TRUE(output.request_land);
+
+  telemetry.landed_age_s = 0.0;
+  output = mission.update(4.2, telemetry);
+  EXPECT_EQ(mission.state(), MissionState::Complete);
+  EXPECT_FALSE(output.request_land);
+}
+
+TEST(MissionController, StaleLandedTelemetryCannotFinishAbortLanding)
+{
+  MissionConfig config{};
+  config.allow_mission_start = true;
+  config.allow_arming_command = true;
+  config.warmup_duration_s = 0.0;
+  config.landed_timeout_s = 0.5;
+  MissionController mission{config};
+  auto telemetry = valid_telemetry();
+
+  ASSERT_TRUE(mission.start(0.0));
+  mission.update(0.0, telemetry);
+  mission.update(0.1, telemetry);
+  telemetry.offboard = true;
+  mission.update(0.2, telemetry);
+  telemetry.armed = true;
+  telemetry.landed = false;
+  mission.update(0.3, telemetry);
+  mission.abort(0.4, telemetry);
+  ASSERT_EQ(mission.state(), MissionState::AbortLanding);
+
+  telemetry.landed = true;
+  telemetry.armed = false;
+  telemetry.landed_age_s = 0.6;
+  auto output = mission.update(0.5, telemetry);
+  EXPECT_EQ(mission.state(), MissionState::AbortLanding);
+  EXPECT_TRUE(output.request_land);
+
+  telemetry.landed_age_s = 0.0;
+  output = mission.update(0.6, telemetry);
+  EXPECT_EQ(mission.state(), MissionState::Aborted);
+  EXPECT_FALSE(output.request_land);
+}
+
+TEST(CommandRetryPolicy, LandHasPriorityAndAnIndependentRetryClock)
+{
+  CommandRetryPolicy policy{1.0};
+  uav_controller::MissionOutput output{};
+  output.request_offboard = true;
+  output.request_arm = true;
+  output.request_land = true;
+
+  EXPECT_EQ(policy.next_request(0.0, output), VehicleCommandRequest::Land);
+  policy.mark_sent(VehicleCommandRequest::Land, 0.0);
+
+  output.request_land = false;
+  EXPECT_EQ(policy.next_request(0.1, output), VehicleCommandRequest::Offboard);
+  policy.mark_sent(VehicleCommandRequest::Offboard, 0.1);
+
+  output.request_land = true;
+  EXPECT_EQ(policy.next_request(0.2, output), VehicleCommandRequest::None);
+  EXPECT_EQ(policy.next_request(1.0, output), VehicleCommandRequest::Land);
 }
 
 TEST(MissionController, HoverWaitsForHealthyGroundStateBeforeCapturingHome)

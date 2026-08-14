@@ -1,5 +1,6 @@
 #pragma once
 
+#include <limits>
 #include <string>
 
 namespace uav_controller
@@ -66,6 +67,7 @@ struct MissionConfig
   double alignment_hold_s{2.0};
   double planned_descent_rate_m_s{0.15};
   double land_handoff_height_m{0.10};
+  double landed_timeout_s{1.5};
 };
 
 struct Telemetry
@@ -74,6 +76,7 @@ struct Telemetry
   bool armed{false};
   bool offboard{false};
   bool landed{true};
+  double landed_age_s{std::numeric_limits<double>::infinity()};
   bool preflight_checks_pass{false};
   bool failsafe{false};
   bool vio_sanity_ok{false};
@@ -109,6 +112,29 @@ struct MissionOutput
   double target_yaw{0.0};
 };
 
+enum class VehicleCommandRequest
+{
+  None,
+  Offboard,
+  Arm,
+  Land,
+};
+
+class CommandRetryPolicy
+{
+public:
+  explicit CommandRetryPolicy(double retry_s);
+
+  void set_retry_s(double retry_s);
+  VehicleCommandRequest next_request(double now_s, const MissionOutput & output) const;
+  void mark_sent(VehicleCommandRequest request, double now_s);
+
+private:
+  double retry_s_{1.0};
+  double last_normal_command_s_{-std::numeric_limits<double>::infinity()};
+  double last_land_command_s_{-std::numeric_limits<double>::infinity()};
+};
+
 class MissionController
 {
 public:
@@ -132,6 +158,7 @@ private:
   void update_obs_approach_visual_target(const Telemetry & telemetry);
   bool flight_boundary_exceeded(const Telemetry & telemetry) const;
   bool obs_guidance_is_fresh(const Telemetry & telemetry) const;
+  bool landed_is_fresh(const Telemetry & telemetry) const;
   bool phase_timed_out(double now_s) const;
   bool state_requires_offboard() const;
   bool state_requires_armed() const;
