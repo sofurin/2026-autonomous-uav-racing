@@ -1,0 +1,24 @@
+schema_version: 1
+capture_date: "2026-08-14"
+source:
+  host: nuc-13
+  workspace: /home/zjutdeus/docker_ws/uav
+  authority: live_nuc
+capture:
+  regular_file_count: 1057
+  transport_archive:
+    sha256: 9c2c47bcc24793ade411ecbc6e9cc29a3c1fcdfb4c94e3ac76e97a1d20267747
+    bytes: 458301440
+  file_manifest:
+    path: source-files.sha256
+    sha256: 4abaf2c66d414c8017f704d9d65e19603f164beeb43f141ce9b8bbc298862de8
+  stat_manifest:
+    path: source-files.stat.tsv
+    sha256: 668b9e76ed4bcaea1714394d0d615d48e29c00a4f7114d42b3c10b86442afa15
+local_recovery_archive:
+  path_hint: /home/lenovo/uav/nuc-baseline-archives/20260814/nuc-live-20260814-source.tar.gz
+  sha256: 09770eee37692ed753dbe2374e4755dd2d89c1b857de04a52ac50cb18e17bd87
+  bytes: 171288388
+git_policy:
+  full_snapshot_committed: false
+  reason: upstream datasets and recovery-only material are excluded from Git

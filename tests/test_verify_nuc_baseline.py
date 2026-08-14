@@ -1,0 +1,90 @@
+from __future__ import annotations
+
+import hashlib
+from pathlib import Path
+import subprocess
+import sys
+
+
+REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
+VERIFIER = REPOSITORY_ROOT / "scripts" / "verify_nuc_baseline.py"
+
+
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    digest.update(path.read_bytes())
+    return digest.hexdigest()
+
+
+def _write_manifest(root: Path, manifest: Path) -> None:
+    entries = []
+    for path in sorted(item for item in root.rglob("*") if item.is_file()):
+        relative_path = path.relative_to(root).as_posix()
+        entries.append(f"{_sha256(path)}  {relative_path}\n")
+    manifest.write_text("".join(entries), encoding="utf-8")
+
+
+def _run_verifier(root: Path, manifest: Path) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [
+            sys.executable,
+            str(VERIFIER),
+            "--root",
+            str(root),
+            "--manifest",
+            str(manifest),
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+
+
+def test_verifier_accepts_an_exact_snapshot(tmp_path: Path) -> None:
+    snapshot = tmp_path / "snapshot"
+    snapshot.mkdir()
+    (snapshot / "flight config.yaml").write_text("armed: false\n", encoding="utf-8")
+    nested = snapshot / "src"
+    nested.mkdir()
+    (nested / "controller.cpp").write_bytes(b"controller\x00source\n")
+    manifest = tmp_path / "source-files.sha256"
+    _write_manifest(snapshot, manifest)
+
+    result = _run_verifier(snapshot, manifest)
+
+    assert result.returncode == 0, result.stderr
+    assert "verified 2 files" in result.stdout
+
+
+def test_verifier_reports_modified_missing_and_unexpected_files(tmp_path: Path) -> None:
+    snapshot = tmp_path / "snapshot"
+    snapshot.mkdir()
+    modified = snapshot / "modified.txt"
+    missing = snapshot / "missing.txt"
+    modified.write_text("before\n", encoding="utf-8")
+    missing.write_text("present\n", encoding="utf-8")
+    manifest = tmp_path / "source-files.sha256"
+    _write_manifest(snapshot, manifest)
+
+    modified.write_text("after\n", encoding="utf-8")
+    missing.unlink()
+    (snapshot / "unexpected.txt").write_text("extra\n", encoding="utf-8")
+
+    result = _run_verifier(snapshot, manifest)
+
+    assert result.returncode == 1
+    assert "modified: modified.txt" in result.stderr
+    assert "missing: missing.txt" in result.stderr
+    assert "unexpected: unexpected.txt" in result.stderr
+
+
+def test_verifier_rejects_paths_outside_the_snapshot(tmp_path: Path) -> None:
+    snapshot = tmp_path / "snapshot"
+    snapshot.mkdir()
+    manifest = tmp_path / "source-files.sha256"
+    manifest.write_text(f"{'0' * 64}  ../escape.txt\n", encoding="utf-8")
+
+    result = _run_verifier(snapshot, manifest)
+
+    assert result.returncode == 2
+    assert "unsafe manifest path" in result.stderr

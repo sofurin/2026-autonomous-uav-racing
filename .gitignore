@@ -41,3 +41,7 @@ docker/calibration/.sources/
 /test_results/
 /output/
 /.pytest_cache/
+
+# Full NUC captures are retained in the local recovery archive. Git stores
+# their manifests and provenance only; product sources are imported separately.
+/nuc_baseline/*/source/
