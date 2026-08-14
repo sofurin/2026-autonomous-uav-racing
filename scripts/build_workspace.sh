@@ -1,17 +1,16 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-profile=nuc
 run_tests=false
 stage_root="${UAV_BUILD_STAGE:-}"
 
 usage() {
   cat <<'EOF'
-Usage: scripts/build_workspace.sh [--test] [--profile nuc|donor] [--stage PATH]
+Usage: scripts/build_workspace.sh [--test] [--stage PATH]
 
-The default NUC profile builds only the NUC-authoritative uav_*, OpenVINS and
-vendored PX4 ROS 2 dependency closure. Every invocation uses an empty isolated
-build/install/log stage unless --stage or UAV_BUILD_STAGE is supplied.
+Build the NUC-authoritative uav_*, OpenVINS and vendored PX4 ROS 2 dependency
+closure from the repository's src/ directory. Every invocation uses an empty
+isolated build/install/log stage unless --stage or UAV_BUILD_STAGE is supplied.
 EOF
 }
 
@@ -20,14 +19,6 @@ while (($# > 0)); do
     --test)
       run_tests=true
       shift
-      ;;
-    --profile)
-      (($# >= 2)) || {
-        printf '%s\n' '--profile requires a value' >&2
-        exit 2
-      }
-      profile="$2"
-      shift 2
       ;;
     --stage)
       (($# >= 2)) || {
@@ -51,50 +42,38 @@ done
 
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 repository_root="$(cd -- "$script_dir/.." && pwd)"
-workspace="${ROS2_WORKSPACE:-$repository_root/ros2_ws}"
+source_root="${ROS2_SOURCE_ROOT:-$repository_root/src}"
 ros_setup="${ROS_SETUP:-/opt/ros/humble/setup.bash}"
 
-case "$profile" in
-  nuc)
-    package_selection=(--packages-up-to uav_bringup)
-    expected_packages=(
-      px4_msgs
-      px4_ros2_cpp
-      ov_core
-      ov_init
-      ov_msckf
-      uav_perception
-      uav_controller
-      uav_bringup
-    )
-    ;;
-  donor)
-    package_selection=(--packages-up-to racing_bringup racing_simulation)
-    expected_packages=(racing_bringup racing_simulation)
-    ;;
-  *)
-    printf 'Unknown build profile: %s\n' "$profile" >&2
-    exit 2
-    ;;
-esac
+package_selection=(--packages-up-to uav_bringup)
+expected_packages=(
+  px4_msgs
+  px4_ros2_cpp
+  ov_core
+  ov_init
+  ov_msckf
+  uav_perception
+  uav_controller
+  uav_bringup
+)
 
 [[ -f "$ros_setup" ]] || {
   printf 'Required ROS underlay does not exist: %s\n' "$ros_setup" >&2
   exit 2
 }
-[[ -d "$workspace/src" ]] || {
-  printf 'ROS 2 workspace source directory does not exist: %s/src\n' "$workspace" >&2
+[[ -d "$source_root" ]] || {
+  printf 'ROS 2 source directory does not exist: %s\n' "$source_root" >&2
   exit 2
 }
 
 if [[ -z "$stage_root" ]]; then
   temporary_parent="${TMPDIR:-/tmp}/uav-racing-builds"
   mkdir -p -- "$temporary_parent"
-  stage_root="$(mktemp -d --tmpdir="$temporary_parent" "$profile.XXXXXXXX")"
+  stage_root="$(mktemp -d --tmpdir="$temporary_parent" nuc.XXXXXXXX)"
 else
   stage_root="$(realpath -m -- "$stage_root")"
   case "$stage_root/" in
-    "$workspace/src/"*)
+    "$source_root/"*)
       printf 'Build stage must not be inside the source tree: %s\n' "$stage_root" >&2
       exit 2
       ;;
@@ -107,13 +86,11 @@ else
   mkdir -p -- "$stage_root"
 fi
 
-if [[ "$profile" == nuc ]]; then
-  python3 "$repository_root/scripts/verify_nuc_baseline.py" \
-    --root "$repository_root" \
-    --manifest \
-      "$repository_root/nuc_baseline/20260814/metadata/flight-baseline.sha256" \
-    --allow-unexpected
-fi
+python3 "$repository_root/scripts/verify_nuc_baseline.py" \
+  --root "$repository_root" \
+  --manifest \
+    "$repository_root/nuc_baseline/20260814/metadata/flight-baseline.sha256" \
+  --allow-unexpected
 
 # A caller may already have sourced the legacy NUC install. Remove every common
 # overlay variable before sourcing the sole allowed build underlay.
@@ -134,10 +111,9 @@ fi
 mkdir -p -- "$stage_root/build" "$stage_root/install" "$stage_root/log"
 colcon --log-base "$stage_root/log" build \
   --executor sequential \
-  --base-paths "$workspace/src" \
+  --base-paths "$source_root" \
   --build-base "$stage_root/build" \
   --install-base "$stage_root/install" \
-  --symlink-install \
   "${package_selection[@]}" \
   --cmake-args "-DBUILD_TESTING=$cmake_testing"
 
@@ -162,9 +138,8 @@ for package in "${expected_packages[@]}"; do
   esac
 done
 
-if [[ "$profile" == nuc ]] &&
-  find "$stage_root/install" -type f -name gate_crossing_flight_node \
-    -print -quit | grep -q .; then
+if find "$stage_root/install" -type f -name gate_crossing_flight_node \
+  -print -quit | grep -q .; then
   printf '%s\n' \
     'Stale gate_crossing_flight_node appeared without matching active source.' >&2
   exit 1
@@ -182,5 +157,5 @@ if [[ "$run_tests" == true ]]; then
     --verbose
 fi
 
-printf 'Build profile: %s\n' "$profile"
+printf 'Source root: %s\n' "$source_root"
 printf 'Isolated install: %s/install/setup.bash\n' "$stage_root"

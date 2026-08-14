@@ -33,7 +33,7 @@ SHA-256 manifest.
 
 - This repository remains the single team product repository, but its active
   flight baseline follows the NUC package names and runtime structure.
-- `ros2_ws/src/uav_bringup/hardware.launch.py` is the only current hardware
+- `src/uav_bringup/launch/hardware.launch.py` is the only current hardware
   composition entry point. The preserved launch, D435/OpenVINS configuration,
   bridge and waypoint controller files cannot be edited during repository
   normalization.
@@ -46,9 +46,9 @@ SHA-256 manifest.
 - The default build profile selects only the dependency closure ending at
   `uav_bringup`, uses a fresh build/install/log stage and removes inherited ROS
   overlays before building.
-- `racing_*` remains available as donor and simulation code. It is excluded
-  from the NUC default build and cannot own `/fmu/in/*` in a hardware launch.
-  Features move from it only through explicit tests and reviewed commits.
+- The former `racing_*` donor and `legacy/` trees are archived at
+  `archive/racing-donor-20260814`, in Git history and in the external recovery
+  archive. They are not an active build profile or deployment input.
 - Old `build/`, `install/` and `log/` trees are never migration inputs. A clean
   install must not contain an executable without matching active source.
 - The live NUC `/home/zjutdeus/docker_ws/uav` remains an untouched rollback
@@ -74,12 +74,12 @@ Rejected because the NUC parent repository contained broken gitlinks while the
 nested working trees held independent and, for OpenVINS, modified state. A
 submodule update could overwrite the only complete live source.
 
-### Delete the local `racing_*` generation
+### Delete the local `racing_*` generation without an archive
 
-Rejected for now because its simulation assets, safety tests and historical
-single-gate implementation remain useful donor material. Keeping it outside
-the default flight profile preserves functionality without granting runtime
-ownership.
+Rejected because its simulation assets, safety tests and historical
+single-gate implementation remain useful evidence. The later minimal-layout
+change removed it only after creating an annotated archive tag and retaining
+the complete external recovery archive.
 
 ## Consequences
 

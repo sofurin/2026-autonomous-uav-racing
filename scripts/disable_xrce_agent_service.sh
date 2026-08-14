@@ -30,4 +30,4 @@ if systemctl is-active --quiet racing-xrce-agent.service; then
 fi
 
 printf 'Legacy XRCE Agent boot service is disabled and stopped.\n'
-printf 'Start DDS through racing_bringup/low_hover.launch.py.\n'
+printf 'Start DDS through uav_bringup/hardware.launch.py.\n'

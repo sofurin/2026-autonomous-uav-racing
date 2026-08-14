@@ -10,8 +10,7 @@ ARG RACING_UID=1000
 ARG RACING_GID=1000
 ARG BUILD_JOBS=1
 ENV DEBIAN_FRONTEND=noninteractive \
-    ROS_DISTRO=humble \
-    PX4_AUTOPILOT_DIR=/opt/upstream/PX4-Autopilot
+    ROS_DISTRO=humble
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
       build-essential \
@@ -54,9 +53,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY dependencies.repos /tmp/dependencies.repos
 RUN mkdir -p /opt/upstream \
     && vcs import /opt/upstream < /tmp/dependencies.repos \
-    && git -C /opt/upstream/PX4-Autopilot submodule update --init --recursive \
     && git -C /opt/upstream/Micro-XRCE-DDS-Agent submodule update --init --recursive \
-    && test "$(git -C /opt/upstream/PX4-Autopilot rev-parse HEAD)" = "d6f12ad1c4f70ad3230afd7d86e971421e02fef4" \
     && test "$(git -C /opt/upstream/Micro-XRCE-DDS-Agent rev-parse HEAD)" = "155cfaaf8b7abac2e85d4a62d3649b09ace0be55"
 
 RUN cmake \
@@ -83,21 +80,6 @@ WORKDIR /workspace/project
 USER racing
 ENTRYPOINT ["/usr/local/bin/racing-entrypoint"]
 CMD ["bash"]
-
-
-FROM base AS simulation
-
-USER racing
-ENV DEBIAN_FRONTEND=noninteractive
-
-# PX4's official Ubuntu setup installs the matching Gazebo simulation toolchain.
-RUN /opt/upstream/PX4-Autopilot/Tools/setup/ubuntu.sh --no-nuttx \
-    && sudo rm -rf /var/lib/apt/lists/*
-
-COPY --chown=racing:racing --chmod=0755 ros2_ws/src/racing_simulation/scripts/install_team_racer_px4.sh /tmp/team-racer/scripts/install_team_racer_px4.sh
-COPY --chown=racing:racing ros2_ws/src/racing_simulation/models/team_racer/config/4022_gz_team_racer /tmp/team-racer/models/team_racer/config/4022_gz_team_racer
-RUN /tmp/team-racer/scripts/install_team_racer_px4.sh --px4-dir /opt/upstream/PX4-Autopilot \
-    && rm -rf /tmp/team-racer
 
 
 FROM base AS nuc

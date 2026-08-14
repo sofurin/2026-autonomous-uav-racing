@@ -3,8 +3,8 @@ set -eo pipefail
 
 repo_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
 source /opt/ros/humble/setup.bash
-if [[ -f "${repo_root}/ros2_ws/install/setup.bash" ]]; then
-  source "${repo_root}/ros2_ws/install/setup.bash"
+if [[ -f "${repo_root}/install/setup.bash" ]]; then
+  source "${repo_root}/install/setup.bash"
 fi
 if [[ -z "${ROS_DOMAIN_ID:-}" ]]; then
   export ROS_DOMAIN_ID=0

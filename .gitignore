@@ -1,10 +1,9 @@
-# ROS 2 / colcon
-build/
-install/
-log/
+# ROS 2 / colcon (the active workspace is the repository root)
+/build/
+/install/
+/log/
 
-# PX4 build and logs
-PX4-Autopilot/build/
+# PX4 logs
 *.ulg
 
 # ROS bags and captured media

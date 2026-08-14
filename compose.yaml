@@ -4,7 +4,6 @@ x-racing-common: &racing-common
   working_dir: /workspace/project
   environment:
     ROS_DOMAIN_ID: ${ROS_DOMAIN_ID:-0}
-    PX4_AUTOPILOT_DIR: /opt/upstream/PX4-Autopilot
   volumes:
     - ./:/workspace/project
   stdin_open: true
@@ -12,26 +11,6 @@ x-racing-common: &racing-common
   command: ["sleep", "infinity"]
 
 services:
-  simulation:
-    <<: *racing-common
-    profiles: ["simulation"]
-    image: uav-racing-simulation:humble
-    build:
-      context: .
-      dockerfile: docker/Dockerfile
-      target: simulation
-      args:
-        RACING_UID: ${RACING_UID:-1000}
-        RACING_GID: ${RACING_GID:-1000}
-    environment:
-      ROS_DOMAIN_ID: ${ROS_DOMAIN_ID:-0}
-      PX4_AUTOPILOT_DIR: /opt/upstream/PX4-Autopilot
-      DISPLAY: ${DISPLAY:-:0}
-      QT_X11_NO_MITSHM: "1"
-    volumes:
-      - ./:/workspace/project
-      - /tmp/.X11-unix:/tmp/.X11-unix:rw
-
   nuc:
     <<: *racing-common
     profiles: ["nuc"]
@@ -46,11 +25,6 @@ services:
     privileged: true
     environment:
       ROS_DOMAIN_ID: ${ROS_DOMAIN_ID:-0}
-      PX4_AUTOPILOT_DIR: /opt/upstream/PX4-Autopilot
-      PX4_XRCE_TRANSPORT: ${PX4_XRCE_TRANSPORT:-serial}
-      PX4_XRCE_UDP_PORT: ${PX4_XRCE_UDP_PORT:-8888}
-      PX4_SERIAL_DEVICE: ${PX4_SERIAL_DEVICE:-}
-      PX4_SERIAL_BAUD: ${PX4_SERIAL_BAUD:-921600}
     volumes:
       - ./:/workspace/project
       - /dev:/dev

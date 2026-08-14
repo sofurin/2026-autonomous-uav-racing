@@ -116,17 +116,37 @@ def test_verifier_can_check_a_protected_subset(tmp_path: Path) -> None:
     assert "modified: flight.yaml" in result.stderr
 
 
-def test_imported_flight_and_legacy_baselines_are_unchanged() -> None:
+def test_active_flight_baseline_is_unchanged_after_root_src_move() -> None:
     metadata = REPOSITORY_ROOT / "nuc_baseline" / "20260814" / "metadata"
 
-    for manifest_name, expected_count in (
-        ("flight-baseline.sha256", 28),
-        ("legacy-baseline.sha256", 126),
-    ):
-        result = _run_verifier(
-            REPOSITORY_ROOT,
-            metadata / manifest_name,
-            "--allow-unexpected",
-        )
-        assert result.returncode == 0, result.stderr
-        assert f"verified {expected_count} files" in result.stdout
+    result = _run_verifier(
+        REPOSITORY_ROOT,
+        metadata / "flight-baseline.sha256",
+        "--allow-unexpected",
+    )
+    assert result.returncode == 0, result.stderr
+    assert "verified 28 files" in result.stdout
+
+
+def test_root_manifest_preserves_import_manifest_hashes() -> None:
+    metadata = REPOSITORY_ROOT / "nuc_baseline" / "20260814" / "metadata"
+
+    def entries(name: str) -> dict[str, str]:
+        return {
+            path: digest
+            for digest, path in (
+                line.split("  ", 1)
+                for line in (metadata / name).read_text(encoding="utf-8").splitlines()
+            )
+        }
+
+    imported = entries("flight-baseline-import.sha256")
+    active = entries("flight-baseline.sha256")
+    remapped = {
+        (path.removeprefix("ros2_ws/") if path.startswith("ros2_ws/src/") else path): digest
+        for path, digest in imported.items()
+    }
+
+    assert len(imported) == len(active) == 28
+    assert active == remapped
+    assert len((metadata / "legacy-baseline.sha256").read_text().splitlines()) == 126

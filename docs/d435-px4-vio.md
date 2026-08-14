@@ -1,44 +1,18 @@
 # D435 and PX4 IMU VIO
 
-The D435 supplies synchronized stereo infrared images and depth. It does not
-contain an IMU, so `racing_camera/px4_imu_bridge` converts the PX4 1.17
-`SensorCombined` stream from body FRD to ROS body FLU and publishes
-`sensor_msgs/Imu` on `/px4/imu`. This implementation preserves the verified
-legacy bridge contract; canonical hardware acceptance is tracked separately.
+The active NUC stack uses `uav_controller/imu_bridge` to convert PX4 1.17
+`SensorCombined` data from body FRD to ROS body FLU on `/px4/imu`. The D435
+provides the stereo infrared images consumed by the byte-preserved OpenVINS
+configuration under `src/open_vins/config/d435/`.
 
-The bridge rejects:
-
-- invalid or non-finite measurements;
-- clipped accelerometer or gyroscope samples;
-- accelerometer/gyroscope skew above 2 ms;
-- PX4/ROS clock offset above 100 ms.
-
-## Safe input-only check
-
-Keep the vehicle disarmed. This command starts the D435 and IMU conversion but
-does not start OpenVINS or publish any PX4 input:
-
-```bash
-ros2 launch racing_camera d435_vio.launch.py start_openvins:=false
-```
-
-The expected rates on the verified NUC are approximately 30 Hz for each
-infrared image and 100 Hz for `/px4/imu`. The verified image topics are
+The expected image topics are
 `/camera/realsense2_camera/infra1/image_rect_raw` and
-`/camera/realsense2_camera/infra2/image_rect_raw`.
+`/camera/realsense2_camera/infra2/image_rect_raw`; the measured NUC baseline
+was approximately 30 Hz for each image and 100 Hz for `/px4/imu`.
 
-## Calibrated OpenVINS start
-
-After Kalibr produces reviewed IMU noise, stereo intrinsic/extrinsic,
-IMU-camera transform, and time-offset files:
-
-```bash
-ros2 launch racing_camera d435_vio.launch.py \
-  start_openvins:=true \
-  calibration_approved:=true \
-  openvins_config_path:=/absolute/path/estimator_config.yaml
-```
-
-OpenVINS output must be checked for initialization, covariance, drift,
-coordinate frame, latency, and reset behavior before any estimator input is
-sent to PX4. This launch file intentionally does not publish `/fmu/in/*`.
+The only active combined launch is `uav_bringup/hardware.launch.py`. It starts
+the camera, OpenVINS and bridges together, so it is not an input-only
+calibration command. Keep the vehicle disarmed and use the dedicated scripts
+in `scripts/calibration/` for capture and review. Check initialization,
+covariance, drift, frames, latency and resets before allowing visual odometry
+to influence PX4.

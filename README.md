@@ -16,25 +16,22 @@
   XRCE-DDS、PX4 Offboard。
 - 两份保留 ULog 证明真实离地，但均在数秒内因外部视觉融合丢失进入
   failsafe；不能称为稳定悬停或任务成功。
-- 2026-08-11 的旧 Python 单方门链有历史穿门成功证据，已完整保存在
-  `legacy/nuc-20260811/`；当前 C++ `obs_crossing` 尚无真机穿门证据。
-- 原本地 `racing_*` 代码仅作为 donor、仿真和回归材料，不能替换 NUC
-  飞行纵链，也不能在硬件启动中与 `uav_controller` 同时发布 `/fmu/in/*`。
+- 2026-08-11 的旧 Python 单方门链有历史穿门成功证据；其完整内容保存在
+  `archive/racing-donor-20260814` 标签、Git 历史和外部恢复归档中，不属于
+  当前部署源码。当前 C++ `obs_crossing` 尚无真机穿门证据。
 
 ## 仓库结构
 
 ```text
-ros2_ws/src/
+src/
 ├── uav_bringup/                    # 当前唯一硬件编排入口
 ├── uav_controller/                 # IMU/VIO 桥接与飞行控制
 ├── uav_perception/                 # 当前单矩形障碍感知
 ├── open_vins/                      # NUC 修改版运行包与 D435 配置
 ├── px4_msgs/                       # NUC 精确版本 86d8239（vendored）
-├── px4-ros2-interface-lib/         # NUC 精确 px4_ros2_cpp 4a3370f
-└── racing_*/                       # donor/仿真，默认 NUC 构建不包含
+└── px4-ros2-interface-lib/         # NUC 精确 px4_ros2_cpp 4a3370f
 
-nuc_baseline/20260814/              # 完整实机源码、清单和只读审计元数据
-legacy/nuc-20260811/                # 历史成功单方门链
+nuc_baseline/20260814/              # 实机清单和只读审计元数据
 provenance/                         # 根仓配置和补丁来源
 docs/                               # 架构、规则映射、证据和验收边界
 ```
@@ -47,9 +44,10 @@ PX4 ROS 2 消息包和 OpenVINS 直接由本仓库唯一持有，禁止再 sourc
 
 ## 干净构建
 
-在 ROS 2 Humble 环境或本仓库容器内运行：
+在 NUC 上优先进入现有 `ros2_humble_main` 容器，再运行：
 
 ```bash
+./scripts/start_ros2_container.sh   # 在 NUC 宿主机执行
 ./scripts/build_workspace.sh
 ```
 
@@ -72,12 +70,6 @@ PX4 ROS 2 消息包和 OpenVINS 直接由本仓库唯一持有，禁止再 sourc
 
 ```bash
 ./scripts/build_workspace.sh --stage /absolute/path/to/empty-stage
-```
-
-donor/仿真代码使用显式 profile，绝不是 NUC 部署默认值：
-
-```bash
-./scripts/build_workspace.sh --profile donor --test
 ```
 
 仓库级工具测试单独运行：

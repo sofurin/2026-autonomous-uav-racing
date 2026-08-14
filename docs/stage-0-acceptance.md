@@ -167,8 +167,9 @@ ros2 launch uav_bringup hardware.launch.py \
 Do not infer or issue an arming/start command from this document. The designated
 operator must confirm the current service name, RC/manual-arm state, propeller
 safety, PX4 health, and abort path from the live graph before each attempt.
-The historical `racing_bringup/gate_alignment.launch.py` Python stack is retained
-only as a replay/reference baseline unless it is explicitly redeployed.
+The historical `racing_bringup/gate_alignment.launch.py` Python stack is
+retained only in `archive/racing-donor-20260814`, Git history and the external
+recovery archive. It is not part of the active deployment tree.
 
 Each attempt must start from a reset mission and tracker state. A run passes
 only when the aircraft takes off, finds and aligns to the fixed square gate,
@@ -199,9 +200,9 @@ the five retained bags and run records are the evidence.
 - [x] Captured `uav_*`, OpenVINS, and competition working trees imported into
       clean Git revisions, exported as verified bundles, and rebuilt from an
       empty prefix (2026-08-13 snapshot).
-- [x] Current repository candidate `7a86542` builds all six `racing_*` packages
-      on the NUC and passes 13 VIO contract plus 139 workspace tests from the
-      frozen runtime underlay.
+- [x] Historical donor candidate `7a86542` built all six `racing_*` packages
+      on the NUC and passed 13 VIO contract plus 139 workspace tests from the
+      frozen runtime underlay; this is archived evidence, not the active stack.
 - [ ] Frozen OpenVINS and `uav_controller` revisions are available through
       controlled remotes in the dependency manifests or replaced by reviewed
       in-repository migrations, and the complete NUC image builds from them.

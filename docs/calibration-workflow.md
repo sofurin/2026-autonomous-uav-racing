@@ -27,12 +27,14 @@ Inside `ros2_humble_main`:
 
 ```bash
 cd /root/docker_ws/2026-autonomous-uav-racing
-source /opt/ros/humble/setup.bash
-source ros2_ws/install/setup.bash
-ros2 launch racing_camera d435_vio.launch.py start_openvins:=false
+./scripts/build_workspace.sh --stage "$PWD/calibration-stage"
+source calibration-stage/install/setup.bash
+ros2 run uav_controller imu_bridge
 ```
 
-Keep the vehicle disarmed throughout calibration.
+Start the D435 driver separately with the verified infrared topic contract.
+Keep the vehicle disarmed throughout calibration; do not use the combined
+hardware launch for an input-only capture.
 
 ## 2. Record stationary IMU data
 
@@ -107,14 +109,9 @@ The image pins Kalibr and `allan_variance_ros` to reviewed commits.
 
 ## 6. Run Allan and Kalibr
 
-Prepare one host directory containing bags and YAML files:
-
-```bash
-cp ros2_ws/src/racing_camera/calibration/px4_imu_allan.yaml \
-  /home/zjutdeus/docker_ws/calibration-work/
-cp ros2_ws/src/racing_camera/calibration/aprilgrid_6x6_a0_88mm.yaml \
-  /home/zjutdeus/docker_ws/calibration-work/
-```
+Prepare one host directory containing bags plus reviewed Allan and Aprilgrid
+YAML inputs. The former donor templates are preserved in
+`archive/racing-donor-20260814`; they are not active deployment defaults.
 
 Run Allan first:
 

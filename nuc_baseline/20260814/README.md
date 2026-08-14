@@ -42,14 +42,11 @@ python3 scripts/verify_nuc_baseline.py \
   --manifest nuc_baseline/20260814/metadata/source-files.sha256
 ```
 
-Verify the protected active-flight subset and the complete legacy donor with:
+Verify the protected active-flight subset in the current root layout with:
 
 ```bash
 python3 scripts/verify_nuc_baseline.py --root . \
   --manifest nuc_baseline/20260814/metadata/flight-baseline.sha256 \
-  --allow-unexpected
-python3 scripts/verify_nuc_baseline.py --root . \
-  --manifest nuc_baseline/20260814/metadata/legacy-baseline.sha256 \
   --allow-unexpected
 ```
 
@@ -60,6 +57,14 @@ explicit flight-baseline review and cannot be merged as incidental refactoring.
 Both the effective nested OpenVINS configuration (`21 Hz`) and the differing
 tracked root provenance copy (`31 Hz`) are protected; runtime symlink evidence
 is recorded in `metadata/effective-runtime-paths.txt`.
+
+`flight-baseline-import.sha256` and `.paths` preserve the original imported
+`ros2_ws/src` path mapping as immutable historical evidence. The active
+manifest contains the same 28 hashes with the six NUC packages mapped to
+root `src/`. `legacy-baseline.sha256` remains evidence for the archived donor;
+verify it only against the pre-refactor tag or an extracted recovery archive.
+The external donor archive is recorded in `metadata/donor-archive.sha256` and
+the same tree remains available from tag `archive/racing-donor-20260814`.
 
 ## Migration guardrails
 

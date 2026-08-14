@@ -3,11 +3,10 @@ set -euo pipefail
 
 usage() {
   cat <<'EOF'
-Usage: scripts/environment.sh <simulation|nuc> [build|up|shell|down|config]
+Usage: scripts/environment.sh nuc [build|up|shell|down|config]
 
 Examples:
-  scripts/environment.sh simulation build
-  scripts/environment.sh simulation shell
+  scripts/environment.sh nuc build
   scripts/environment.sh nuc up
 EOF
 }
@@ -16,13 +15,13 @@ profile="${1:-}"
 action="${2:-shell}"
 
 case "$profile" in
-  simulation|nuc) ;;
+  nuc) ;;
   -h|--help)
     usage
     exit 0
     ;;
   *)
-    printf 'Expected simulation or nuc, got: %s\n' "${profile:-<empty>}" >&2
+    printf 'Expected nuc, got: %s\n' "${profile:-<empty>}" >&2
     usage >&2
     exit 2
     ;;

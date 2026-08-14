@@ -2,11 +2,12 @@
 
 [`dependencies.lock.yaml`](dependencies.lock.yaml) is the machine-readable
 source of truth. [`dependencies.repos`](dependencies.repos) contains only the
-large external repositories imported while building an image.
+Micro XRCE-DDS Agent needed by the optional recovery image. Normal NUC
+integration reuses the deployed container and fetches neither ROS nor PX4.
 
 | Component | Ownership | Locked revision |
 | --- | --- | --- |
-| PX4 Autopilot on the CUAV FMU-V6X | external and image-pinned | `v1.17.0` / `d6f12ad1c4f70ad3230afd7d86e971421e02fef4` |
+| PX4 Autopilot on the CUAV FMU-V6X | deployed firmware; source revision retained as evidence only | `v1.17.0` / `d6f12ad1c4f70ad3230afd7d86e971421e02fef4` |
 | Micro XRCE-DDS Agent | external and image-pinned | `155cfaaf8b7abac2e85d4a62d3649b09ace0be55` |
 | `px4_msgs` | vendored from the NUC baseline | `86d8239e962f6939e05c3737784f60c02fa884db` |
 | `px4_ros2_cpp` | vendored from the NUC baseline | `4a3370f084ac6f1ef001a4afa2b007845ffd0837` |
@@ -32,9 +33,12 @@ and propeller-off acceptance run.
 
 | Component | Pinned value |
 | --- | --- |
-| ROS image | `osrf/ros:humble-desktop@sha256:3d87cf339919a85cff7743ec9ba5e7ec81ccc26c9f722f1c7a6af5008dfdc128` |
+| Deployed NUC container | `ros2_humble_main` |
+| Deployed local image | `ros2:humble-desktopV1.0` / `sha256:fe50a0e175ecdeff9e8ad9f9e1b45138741f2b545649a477afba35337395041d` |
+| Optional recovery base | `osrf/ros:humble-desktop@sha256:3d87cf339919a85cff7743ec9ba5e7ec81ccc26c9f722f1c7a6af5008dfdc128` |
 | pymavlink | `2.4.49` |
 
-Ubuntu and ROS packages installed through `apt` are named explicitly but are
-not frozen to an archive snapshot date, so rebuilds are functionally rather
-than byte-for-byte reproducible.
+The deployed container is the integration authority. The Dockerfile is only a
+recovery candidate: its Ubuntu and ROS packages are named explicitly but are
+not frozen to an archive snapshot date, so rebuilding it requires a separate
+compatibility gate and must not silently replace the deployed image.

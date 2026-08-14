@@ -19,40 +19,40 @@ The NUC has only about 3.4 GiB of visible RAM. Builds must be sequential, and
 runtime tests must monitor swapping, frame rate and rosbag retention rather
 than assuming the large swap file makes latency acceptable.
 
-## Reproducible image
+## Existing container baseline
 
-The `nuc` image owns ROS 2 Humble, build dependencies, the exact PX4 source and
-Micro XRCE-DDS Agent:
+Normal integration reuses the deployed environment:
 
 ```text
-/opt/upstream/
-├── PX4-Autopilot/          # v1.17.0 / d6f12ad
-└── Micro-XRCE-DDS-Agent/   # 155cfaa
-/workspace/project/         # this repository, bind mounted
+container: ros2_humble_main
+image:     ros2:humble-desktopV1.0
+image ID:  sha256:fe50a0e175ecdeff9e8ad9f9e1b45138741f2b545649a477afba35337395041d
+mount:     /home/zjutdeus/docker_ws -> /root/docker_ws
 ```
 
 The NUC-authoritative `px4_msgs`, `px4_ros2_cpp` and OpenVINS sources are
 inside the repository. There is intentionally no second `/opt/px4_msgs`
 underlay.
 
-Build and enter the image from the repository root:
+Start or enter the existing idle container from the host:
 
 ```bash
-cp .env.example .env
-./scripts/environment.sh nuc build
-./scripts/environment.sh nuc shell
+./scripts/start_ros2_container.sh
 ```
 
-The image starts idle. It does not start a camera, XRCE Agent, controller or
-flight mission by entering the shell.
+Do not run `scripts/environment.sh nuc build` during normal integration. The
+Dockerfile is a disaster-recovery candidate, not the deployed flight baseline;
+using a rebuilt image requires a separate compatibility and propeller-off gate.
+Entering the existing container starts no camera, XRCE Agent, controller or
+flight mission.
 
 ## Clean candidate build
 
-Inside the image:
+Inside the existing container, from the candidate source root:
 
 ```bash
 ./scripts/build_workspace.sh --test \
-  --stage /workspace/project/deployments/<commit>/candidate
+  --stage /root/docker_ws/uav_deploy/<commit>
 ```
 
 The stage path must be empty. The script verifies the protected baseline,
@@ -143,10 +143,13 @@ is still a control authority capable of sending MAVLink commands.
 
 ## Deployment and rollback
 
-The candidate must pass the gates in [`architecture.md`](architecture.md). A
-deployment then uses a sidecar checkout and an explicit `current` pointer or
-equivalent service environment update. It must not copy individual files into
-the rollback workspace.
+The candidate must pass the gates in [`architecture.md`](architecture.md).
+Temporary exported source used for validation is not a second maintained
+repository and is removed after cutover. The final deployed checkout remains
+the single `/home/zjutdeus/docker_ws/uav` repository; accepted installs live in
+`/home/zjutdeus/docker_ws/uav_deploy/<commit>` and may be selected through an
+explicit `current_install` pointer or equivalent service environment update.
+Do not copy individual files into the rollback workspace.
 
 Rollback means stopping the candidate processes and selecting the untouched
 baseline deployment. It does not mean running `git reset --hard` or

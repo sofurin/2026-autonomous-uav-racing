@@ -1,4 +1,0 @@
-imu_topic: "/px4/imu"
-imu_rate: 100
-measure_rate: 100
-sequence_time: 10800

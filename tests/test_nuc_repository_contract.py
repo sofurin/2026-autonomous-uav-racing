@@ -17,22 +17,27 @@ def test_dependency_lock_uses_the_nuc_deployed_versions() -> None:
         (REPOSITORY_ROOT / "dependencies.lock.yaml").read_text(encoding="utf-8")
     )
 
-    assert set(import_manifest) == {"PX4-Autopilot", "Micro-XRCE-DDS-Agent"}
-    assert import_manifest["PX4-Autopilot"]["version"] == PX4_FIRMWARE_COMMIT
+    assert set(import_manifest) == {"Micro-XRCE-DDS-Agent"}
     assert lock["flight_controller"]["commit"] == PX4_FIRMWARE_COMMIT
     assert lock["flight_controller"]["version"] == "v1.17.0"
     assert lock["vendored"]["px4_msgs"]["commit"] == PX4_MSGS_COMMIT
+    assert lock["vendored"]["px4_msgs"]["path"] == "src/px4_msgs"
     assert (
         lock["vendored"]["px4_ros2_cpp"]["commit"]
         == PX4_INTERFACE_COMMIT
     )
+    assert (
+        lock["vendored"]["px4_ros2_cpp"]["path"]
+        == "src/px4-ros2-interface-lib/px4_ros2_cpp"
+    )
+    assert lock["vendored"]["open_vins"]["path"] == "src/open_vins"
 
 
 def test_vendored_px4_packages_are_the_only_message_source() -> None:
-    assert (REPOSITORY_ROOT / "ros2_ws/src/px4_msgs/package.xml").is_file()
+    assert (REPOSITORY_ROOT / "src/px4_msgs/package.xml").is_file()
     assert (
         REPOSITORY_ROOT
-        / "ros2_ws/src/px4-ros2-interface-lib/px4_ros2_cpp/package.xml"
+        / "src/px4-ros2-interface-lib/px4_ros2_cpp/package.xml"
     ).is_file()
 
     dockerfile = (REPOSITORY_ROOT / "docker/Dockerfile").read_text(
@@ -47,7 +52,7 @@ def test_vendored_px4_packages_are_the_only_message_source() -> None:
     combined = "\n".join((dockerfile, entrypoint, build_script))
 
     assert "/opt/px4_msgs" not in combined
-    assert "/workspace/project/ros2_ws/install/setup.bash" not in entrypoint
+    assert "/workspace/project/install/setup.bash" not in entrypoint
     assert "source /opt/ros/humble/setup.bash" in entrypoint
     assert "aed8488dcf71184231a7b3019a179268696b7ea1" not in combined
     assert "libceres-dev" in dockerfile
@@ -73,6 +78,9 @@ def test_default_build_profile_is_isolated_and_nuc_authoritative() -> None:
     assert "verify_nuc_baseline.py" in build_script
     assert "PX4_MSGS_SETUP" not in build_script
     assert "/home/zjutdeus/docker_ws/uav/install" not in build_script
+    assert '--base-paths "$source_root"' in build_script
+    assert "--symlink-install" not in build_script
+    assert "donor" not in build_script
 
 
 def test_nuc_authoritative_decision_supersedes_the_old_racing_first_adr() -> None:
@@ -87,6 +95,5 @@ def test_nuc_authoritative_decision_supersedes_the_old_racing_first_adr() -> Non
 
     assert "Superseded by ADR-004" in old_adr
     assert "## Status\n\nAccepted" in new_adr
-    assert "uav_bringup/hardware.launch.py" in new_adr
-    assert "racing_*" in new_adr
-    assert "donor" in new_adr.lower()
+    assert "src/uav_bringup/launch/hardware.launch.py" in new_adr
+    assert "archive/racing-donor-20260814" in new_adr

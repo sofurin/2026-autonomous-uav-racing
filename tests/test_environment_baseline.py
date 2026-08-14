@@ -4,9 +4,6 @@ import os
 import subprocess
 import sys
 
-import pytest
-
-
 # Repository-level tests are invoked from the checkout root. Keeping the base
 # relative avoids WSL drvfs path-encoding issues with Chinese host directories.
 REPOSITORY_ROOT = Path(".")
@@ -20,7 +17,6 @@ def test_external_dependencies_are_machine_readable_and_pinned() -> None:
     repositories = _read("dependencies.repos")
 
     expected_revisions = {
-        "PX4-Autopilot": "d6f12ad1c4f70ad3230afd7d86e971421e02fef4",
         "Micro-XRCE-DDS-Agent": "155cfaaf8b7abac2e85d4a62d3649b09ace0be55",
     }
     for repository, revision in expected_revisions.items():
@@ -28,7 +24,7 @@ def test_external_dependencies_are_machine_readable_and_pinned() -> None:
         assert re.search(rf"version:\s*{revision}\b", repositories)
 
 
-def test_container_image_has_shared_simulation_and_nuc_stages() -> None:
+def test_container_image_has_a_pinned_nuc_stage() -> None:
     dockerfile = _read("docker/Dockerfile")
 
     assert (
@@ -36,45 +32,30 @@ def test_container_image_has_shared_simulation_and_nuc_stages() -> None:
         "3d87cf339919a85cff7743ec9ba5e7ec81ccc26c9f722f1c7a6af5008dfdc128 AS base"
         in dockerfile
     )
-    assert "FROM base AS simulation" in dockerfile
     assert "FROM base AS nuc" in dockerfile
     assert "vcs import" in dockerfile
-    assert "install_team_racer_px4.sh" in dockerfile
+    assert "FROM base AS simulation" not in dockerfile
     assert "MicroXRCEAgent" in dockerfile
+    assert "PX4-Autopilot" not in dockerfile
+    assert "PX4_AUTOPILOT_DIR" not in dockerfile
     assert "/opt/px4_msgs" not in dockerfile
     assert "libceres-dev" in dockerfile
     assert "libopencv-contrib-dev" in dockerfile
     assert "USER racing" in dockerfile
 
 
-def test_px4_setup_installs_user_python_packages_for_the_runtime_user() -> None:
-    dockerfile = _read("docker/Dockerfile")
-    simulation_stage = dockerfile.split("FROM base AS simulation", 1)[1].split(
-        "FROM base AS nuc", 1
-    )[0]
-
-    assert re.search(
-        r"USER racing.*?RUN /opt/upstream/PX4-Autopilot/Tools/setup/ubuntu.sh",
-        simulation_stage,
-        re.DOTALL,
-    )
-    assert "USER root" not in simulation_stage
-
-
-def test_compose_profiles_share_the_project_and_keep_bringup_manual() -> None:
+def test_compose_nuc_profile_shares_the_project_and_keeps_bringup_manual() -> None:
     compose = _read("compose.yaml")
 
-    assert "simulation:" in compose
-    assert 'profiles: ["simulation"]' in compose
+    assert "simulation:" not in compose
     assert "nuc:" in compose
     assert 'profiles: ["nuc"]' in compose
     assert "network_mode: host" in compose
     assert "./:/workspace/project" in compose
     assert 'command: ["sleep", "infinity"]' in compose
     assert "ros2 launch" not in compose
-    assert "PX4_XRCE_TRANSPORT: ${PX4_XRCE_TRANSPORT:-serial}" in compose
-    assert "PX4_XRCE_UDP_PORT: ${PX4_XRCE_UDP_PORT:-8888}" in compose
-    assert "PX4_SERIAL_BAUD: ${PX4_SERIAL_BAUD:-921600}" in compose
+    assert "PX4_XRCE_TRANSPORT" not in compose
+    assert "PX4_SERIAL_DEVICE" not in compose
 
 
 def test_entrypoint_sources_ros_but_does_not_guess_a_project_overlay() -> None:
@@ -82,7 +63,7 @@ def test_entrypoint_sources_ros_but_does_not_guess_a_project_overlay() -> None:
 
     assert "source /opt/ros/humble/setup.bash" in entrypoint
     assert "/opt/px4_msgs" not in entrypoint
-    assert "/workspace/project/ros2_ws/install/setup.bash" not in entrypoint
+    assert "/workspace/project/install/setup.bash" not in entrypoint
     assert 'exec "$@"' in entrypoint
 
 
@@ -90,94 +71,20 @@ def test_example_environment_does_not_select_a_real_flight_controller() -> None:
     environment = _read(".env.example")
 
     assert "ROS_DOMAIN_ID=0" in environment
-    assert "PX4_XRCE_TRANSPORT=serial" in environment
-    assert "PX4_XRCE_UDP_PORT=8888" in environment
-    assert "PX4_SERIAL_DEVICE=" in environment
-    assert "PX4_SERIAL_BAUD=921600" in environment
+    assert "PX4_XRCE_TRANSPORT" not in environment
+    assert "PX4_SERIAL_DEVICE" not in environment
     assert "/dev/ttyUSB0" not in environment
     assert "/dev/ttyACM0" not in environment
 
 
-def test_xrce_agent_command_requires_a_stable_serial_identity() -> None:
-    package_root = REPOSITORY_ROOT / "ros2_ws/src/racing_bringup"
-    sys.path.insert(0, str(package_root))
-    try:
-        from racing_bringup.hardware_transport import serial_agent_command
-    finally:
-        sys.path.pop(0)
+def test_hardware_launch_is_the_preserved_nuc_entrypoint() -> None:
+    hardware_launch = _read("src/uav_bringup/launch/hardware.launch.py")
 
-    assert serial_agent_command(
-        "/dev/serial/by-id/usb-PX4_FMU", "921600"
-    ) == [
-        "MicroXRCEAgent",
-        "serial",
-        "--dev",
-        "/dev/serial/by-id/usb-PX4_FMU",
-        "-b",
-        "921600",
-    ]
-
-    with pytest.raises(ValueError, match="/dev/serial/by-id"):
-        serial_agent_command("/dev/ttyACM0", "921600")
-
-    with pytest.raises(ValueError, match="/dev/serial/by-id"):
-        serial_agent_command(
-            "/dev/serial/by-id/../../ttyACM0", "921600"
-        )
-
-    with pytest.raises(ValueError, match="baud"):
-        serial_agent_command("/dev/serial/by-id/usb-PX4_FMU", "fast")
-
-
-def test_xrce_agent_command_supports_udp4_with_a_valid_port() -> None:
-    package_root = REPOSITORY_ROOT / "ros2_ws/src/racing_bringup"
-    sys.path.insert(0, str(package_root))
-    try:
-        from racing_bringup.hardware_transport import udp_agent_command
-    finally:
-        sys.path.pop(0)
-
-    assert udp_agent_command("8888") == [
-        "MicroXRCEAgent",
-        "udp4",
-        "-p",
-        "8888",
-    ]
-
-    with pytest.raises(ValueError, match="port"):
-        udp_agent_command("0")
-
-    with pytest.raises(ValueError, match="port"):
-        udp_agent_command("not-a-port")
-
-
-def test_hardware_launch_keeps_transport_and_motion_opt_in() -> None:
-    hardware_launch = _read(
-        "ros2_ws/src/racing_bringup/launch/hardware.launch.py"
-    )
-
-    assert re.search(
-        r'DeclareLaunchArgument\(\s*"start_xrce_agent",\s*default_value="false"',
-        hardware_launch,
-    )
-    assert re.search(
-        r'DeclareLaunchArgument\(\s*"start_offboard_controller",\s*'
-        r'default_value="false"',
-        hardware_launch,
-    )
-    assert '"allow_mission_start": allow_mission_start' in hardware_launch
-    assert 'DeclareLaunchArgument("allow_arming_command", default_value="false")' in (
-        hardware_launch
-    )
-    assert 'DeclareLaunchArgument("auto_start", default_value="false")' in (
-        hardware_launch
-    )
-    assert '"allow_arming_command": allow_arming_command' in hardware_launch
-    assert '"auto_start": auto_start' in hardware_launch
-    assert "serial_agent_command" in hardware_launch
-    assert "udp_agent_command" in hardware_launch
-    assert '"xrce_transport"' in hardware_launch
-    assert '"xrce_agent_port"' in hardware_launch
+    assert 'DeclareLaunchArgument("start_xrce_agent", default_value="true")' in hardware_launch
+    assert 'DeclareLaunchArgument("mission_profile", default_value="hover")' in hardware_launch
+    assert 'package="uav_controller", executable="imu_bridge"' in hardware_launch
+    assert 'package="uav_controller", executable="odom_bridge"' in hardware_launch
+    assert 'FindPackageShare("ov_msckf")' in hardware_launch
 
 
 def test_x11_authorization_targets_the_matching_host_user_not_root() -> None:
@@ -199,7 +106,7 @@ def test_environment_helper_rejects_unknown_profiles() -> None:
     )
 
     assert result.returncode == 2
-    assert "Expected simulation or nuc" in result.stderr
+    assert "Expected nuc" in result.stderr
 
 
 def test_environment_helper_starts_then_enters_the_selected_service(
@@ -221,7 +128,7 @@ def test_environment_helper_starts_then_enters_the_selected_service(
     environment["PATH"] = f"{fake_bin}:{environment['PATH']}"
     environment["DOCKER_LOG"] = str(docker_log)
     result = subprocess.run(
-        ["bash", str(helper), "simulation", "shell"],
+        ["bash", str(helper), "nuc", "shell"],
         check=False,
         capture_output=True,
         text=True,
@@ -230,8 +137,8 @@ def test_environment_helper_starts_then_enters_the_selected_service(
 
     assert result.returncode == 0, result.stderr
     assert docker_log.read_text(encoding="utf-8").splitlines() == [
-        "compose --profile simulation up -d simulation",
-        "compose --profile simulation exec simulation bash",
+        "compose --profile nuc up -d nuc",
+        "compose --profile nuc exec nuc bash",
     ]
 
 
@@ -274,15 +181,15 @@ def test_workspace_helper_builds_the_isolated_nuc_profile_and_tests(
         "export ROS_SETUP_SOURCED=1\n",
         encoding="utf-8",
     )
-    workspace = tmp_path / "ros2_ws"
-    (workspace / "src").mkdir(parents=True)
+    source_root = tmp_path / "src"
+    source_root.mkdir()
     stage = tmp_path / "stage"
 
     environment = os.environ.copy()
     environment["PATH"] = f"{fake_bin}:{environment['PATH']}"
     environment["COLCON_LOG"] = str(colcon_log)
     environment["ROS_SETUP"] = str(ros_setup)
-    environment["ROS2_WORKSPACE"] = str(workspace)
+    environment["ROS2_SOURCE_ROOT"] = str(source_root)
     environment["FAKE_INSTALL_PREFIX"] = str(stage / "install")
     result = subprocess.run(
         ["bash", str(helper), "--test", "--stage", str(stage)],
@@ -298,6 +205,7 @@ def test_workspace_helper_builds_the_isolated_nuc_profile_and_tests(
     assert " build " in f" {invocations[0]} "
     assert "--executor sequential" in invocations[0]
     assert "--packages-up-to uav_bringup" in invocations[0]
+    assert "--symlink-install" not in invocations[0]
     assert "-DBUILD_TESTING=ON" in invocations[0]
     assert " test " in f" {invocations[1]} "
     assert "--packages-up-to uav_bringup" in invocations[1]
