@@ -47,6 +47,7 @@ source_root="$(realpath -m -- "$source_root")"
 ros_setup="${ROS_SETUP:-/opt/ros/humble/setup.bash}"
 
 package_selection=(--packages-up-to uav_bringup)
+project_test_packages=(uav_perception uav_controller)
 expected_packages=(
   px4_msgs
   px4_ros2_cpp
@@ -104,10 +105,6 @@ set -u
 export CMAKE_BUILD_PARALLEL_LEVEL="${UAV_BUILD_JOBS:-1}"
 export MAKEFLAGS="-j${UAV_BUILD_JOBS:-1} -l${UAV_BUILD_JOBS:-1}"
 export CTEST_PARALLEL_LEVEL="${UAV_BUILD_JOBS:-1}"
-cmake_testing=OFF
-if [[ "$run_tests" == true ]]; then
-  cmake_testing=ON
-fi
 
 # `colcon test` discovers packages from the current directory. Anchor every
 # invocation to this checkout so callers cannot expose sibling workspaces or
@@ -121,7 +118,7 @@ colcon --log-base "$stage_root/log" build \
   --build-base "$stage_root/build" \
   --install-base "$stage_root/install" \
   "${package_selection[@]}" \
-  --cmake-args "-DBUILD_TESTING=$cmake_testing"
+  --cmake-args -DBUILD_TESTING=OFF
 
 [[ -f "$stage_root/install/setup.bash" ]] || {
   printf 'Build did not create an install setup: %s\n' \
@@ -152,15 +149,32 @@ if find "$stage_root/install" -type f -name gate_crossing_flight_node \
 fi
 
 if [[ "$run_tests" == true ]]; then
+  # Keep exact upstream dependencies byte-identical and offline. Their test
+  # suites include FMU/SITL integration cases and upstream-specific linters;
+  # the deployment gate owns only the two project packages changed here.
+  colcon --log-base "$stage_root/log" build \
+    --executor sequential \
+    --base-paths "$source_root" \
+    --build-base "$stage_root/build" \
+    --install-base "$stage_root/install" \
+    --packages-select "${project_test_packages[@]}" \
+    --cmake-args -DBUILD_TESTING=ON
+
+  set +u
+  source "$stage_root/install/setup.bash"
+  set -u
+
   colcon --log-base "$stage_root/log" test \
     --executor sequential \
     --build-base "$stage_root/build" \
     --install-base "$stage_root/install" \
-    "${package_selection[@]}" \
+    --packages-select "${project_test_packages[@]}" \
     --event-handlers console_cohesion+
-  colcon test-result \
-    --test-result-base "$stage_root/build" \
-    --verbose
+  for package in "${project_test_packages[@]}"; do
+    colcon test-result \
+      --test-result-base "$stage_root/build/$package" \
+      --verbose
+  done
 fi
 
 printf 'Source root: %s\n' "$source_root"

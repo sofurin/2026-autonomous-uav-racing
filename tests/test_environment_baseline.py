@@ -207,16 +207,25 @@ def test_workspace_helper_builds_the_isolated_nuc_profile_and_tests(
 
     assert result.returncode == 0, result.stderr
     invocations = colcon_log.read_text(encoding="utf-8").splitlines()
-    assert len(invocations) == 3
+    assert len(invocations) == 5
     assert " build " in f" {invocations[0]} "
     assert "--executor sequential" in invocations[0]
     assert "--packages-up-to uav_bringup" in invocations[0]
     assert "--symlink-install" not in invocations[0]
-    assert "-DBUILD_TESTING=ON" in invocations[0]
-    assert " test " in f" {invocations[1]} "
-    assert "--packages-up-to uav_bringup" in invocations[1]
-    assert invocations[2].startswith("test-result ")
+    assert "-DBUILD_TESTING=OFF" in invocations[0]
+    assert " build " in f" {invocations[1]} "
+    assert "--packages-select uav_perception uav_controller" in invocations[1]
+    assert "-DBUILD_TESTING=ON" in invocations[1]
+    assert " test " in f" {invocations[2]} "
+    assert "--packages-select uav_perception uav_controller" in invocations[2]
+    assert "px4_ros2_cpp" not in invocations[2]
+    assert invocations[3].startswith("test-result ")
+    assert invocations[3].endswith("/build/uav_perception --verbose")
+    assert invocations[4].startswith("test-result ")
+    assert invocations[4].endswith("/build/uav_controller --verbose")
     assert colcon_cwd_log.read_text(encoding="utf-8").splitlines() == [
+        str(REPOSITORY_ROOT.resolve()),
+        str(REPOSITORY_ROOT.resolve()),
         str(REPOSITORY_ROOT.resolve()),
         str(REPOSITORY_ROOT.resolve()),
         str(REPOSITORY_ROOT.resolve()),
