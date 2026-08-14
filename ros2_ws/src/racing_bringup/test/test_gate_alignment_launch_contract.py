@@ -7,7 +7,7 @@ SRC_DIR = Path(__file__).resolve().parents[2]
 
 
 class GateAlignmentLaunchContractTest(unittest.TestCase):
-    def test_bringup_declares_remaining_visual_odometry_bridge_dependency(
+    def test_bringup_declares_canonical_visual_odometry_bridge_dependency(
         self,
     ) -> None:
         launch = (LAUNCH_DIR / "hardware.launch.py").read_text(
@@ -17,9 +17,10 @@ class GateAlignmentLaunchContractTest(unittest.TestCase):
             encoding="utf-8"
         )
 
-        self.assertIn('package="uav_controller"', launch)
+        self.assertIn('package="racing_localization"', launch)
         self.assertIn('executable="odom_bridge"', launch)
-        self.assertIn("<exec_depend>uav_controller</exec_depend>", package)
+        self.assertIn("<exec_depend>racing_localization</exec_depend>", package)
+        self.assertNotIn("<exec_depend>uav_controller</exec_depend>", package)
 
     def test_hardware_launch_forwards_gate_alignment_opt_in(self) -> None:
         source = (LAUNCH_DIR / "hardware.launch.py").read_text(encoding="utf-8")

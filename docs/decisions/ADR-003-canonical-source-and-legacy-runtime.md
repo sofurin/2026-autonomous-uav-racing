@@ -16,12 +16,14 @@ PX4 ROS 2 interface underlay. A separate, dirty checkout of this competition
 repository also exists on the NUC, but it does not represent either the current
 flight source or the latest canonical repository state.
 
-The canonical repository has a cleaner six-package `racing_*` architecture and
-passed an isolated NUC candidate build. Its IMU bridge has now moved into
-`racing_camera`, but hardware bringup still consumes the visual-odometry bridge
-from `uav_controller`, and the exact OpenVINS/runtime snapshot is not available
-through `dependencies.repos`. Treating the candidate as independently
-deployable would therefore hide a dependency on the legacy underlay.
+The canonical repository started with a cleaner six-package `racing_*`
+architecture and passed an isolated NUC candidate build. The former
+`uav_controller` bridge responsibilities have now moved into owned packages:
+IMU adaptation lives in `racing_camera`, while guarded visual odometry lives in
+the new seventh package, `racing_localization`. The PX4 ROS 2 interface revision
+is pinned, but the exact OpenVINS source is still unavailable through
+`dependencies.repos`. Treating the candidate as independently deployable would
+therefore still hide a dependency on the legacy underlay.
 
 Stage-0 work also produces snapshots, Git bundles, build roots, logs and local
 probe scripts. Mixing those artifacts into the source tree makes Git status and
@@ -41,7 +43,8 @@ architecture reviews misleading even though they are not product code.
   or scratch locations, never runtime dependencies.
 - No package is renamed or copied merely to make the trees look similar.
   Required OpenVINS and bridge behavior must be migrated behind explicit ROS 2
-  interfaces and verified incrementally.
+  interfaces and verified incrementally. The bridge migration is complete at
+  build/test level; hardware acceptance remains separate.
 - The flight entry point remains on the legacy stack until the canonical image
   owns every runtime dependency and passes disarmed plus flight acceptance.
 
@@ -67,14 +70,15 @@ safety.
 ### Vendor every upstream repository into this repository
 
 Rejected for PX4, `px4_msgs` and XRCE Agent because immutable upstream commits
-are sufficient. OpenVINS and the required bridge code still need a controlled
-revision or a deliberately scoped migration.
+are sufficient. The PX4 ROS 2 interface library is also pinned upstream;
+OpenVINS still needs a controlled revision or a deliberately scoped migration.
 
 ## Consequences
 
 - Architecture discussions have one named source of truth.
 - Audit evidence remains recoverable without appearing as product source.
 - The repository can stay clean while local bags, builds and probes are kept.
-- Some temporary duplication remains until migration finishes.
+- The legacy bridge copies remain only in frozen audit snapshots; canonical
+  launches no longer depend on `uav_controller`.
 - Stage 0 is not complete merely because both stacks build; deployment changes
   require the explicit migration and flight gates.

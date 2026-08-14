@@ -89,16 +89,18 @@ NUC 应使用上面的 Compose profile。
 ros2_ws/src/
 ├─ racing_bringup/          # 真机与仿真的统一启动入口
 ├─ racing_description/      # 无人机模型、传感器安装位姿和坐标系
-├─ racing_camera/           # 相机驱动适配、参数与标定入口
+├─ racing_camera/           # 相机、PX4 IMU 适配、参数与标定入口
+├─ racing_localization/     # OpenVINS 里程计到 PX4 的安全桥接
 ├─ racing_perception/       # 门框和障碍物感知
 ├─ racing_px4_control/      # Offboard 与 px4_msgs 接口
 └─ racing_simulation/       # PX4 SITL、Gazebo 场景和虚拟传感器
 ```
 
-以上 6 个包均可构建。仿真进程、PX4 DDS 传输、最小 Offboard
+以上 7 个包均可构建。仿真进程、PX4 DDS 传输、最小 Offboard
 任务闭环以及单方门感知/穿越链路已经实现。当前真机基线使用 D435、
-OpenVINS、PX4 和 `uav_controller`；依赖版本、话题合约和连续飞行记录
-必须通过阶段 0 验收后才能作为可复现比赛基线。
+OpenVINS 和 PX4；原 `uav_controller` 中的 IMU 与视觉里程计桥接已分别
+迁入 `racing_camera` 和 `racing_localization`。受控 OpenVINS 来源、话题
+合约和连续飞行记录仍必须通过阶段 0 验收，才能成为可复现比赛基线。
 
 在本地仿真电脑上验证最小任务（自动解锁、起飞 1 m、悬停 5 s、
 前进 1 m、返回并降落）：
@@ -129,7 +131,7 @@ ros2 service call /offboard_mission/abort std_srvs/srv/Trigger '{}'
 
 `mode:=simulation` 已能编排外部 PX4 SITL、Micro XRCE-DDS Agent 和 Gazebo 相机桥。默认模型是项目自有的 `gz_team_racer`，外部 PX4 工作树仍作为依赖；首次使用需要运行 `racing_simulation/scripts/install_team_racer_px4.sh` 注册 airframe。具体启动方式和当前迁移边界见 [`docs/nuc-integration.md`](docs/nuc-integration.md)。
 
-`racing_localization`、`racing_planning` 和自定义消息包将在出现对应节点或消息定义时再创建，避免长期保留没有代码的空包。录包回放与跨包集成测试放在仓库级 `tests/`，无需单独建立 ROS 2 包。
+`racing_planning` 和自定义消息包将在出现对应节点或消息定义时再创建，避免长期保留没有代码的空包。录包回放与跨包集成测试放在仓库级 `tests/`，无需单独建立 ROS 2 包。
 
 ## 仓库约定
 

@@ -1,0 +1,22 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>racing_localization</name>
+  <version>0.1.0</version>
+  <description>Guarded OpenVINS-to-PX4 visual odometry bridge.</description>
+  <maintainer email="486rem22@users.noreply.github.com">ZJUT UAV Racing Team</maintainer>
+  <license>MIT</license>
+
+  <buildtool_depend>ament_cmake</buildtool_depend>
+
+  <depend>eigen</depend>
+  <depend>geometry_msgs</depend>
+  <depend>nav_msgs</depend>
+  <depend>px4_msgs</depend>
+  <depend>px4_ros2_cpp</depend>
+  <depend>rclcpp</depend>
+  <depend>std_msgs</depend>
+
+  <export>
+    <build_type>ament_cmake</build_type>
+  </export>
+</package>

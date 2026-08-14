@@ -2,7 +2,7 @@
 
 ## Source-of-truth boundary
 
-As of 2026-08-13, the project has one target architecture but two runtime
+As of 2026-08-14, the project has one target architecture but two runtime
 generations. They must not be described as one interchangeable workspace.
 
 | Layer | Location | Role | Status |
@@ -12,12 +12,13 @@ generations. They must not be described as one interchangeable workspace.
 | Old NUC competition checkout | `/home/zjutdeus/docker_ws/2026-autonomous-uav-racing` | Historical dirty checkout | Not a deployment or migration source |
 | Stage-0 evidence | `/home/zjutdeus/docker_ws/stage0_*` and local `.codex_tmp/` | Snapshots, bundles, logs, probes and isolated builds | Audit-only; never sourced by flight launch |
 
-The canonical repository does not yet reproduce the complete flight underlay
-on a new machine. `racing_camera` now owns the PX4-to-ROS IMU bridge, but
-`racing_bringup` still launches the visual-odometry bridge supplied by
-`uav_controller`, and the reviewed OpenVINS modifications are not imported by
-`dependencies.repos`. Until those dependencies are migrated or published at
-controlled revisions, the legacy NUC runtime remains the hardware baseline.
+The canonical repository now owns both former `uav_controller` bridge
+responsibilities: `racing_camera` owns PX4-to-ROS IMU adaptation and
+`racing_localization` owns guarded OpenVINS-to-PX4 visual odometry. The exact
+PX4 ROS 2 interface revision is pinned, but the reviewed OpenVINS modifications
+are not yet imported by `dependencies.repos`. Until OpenVINS is available at a
+controlled revision and the isolated stack passes the remaining acceptance
+gates, the legacy NUC runtime remains the hardware baseline.
 
 See
 [`ADR-003`](decisions/ADR-003-canonical-source-and-legacy-runtime.md) for the
@@ -29,6 +30,7 @@ decision and migration rule.
 racing_bringup                 launch ownership and runtime composition
 ├── racing_description         vehicle model, sensor extrinsics and TF
 ├── racing_camera              D435, PX4 IMU adaptation and VIO entry point
+├── racing_localization        VIO validation and PX4 estimator input
 ├── racing_perception          gate geometry, tracking and guidance
 ├── racing_px4_control         mission state and PX4 Offboard interface
 └── racing_simulation          PX4 SITL, Gazebo worlds and sensor adapters
@@ -38,11 +40,11 @@ The package names describe responsibility, not process order. Runtime data
 flows through the following boundaries:
 
 ```text
-D435 infrared/depth ──> racing_camera ──> OpenVINS ──> vehicle state
-          │                                      │
-          └────────> racing_perception           │
-                         │ gate guidance          │
-                         v                        v
+D435 infrared/depth ──> racing_camera ──> OpenVINS ──> racing_localization
+          │                                      │             │
+          └────────> racing_perception           │             │
+                         │ gate guidance          │             │
+                         v                        │             v
                   racing_px4_control ── /fmu/in/* ──> PX4
                                               /fmu/out/* ──┘
 
@@ -51,9 +53,9 @@ racing_simulation substitutes hardware adapters without changing downstream
 topic contracts.
 ```
 
-There is intentionally no empty `racing_localization`, `racing_planning` or
-custom-message package yet. Those packages should be created only when their
-first owned interface and executable are implemented.
+There is intentionally no empty `racing_planning` or custom-message package
+yet. Those packages should be created only when their first owned interface
+and executable are implemented.
 
 ## Responsibility boundaries
 
@@ -77,7 +79,7 @@ The evidence levels below are deliberately separate.
 | --- | --- | --- |
 | Legacy NUC source recovery | Runtime, OpenVINS and competition working trees archived and imported as immutable Git snapshots | Snapshots are local evidence, not yet controlled dependencies |
 | Legacy clean build | Eight packages built twice from isolated prefixes; project tests passed | Proves software build/test only |
-| Canonical candidate on NUC | Six `racing_*` packages built; VIO contract and workspace tests passed | Candidate used the frozen legacy underlay |
+| Canonical candidate on NUC | Six pre-localization `racing_*` packages built; VIO contract and workspace tests passed | Candidate used the frozen legacy underlay; the seventh package is only locally build-verified |
 | Disarmed PX4 input | PX4 reported disarmed; no `/fmu/in` publishers or control nodes were present | No command, arming or motor verification |
 | Live D435/VIO input | Camera, IMU and VIO rates and a 45-second static quality sample were observed | Read-only sensor/VIO validation, not flight validation |
 | Square-gate flight | Historical Python square-gate chain has flight evidence | Current C++/canonical chain still needs the five-flight gate |

@@ -100,9 +100,10 @@ def test_d435_launch_uses_stereo_infra_and_does_not_enable_px4_fusion() -> None:
     assert '"enable_infra1": True' in launch_file
     assert '"enable_infra2": True' in launch_file
     assert '"enable_color": enable_color' in launch_file
-    assert 'package="uav_controller"' in launch_file
-    assert 'executable="imu_bridge"' in launch_file
-    assert '"imu_topic_out": "/px4/imu"' in launch_file
+    assert 'package="racing_camera"' in launch_file
+    assert 'executable="px4_imu_bridge"' in launch_file
+    assert '"input_topic": "fmu/out/sensor_combined"' in launch_file
+    assert '"output_topic": "/px4/imu"' in launch_file
     assert "/fmu/in/" not in launch_file
 
 
@@ -124,11 +125,22 @@ def test_hardware_launch_keeps_visual_odometry_bridge_opt_in() -> None:
     ).read_text(encoding="utf-8")
 
     assert '"start_visual_odometry_bridge", default_value="false"' in launch_file
-    assert 'package="uav_controller"' in launch_file
+    assert 'package="racing_localization"' in launch_file
     assert 'executable="odom_bridge"' in launch_file
     assert '"odom_topic_in": "/ov_msckf/odomimu"' in launch_file
     assert '"pose_topic_in": "/ov_msckf/poseimu"' in launch_file
     assert '"forward_velocity": False' in launch_file
+
+
+def test_visual_odometry_bridge_has_a_canonical_localization_package() -> None:
+    package_root = Path("ros2_ws/src/racing_localization")
+    package = (package_root / "package.xml").read_text(encoding="utf-8")
+    cmake = (package_root / "CMakeLists.txt").read_text(encoding="utf-8")
+
+    assert "<name>racing_localization</name>" in package
+    assert "<depend>px4_ros2_cpp</depend>" in package
+    assert "add_executable(odom_bridge src/odom_bridge.cpp)" in cmake
+    assert "ament_target_dependencies(odom_bridge" in cmake
 
 
 def test_repository_topic_contract_matches_verified_flight_topics() -> None:

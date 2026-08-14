@@ -1,9 +1,10 @@
 # D435 and PX4 IMU VIO
 
 The D435 supplies synchronized stereo infrared images and depth. It does not
-contain an IMU, so the verified `uav_controller/imu_bridge` converts the PX4
-1.17 `SensorCombined` stream from body FRD to ROS body FLU and publishes
-`sensor_msgs/Imu` on `/px4/imu`.
+contain an IMU, so `racing_camera/px4_imu_bridge` converts the PX4 1.17
+`SensorCombined` stream from body FRD to ROS body FLU and publishes
+`sensor_msgs/Imu` on `/px4/imu`. This implementation preserves the verified
+legacy bridge contract; canonical hardware acceptance is tracked separately.
 
 The bridge rejects:
 

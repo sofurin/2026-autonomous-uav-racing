@@ -109,7 +109,7 @@ def generate_launch_description():
     openvins_config_path = LaunchConfiguration("openvins_config_path")
 
     visual_odometry_bridge = Node(
-        package="uav_controller",
+        package="racing_localization",
         executable="odom_bridge",
         name="odom_bridge",
         output="screen",
