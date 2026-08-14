@@ -20,11 +20,7 @@ def test_external_dependencies_are_machine_readable_and_pinned() -> None:
     repositories = _read("dependencies.repos")
 
     expected_revisions = {
-        "PX4-Autopilot": "6737fe1c3754a81a983b8f5aea6797b7d1669be6",
-        "px4_msgs": "aed8488dcf71184231a7b3019a179268696b7ea1",
-        "px4-ros2-interface-lib": (
-            "4a3370f084ac6f1ef001a4afa2b007845ffd0837"
-        ),
+        "PX4-Autopilot": "d6f12ad1c4f70ad3230afd7d86e971421e02fef4",
         "Micro-XRCE-DDS-Agent": "155cfaaf8b7abac2e85d4a62d3649b09ace0be55",
     }
     for repository, revision in expected_revisions.items():
@@ -45,10 +41,9 @@ def test_container_image_has_shared_simulation_and_nuc_stages() -> None:
     assert "vcs import" in dockerfile
     assert "install_team_racer_px4.sh" in dockerfile
     assert "MicroXRCEAgent" in dockerfile
-    assert "/opt/px4_msgs/install/setup.bash" in dockerfile
-    assert "px4-ros2-interface-lib" in dockerfile
-    assert "4a3370f084ac6f1ef001a4afa2b007845ffd0837" in dockerfile
-    assert "ros2 pkg prefix px4_ros2_cpp" in dockerfile
+    assert "/opt/px4_msgs" not in dockerfile
+    assert "libceres-dev" in dockerfile
+    assert "libopencv-contrib-dev" in dockerfile
     assert "USER racing" in dockerfile
 
 
@@ -82,11 +77,11 @@ def test_compose_profiles_share_the_project_and_keep_bringup_manual() -> None:
     assert "PX4_SERIAL_BAUD: ${PX4_SERIAL_BAUD:-921600}" in compose
 
 
-def test_entrypoint_sources_ros_dependency_and_project_overlays() -> None:
+def test_entrypoint_sources_ros_and_only_the_project_overlay() -> None:
     entrypoint = _read("docker/entrypoint.sh")
 
     assert "source /opt/ros/humble/setup.bash" in entrypoint
-    assert "source /opt/px4_msgs/install/setup.bash" in entrypoint
+    assert "/opt/px4_msgs" not in entrypoint
     assert "/workspace/project/ros2_ws/install/setup.bash" in entrypoint
     assert 'exec "$@"' in entrypoint
 
@@ -240,7 +235,7 @@ def test_environment_helper_starts_then_enters_the_selected_service(
     ]
 
 
-def test_workspace_helper_sources_underlays_without_nounset_then_builds_and_tests(
+def test_workspace_helper_builds_the_isolated_nuc_profile_and_tests(
     tmp_path: Path,
 ) -> None:
     helper = REPOSITORY_ROOT / "scripts" / "build_workspace.sh"
@@ -250,31 +245,47 @@ def test_workspace_helper_sources_underlays_without_nounset_then_builds_and_test
     fake_colcon = fake_bin / "colcon"
     fake_colcon.write_text(
         "#!/usr/bin/env bash\n"
-        'printf "%s\\n" "$*" >>"$COLCON_LOG"\n',
+        'printf "%s\\n" "$*" >>"$COLCON_LOG"\n'
+        'if [[ " $* " == *" build "* ]]; then\n'
+        '  arguments=("$@")\n'
+        '  for ((index=0; index<${#arguments[@]}; index++)); do\n'
+        '    if [[ "${arguments[$index]}" == "--install-base" ]]; then\n'
+        '      install_base="${arguments[$((index + 1))]}"\n'
+        '      mkdir -p "$install_base"\n'
+        '      printf "# test setup\\n" >"$install_base/setup.bash"\n'
+        '    fi\n'
+        '  done\n'
+        'fi\n',
         encoding="utf-8",
     )
     fake_colcon.chmod(0o755)
+    fake_ros2 = fake_bin / "ros2"
+    fake_ros2.write_text(
+        "#!/usr/bin/env bash\n"
+        'if [[ "$1" == "pkg" && "$2" == "prefix" ]]; then\n'
+        '  printf "%s/%s\\n" "$FAKE_INSTALL_PREFIX" "$3"\n'
+        'fi\n',
+        encoding="utf-8",
+    )
+    fake_ros2.chmod(0o755)
     ros_setup = tmp_path / "ros_setup.bash"
-    px4_msgs_setup = tmp_path / "px4_msgs_setup.bash"
     ros_setup.write_text(
         'if [ -n "$AMENT_TRACE_SETUP_FILES" ]; then :; fi\n'
         "export ROS_SETUP_SOURCED=1\n",
         encoding="utf-8",
     )
-    px4_msgs_setup.write_text(
-        "export PX4_MSGS_SETUP_SOURCED=1\n", encoding="utf-8"
-    )
     workspace = tmp_path / "ros2_ws"
     (workspace / "src").mkdir(parents=True)
+    stage = tmp_path / "stage"
 
     environment = os.environ.copy()
     environment["PATH"] = f"{fake_bin}:{environment['PATH']}"
     environment["COLCON_LOG"] = str(colcon_log)
     environment["ROS_SETUP"] = str(ros_setup)
-    environment["PX4_MSGS_SETUP"] = str(px4_msgs_setup)
     environment["ROS2_WORKSPACE"] = str(workspace)
+    environment["FAKE_INSTALL_PREFIX"] = str(stage / "install")
     result = subprocess.run(
-        ["bash", str(helper), "--test"],
+        ["bash", str(helper), "--test", "--stage", str(stage)],
         check=False,
         capture_output=True,
         text=True,
@@ -282,11 +293,15 @@ def test_workspace_helper_sources_underlays_without_nounset_then_builds_and_test
     )
 
     assert result.returncode == 0, result.stderr
-    assert colcon_log.read_text(encoding="utf-8").splitlines() == [
-        "build --symlink-install",
-        "test --event-handlers console_cohesion+",
-        "test-result --verbose",
-    ]
+    invocations = colcon_log.read_text(encoding="utf-8").splitlines()
+    assert len(invocations) == 3
+    assert " build " in f" {invocations[0]} "
+    assert "--executor sequential" in invocations[0]
+    assert "--packages-up-to uav_bringup" in invocations[0]
+    assert "-DBUILD_TESTING=ON" in invocations[0]
+    assert " test " in f" {invocations[1]} "
+    assert "--packages-up-to uav_bringup" in invocations[1]
+    assert invocations[2].startswith("test-result ")
 
 
 def test_hardware_topic_check_is_read_only_and_verifies_both_directions(

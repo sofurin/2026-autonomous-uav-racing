@@ -1,141 +1,118 @@
 # 2026 Autonomous UAV Racing
 
-浙江工业大学 2026 无人机自主竞速项目。
+浙江工业大学 2026 无人机自主飞行竞速项目的唯一代码仓库。
 
-本仓库用于保存团队自研的 ROS 2 节点、可复现的 NUC 运行配置、飞控接口约定和架构决策。PX4、`px4_msgs`、Micro XRCE-DDS Agent 等上游项目不直接复制进仓库，其版本记录在 [`dependencies.lock.md`](dependencies.lock.md) 中。
+本仓库以 2026-08-14 从 NUC 实机冻结的源码为飞行事实基线，不再以本地
+`racing_*` 重构版本推断实机状态。完整快照已打标签
+`baseline/nuc-live-20260814`，受保护的飞行配置和源码由 SHA-256 清单守卫。
 
-## 当前基线
+## 当前事实边界
 
-- 伴随计算机：Intel NUC，Ubuntu 22.04.5 LTS，x86_64
-- 开发方式：工作站通过 Remote SSH 连接 NUC
-- ROS 环境：Docker 容器中的 ROS 2 Humble
-- 飞控栈：PX4 `release/1.17`
-- ROS 2 与 PX4 接口：`px4_msgs` + Micro XRCE-DDS Agent
-- 相机与定位：Intel RealSense D435 双红外 + PX4 IMU + OpenVINS 已形成真机飞行基线；运行话题与标定文件仍按阶段 0 验收流程固化
-- 仿真载具：默认使用项目自有的 `gz_team_racer`；`gz_x500_depth` 仍可通过 launch 参数选择
+- NUC 活动源码：`uav_bringup`、`uav_controller`、`uav_perception`、修改后的
+  OpenVINS、`px4_msgs` 和 `px4_ros2_cpp`。
+- 飞控：CUAV FMU-V6X，PX4 `v1.17.0`，提交
+  `d6f12ad1c4f70ad3230afd7d86e971421e02fef4`。
+- 机载链路：D435 双红外、PX4 IMU、OpenVINS、ROS 2 Humble、Micro
+  XRCE-DDS、PX4 Offboard。
+- 两份保留 ULog 证明真实离地，但均在数秒内因外部视觉融合丢失进入
+  failsafe；不能称为稳定悬停或任务成功。
+- 2026-08-11 的旧 Python 单方门链有历史穿门成功证据，已完整保存在
+  `legacy/nuc-20260811/`；当前 C++ `obs_crossing` 尚无真机穿门证据。
+- 原本地 `racing_*` 代码仅作为 donor、仿真和回归材料，不能替换 NUC
+  飞行纵链，也不能在硬件启动中与 `uav_controller` 同时发布 `/fmu/in/*`。
 
-## 目标数据链路
+## 仓库结构
 
 ```text
-Camera (TBD)
-  -> camera driver
-  -> perception / localization
-  -> racing mission and trajectory nodes
-  -> px4_msgs (/fmu/in/* and /fmu/out/*)
-  -> Micro XRCE-DDS Agent
-  -> PX4 flight controller
-  -> ESC and motors
+ros2_ws/src/
+├── uav_bringup/                    # 当前唯一硬件编排入口
+├── uav_controller/                 # IMU/VIO 桥接与飞行控制
+├── uav_perception/                 # 当前单矩形障碍感知
+├── open_vins/                      # NUC 修改版运行包与 D435 配置
+├── px4_msgs/                       # NUC 精确版本 86d8239（vendored）
+├── px4-ros2-interface-lib/         # NUC 精确 px4_ros2_cpp 4a3370f
+└── racing_*/                       # donor/仿真，默认 NUC 构建不包含
+
+nuc_baseline/20260814/              # 完整实机源码、清单和只读审计元数据
+legacy/nuc-20260811/                # 历史成功单方门链
+provenance/                         # 根仓配置和补丁来源
+docs/                               # 架构、规则映射、证据和验收边界
 ```
 
-NUC 负责感知、定位、赛道决策和高层轨迹；PX4 飞控负责状态估计、姿态/位置闭环、安全保护和电机输出。
+第三方版本的机器可读锁定位于
+[`dependencies.lock.yaml`](dependencies.lock.yaml)。PX4 Autopilot 和 Micro
+XRCE-DDS Agent 由 [`dependencies.repos`](dependencies.repos) 拉取；NUC 的
+PX4 ROS 2 消息包和 OpenVINS 直接由本仓库唯一持有，禁止再 source 第二套
+`/opt/px4_msgs`。
 
-## 可复现开发环境
+## 干净构建
 
-首次使用：
+在 ROS 2 Humble 环境或本仓库容器内运行：
 
 ```bash
-cp .env.example .env
-./scripts/environment.sh simulation build
-./scripts/environment.sh simulation shell
+./scripts/build_workspace.sh
 ```
 
-进入容器后统一构建并测试：
+默认命令会：
+
+1. 校验 28 个飞行基线路径；
+2. 清除调用者继承的 ROS overlay 变量；
+3. 在新的临时 `build/install/log` 前缀中顺序构建；
+4. 只构建以 `uav_bringup` 为根的 NUC 依赖闭包；
+5. 确认所有包都来自新 install，且不存在无源码的旧
+   `gate_crossing_flight_node`。
+
+构建并运行 ROS 包测试：
 
 ```bash
 ./scripts/build_workspace.sh --test
 ```
 
-NUC 使用单独的硬件 profile：
+需要保留 install 时指定一个空目录：
 
 ```bash
-./scripts/environment.sh nuc build
-./scripts/environment.sh nuc shell
+./scripts/build_workspace.sh --stage /absolute/path/to/empty-stage
 ```
 
-两个 profile 使用相同的 ROS 2、`px4_msgs` 和 Micro XRCE-DDS Agent
-基线，但不会自动启动仿真或真机飞行进程。完整说明见
-[`docker/README.md`](docker/README.md)。
-
-## NUC 快速检查
-
-在 NUC 上执行：
+donor/仿真代码使用显式 profile，绝不是 NUC 部署默认值：
 
 ```bash
-./scripts/check_nuc_environment.sh
+./scripts/build_workspace.sh --profile donor --test
 ```
 
-已有旧 NUC 容器尚未迁移时，仍可临时使用兼容入口：
+仓库级工具测试单独运行：
 
 ```bash
-./scripts/start_ros2_container.sh
+python3 -m pytest -q
 ```
 
-该脚本只复用旧的本地镜像，不是团队环境基线。新机器和完成迁移后的
-NUC 应使用上面的 Compose profile。
+构建成功只证明源码和依赖闭环，不证明传感器通信、控制输出或真机飞行。
 
-## 文档
+## 2026 规则映射
 
-- [`docs/architecture.md`](docs/architecture.md)：系统边界、链路与当前验证状态
-- [`docs/simulation-and-camera.md`](docs/simulation-and-camera.md)：仿真、相机抽象和真机/仿真切换约定
-- [`docs/bringup.md`](docs/bringup.md)：建议的上电和启动顺序
-- [`docs/stage-0-acceptance.md`](docs/stage-0-acceptance.md)：阶段 0 的话题、依赖、标定、构建和五连飞验收门槛
-- [`docs/decisions/ADR-001-px4-native-ros2-dds.md`](docs/decisions/ADR-001-px4-native-ros2-dds.md)：采用 PX4 原生 ROS 2 DDS 桥接的决策
-- [`docs/decisions/ADR-002-reproducible-container-profiles.md`](docs/decisions/ADR-002-reproducible-container-profiles.md)：本地仿真与 NUC 环境统一方案
-- [`docs/decisions/ADR-003-canonical-source-and-legacy-runtime.md`](docs/decisions/ADR-003-canonical-source-and-legacy-runtime.md)：主仓库、NUC 旧运行栈与审计产物的边界
+当前官方规则要求机载自主感知、定位、规划和避障；选拔赛包含方门和圆门，
+决赛增加双门往返、上下翻转障碍和指定颜色刀旗绕行。赛道位置赛前随机，
+30 秒内必须起飞，全程 300 秒，起飞后禁止继续遥控。
 
-## ROS 2 包结构
+因此当前代码的主要缺口是圆门及 obs3–obs5、随机序列编排、全程 watchdog、
+视觉失效时禁止继续向冻结目标前飞，以及完整指定区降落。新增能力应围绕冻结
+飞行纵链实现，不重写已保护的 D435/OpenVINS/桥接/起飞配置。
 
-```text
-ros2_ws/src/
-├─ racing_bringup/          # 真机与仿真的统一启动入口
-├─ racing_description/      # 无人机模型、传感器安装位姿和坐标系
-├─ racing_camera/           # 相机、PX4 IMU 适配、参数与标定入口
-├─ racing_localization/     # OpenVINS 里程计到 PX4 的安全桥接
-├─ racing_perception/       # 门框和障碍物感知
-├─ racing_px4_control/      # Offboard 与 px4_msgs 接口
-└─ racing_simulation/       # PX4 SITL、Gazebo 场景和虚拟传感器
-```
+## 安全约束
 
-以上 7 个包均可构建。仿真进程、PX4 DDS 传输、最小 Offboard
-任务闭环以及单方门感知/穿越链路已经实现。当前真机基线使用 D435、
-OpenVINS 和 PX4；原 `uav_controller` 中的 IMU 与视觉里程计桥接已分别
-迁入 `racing_camera` 和 `racing_localization`。受控 OpenVINS 来源、话题
-合约和连续飞行记录仍必须通过阶段 0 验收，才能成为可复现比赛基线。
+- 实机原 `/home/zjutdeus/docker_ws/uav` 保持为只读回退源；不在原目录
+  `git clean`、`reset`、更新 submodule 或增量覆盖构建。
+- `racing-mavlink-proxy` 在 NUC 上保持禁用。旧 `socat fork` 实现曾造成
+  进程风暴；新单进程代理必须先配置 GCS `/32` 允许地址并完成失桨网络测试。
+- 真实验收顺序必须是：静态/构建 → 回放 → 失桨 DDS → 台架 → 低悬停 →
+  对准 → 穿门 → 赛道。每一级都绑定 Git 提交、参数、bag 和 ULog。
+- 未完成真机阶段前，文档必须写“未验证”，不能把单测、构建或仿真表述为
+  成功飞行。
 
-在本地仿真电脑上验证最小任务（自动解锁、起飞 1 m、悬停 5 s、
-前进 1 m、返回并降落）：
+## 关键文档
 
-```bash
-cd ~/uav/2026-autonomous-uav-racing
-source /opt/ros/humble/setup.bash
-source ~/uav/px4_msgs_ws/install/setup.bash
-source install/setup.bash
-
-ros2 launch racing_bringup offboard_demo.launch.py \
-  px4_dir:=$HOME/PX4-Autopilot \
-  headless:=false
-```
-
-这是唯一默认启用自动解锁的专用入口，只能用于 SITL。普通 bringup、硬件
-launch 和独立控制节点均保持 `allow_mission_start:=false` 和
-`allow_arming_command:=false`。硬件入口即使允许任务启动，也会强制关闭
-ROS 2 自动解锁并等待人工解锁。运行中可在另一
-终端请求安全中止：
-
-```bash
-ros2 service call /offboard_mission/abort std_srvs/srv/Trigger '{}'
-```
-
-任务状态可从 `/offboard_mission/state` 查看。详细接口和安全边界见
-[`docs/specs/minimal-offboard-mission.md`](docs/specs/minimal-offboard-mission.md)。
-
-`mode:=simulation` 已能编排外部 PX4 SITL、Micro XRCE-DDS Agent 和 Gazebo 相机桥。默认模型是项目自有的 `gz_team_racer`，外部 PX4 工作树仍作为依赖；首次使用需要运行 `racing_simulation/scripts/install_team_racer_px4.sh` 注册 airframe。具体启动方式和当前迁移边界见 [`docs/nuc-integration.md`](docs/nuc-integration.md)。
-
-`racing_planning` 和自定义消息包将在出现对应节点或消息定义时再创建，避免长期保留没有代码的空包。录包回放与跨包集成测试放在仓库级 `tests/`，无需单独建立 ROS 2 包。
-
-## 仓库约定
-
-- 自研代码进入本仓库，上游源码使用固定版本重新拉取。
-- 不提交 `build/`、`install/`、`log/`、飞行日志、录包、视频和本地密钥。
-- `.codex_tmp/`、`tmp/`、`test_results/` 和 `output/` 仅用于本地审计、测试与导出，不属于产品源码。
-- 硬件未接入或进程未启动时，文档必须写“未验证”，不能把构建成功当作真机通信成功。
+- [`docs/architecture.md`](docs/architecture.md)：唯一仓架构与迁移门禁
+- [`docs/decisions/ADR-004-nuc-authoritative-single-repository.md`](docs/decisions/ADR-004-nuc-authoritative-single-repository.md)：以 NUC 为准的决策
+- [`docs/evidence/2026-08-08-px4-firmware.md`](docs/evidence/2026-08-08-px4-firmware.md)：飞控版本证据与边界
+- [`docs/stage-0-acceptance.md`](docs/stage-0-acceptance.md)：分级验收标准
+- [`docs/nuc-integration.md`](docs/nuc-integration.md)：NUC 部署和硬件边界

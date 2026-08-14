@@ -2,15 +2,7 @@ repositories:
   PX4-Autopilot:
     type: git
     url: https://github.com/PX4/PX4-Autopilot.git
-    version: 6737fe1c3754a81a983b8f5aea6797b7d1669be6
-  px4_msgs:
-    type: git
-    url: https://github.com/PX4/px4_msgs.git
-    version: aed8488dcf71184231a7b3019a179268696b7ea1
-  px4-ros2-interface-lib:
-    type: git
-    url: https://github.com/Auterion/px4-ros2-interface-lib.git
-    version: 4a3370f084ac6f1ef001a4afa2b007845ffd0837
+    version: d6f12ad1c4f70ad3230afd7d86e971421e02fef4
   Micro-XRCE-DDS-Agent:
     type: git
     url: https://github.com/eProsima/Micro-XRCE-DDS-Agent.git

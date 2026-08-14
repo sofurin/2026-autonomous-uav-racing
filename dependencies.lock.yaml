@@ -1,0 +1,53 @@
+schema_version: 2
+
+flight_controller:
+  product: PX4 Autopilot
+  version: v1.17.0
+  commit: d6f12ad1c4f70ad3230afd7d86e971421e02fef4
+  hardware: CUAV_FMU_V6X
+  hardware_subtype: V6X001
+  evidence: docs/evidence/2026-08-08-px4-firmware.md
+
+external:
+  PX4-Autopilot:
+    origin: https://github.com/PX4/PX4-Autopilot.git
+    commit: d6f12ad1c4f70ad3230afd7d86e971421e02fef4
+    import_manifest: dependencies.repos
+  Micro-XRCE-DDS-Agent:
+    origin: https://github.com/eProsima/Micro-XRCE-DDS-Agent.git
+    commit: 155cfaaf8b7abac2e85d4a62d3649b09ace0be55
+    import_manifest: dependencies.repos
+
+vendored:
+  px4_msgs:
+    path: ros2_ws/src/px4_msgs
+    origin: https://github.com/PX4/px4_msgs.git
+    commit: 86d8239e962f6939e05c3737784f60c02fa884db
+    state: exact_upstream
+  px4_ros2_cpp:
+    path: ros2_ws/src/px4-ros2-interface-lib/px4_ros2_cpp
+    origin: https://github.com/Auterion/px4-ros2-interface-lib.git
+    commit: 4a3370f084ac6f1ef001a4afa2b007845ffd0837
+    state: exact_upstream_runtime_package
+  open_vins:
+    path: ros2_ws/src/open_vins
+    origin: https://github.com/rpng/open_vins.git
+    base_commit: 69488123ed9362dd44b6f28e7f4680abbff1442b
+    state: nuc_runtime_packages_with_controlled_modifications
+    modified_files:
+      - ov_init/src/init/InertialInitializerOptions.h
+      - ov_msckf/launch/display_ros2.rviz
+      - ov_msckf/launch/subscribe.launch.py
+      - ov_msckf/src/core/VioManagerHelper.cpp
+      - ov_msckf/src/ros/ROS2Visualizer.cpp
+      - ov_msckf/src/ros/ROS2Visualizer.h
+      - ov_msckf/src/run_subscribe_msckf.cpp
+      - ov_msckf/src/state/Propagator.cpp
+    added_files:
+      - config/d435/estimator_config.yaml
+      - config/d435/kalibr_imu_chain.yaml
+      - config/d435/kalibr_imucam_chain.yaml
+
+container:
+  ros_image: osrf/ros:humble-desktop@sha256:3d87cf339919a85cff7743ec9ba5e7ec81ccc26c9f722f1c7a6af5008dfdc128
+  pymavlink: 2.4.49
