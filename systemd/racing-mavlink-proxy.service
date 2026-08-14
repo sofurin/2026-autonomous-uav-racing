@@ -2,14 +2,24 @@
 Description=Bidirectional QGroundControl to PX4 MAVLink UDP proxy
 After=network-online.target
 Wants=network-online.target
-StartLimitIntervalSec=0
+StartLimitIntervalSec=60
+StartLimitBurst=5
 
 [Service]
 Type=simple
 EnvironmentFile=-/etc/default/racing-mavlink-proxy
 ExecStart=/usr/local/sbin/racing-mavlink-proxy
-Restart=always
-RestartSec=2
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=5
+KillMode=control-group
+DynamicUser=yes
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+TasksMax=8
+MemoryMax=128M
 
 [Install]
 WantedBy=multi-user.target

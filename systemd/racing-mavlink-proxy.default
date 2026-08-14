@@ -1,5 +1,13 @@
 # UDP port exposed to QGroundControl on the NUC Wi-Fi address.
+MAVLINK_GCS_BIND_ADDRESS=0.0.0.0
 MAVLINK_GCS_PORT=14550
+
+# Restrict this to the QGroundControl workstation (for example
+# 10.163.184.42/32) before enabling the service on a shared network.
+# MAVLINK_GCS_ALLOWED_CIDR=10.163.184.42/32
+
+# A second ground station cannot take over until this peer is idle.
+MAVLINK_GCS_PEER_TIMEOUT=30
 
 # PX4 Ethernet address and its GCS MAVLink UDP port.
 PX4_MAVLINK_ADDRESS=10.41.10.2

@@ -111,17 +111,28 @@ systemd Agent service.
 ## QGroundControl through the NUC
 
 When QGroundControl is on a Wi-Fi workstation rather than the PX4 Ethernet
-subnet, install the bidirectional UDP proxy:
+subnet, install the bounded single-process UDP proxy. Installation deliberately
+leaves it disabled:
 
 ```bash
 cd <canonical-checkout>
 sudo ./scripts/install_mavlink_proxy_service.sh
 ```
 
-The default endpoint is the NUC Wi-Fi address on UDP 14550. It forwards each
-QGC client session to the PX4 GCS endpoint at `10.41.10.2:14550`. Restrict the
-listener to the current workstation in UFW rather than exposing MAVLink to the
-whole Wi-Fi network:
+Before enabling it, set `MAVLINK_GCS_ALLOWED_CIDR` in
+`/etc/default/racing-mavlink-proxy` to the current workstation's `/32` address,
+then perform a propeller-off bidirectional telemetry test. Enable it only after
+that test:
+
+```bash
+sudo ./scripts/install_mavlink_proxy_service.sh --enable-now
+```
+
+The default endpoint is the NUC Wi-Fi address on UDP 14550. It forwards one
+active QGC peer to the PX4 GCS endpoint at `10.41.10.2:14550`; another peer
+cannot take over until the configured idle timeout expires. Restrict the
+listener in UFW as a second boundary rather than exposing MAVLink to the whole
+Wi-Fi network:
 
 ```bash
 sudo ufw allow in on wlo1 proto udp \
@@ -133,6 +144,11 @@ In QGroundControl, add a UDP communication link with local port 14550 and the
 NUC Wi-Fi address as a remote host on port 14550. The proxy does not arm the
 aircraft or send commands by itself, but an attached ground station can issue
 MAVLink commands and must be treated as a control authority.
+
+The historical `socat` implementation used a per-datagram fork mode and caused
+an unbounded process storm on the NUC. It must not be restored. The replacement
+uses one process and two UDP sockets, rejects a second listener instance, and
+has bounded systemd restart, task and memory limits.
 
 ## Gazebo GUI authorization
 
