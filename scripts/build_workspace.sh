@@ -123,7 +123,9 @@ set +u
 source "$ros_setup"
 set -u
 
-export CMAKE_BUILD_PARALLEL_LEVEL="${CMAKE_BUILD_PARALLEL_LEVEL:-1}"
+export CMAKE_BUILD_PARALLEL_LEVEL="${UAV_BUILD_JOBS:-1}"
+export MAKEFLAGS="-j${UAV_BUILD_JOBS:-1} -l${UAV_BUILD_JOBS:-1}"
+export CTEST_PARALLEL_LEVEL="${UAV_BUILD_JOBS:-1}"
 cmake_testing=OFF
 if [[ "$run_tests" == true ]]; then
   cmake_testing=ON

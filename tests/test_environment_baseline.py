@@ -77,12 +77,12 @@ def test_compose_profiles_share_the_project_and_keep_bringup_manual() -> None:
     assert "PX4_SERIAL_BAUD: ${PX4_SERIAL_BAUD:-921600}" in compose
 
 
-def test_entrypoint_sources_ros_and_only_the_project_overlay() -> None:
+def test_entrypoint_sources_ros_but_does_not_guess_a_project_overlay() -> None:
     entrypoint = _read("docker/entrypoint.sh")
 
     assert "source /opt/ros/humble/setup.bash" in entrypoint
     assert "/opt/px4_msgs" not in entrypoint
-    assert "/workspace/project/ros2_ws/install/setup.bash" in entrypoint
+    assert "/workspace/project/ros2_ws/install/setup.bash" not in entrypoint
     assert 'exec "$@"' in entrypoint
 
 

@@ -47,6 +47,8 @@ def test_vendored_px4_packages_are_the_only_message_source() -> None:
     combined = "\n".join((dockerfile, entrypoint, build_script))
 
     assert "/opt/px4_msgs" not in combined
+    assert "/workspace/project/ros2_ws/install/setup.bash" not in entrypoint
+    assert "source /opt/ros/humble/setup.bash" in entrypoint
     assert "aed8488dcf71184231a7b3019a179268696b7ea1" not in combined
     assert "libceres-dev" in dockerfile
     assert "libopencv-contrib-dev" in dockerfile
@@ -65,7 +67,9 @@ def test_default_build_profile_is_isolated_and_nuc_authoritative() -> None:
     assert "uav_bringup" in build_script
     assert "--executor" in build_script
     assert "sequential" in build_script
-    assert "CMAKE_BUILD_PARALLEL_LEVEL" in build_script
+    assert 'CMAKE_BUILD_PARALLEL_LEVEL="${UAV_BUILD_JOBS:-1}"' in build_script
+    assert 'MAKEFLAGS="-j${UAV_BUILD_JOBS:-1} -l${UAV_BUILD_JOBS:-1}"' in build_script
+    assert 'CTEST_PARALLEL_LEVEL="${UAV_BUILD_JOBS:-1}"' in build_script
     assert "verify_nuc_baseline.py" in build_script
     assert "PX4_MSGS_SETUP" not in build_script
     assert "/home/zjutdeus/docker_ws/uav/install" not in build_script
