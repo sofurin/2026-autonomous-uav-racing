@@ -51,6 +51,9 @@ def test_vendored_px4_packages_are_the_only_message_source() -> None:
     assert "libceres-dev" in dockerfile
     assert "libopencv-contrib-dev" in dockerfile
     assert "python3-rosdep" in dockerfile
+    assert "ARG BUILD_JOBS=1" in dockerfile
+    assert '--parallel "$BUILD_JOBS"' in dockerfile
+    assert 'parallel "$(nproc)"' not in dockerfile
 
 
 def test_default_build_profile_is_isolated_and_nuc_authoritative() -> None:

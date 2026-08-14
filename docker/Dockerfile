@@ -8,6 +8,7 @@ SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
 ARG RACING_UID=1000
 ARG RACING_GID=1000
+ARG BUILD_JOBS=1
 ENV DEBIAN_FRONTEND=noninteractive \
     ROS_DISTRO=humble \
     PX4_AUTOPILOT_DIR=/opt/upstream/PX4-Autopilot
@@ -62,7 +63,7 @@ RUN cmake \
       -S /opt/upstream/Micro-XRCE-DDS-Agent \
       -B /tmp/micro-xrce-agent-build \
       -DCMAKE_BUILD_TYPE=Release \
-    && cmake --build /tmp/micro-xrce-agent-build --parallel "$(nproc)" \
+    && cmake --build /tmp/micro-xrce-agent-build --parallel "$BUILD_JOBS" \
     && cmake --install /tmp/micro-xrce-agent-build \
     && ldconfig \
     && test -x "$(command -v MicroXRCEAgent)" \
