@@ -1,0 +1,4 @@
+## release/1.17...origin/release/1.17
+86d8239e962f6939e05c3737784f60c02fa884db
+origin	https://github.com/PX4/px4_msgs.git (fetch)
+origin	https://github.com/PX4/px4_msgs.git (push)

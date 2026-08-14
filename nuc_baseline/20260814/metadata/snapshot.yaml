@@ -5,20 +5,23 @@ source:
   workspace: /home/zjutdeus/docker_ws/uav
   authority: live_nuc
 capture:
-  regular_file_count: 1057
+  regular_file_count: 1066
   transport_archive:
     sha256: 9c2c47bcc24793ade411ecbc6e9cc29a3c1fcdfb4c94e3ac76e97a1d20267747
     bytes: 458301440
   file_manifest:
     path: source-files.sha256
-    sha256: 4abaf2c66d414c8017f704d9d65e19603f164beeb43f141ce9b8bbc298862de8
+    sha256: f15cdc2e1ada716dacdb75b5f50ae2641b60e31acea784c4dd5380418b8c4f3e
   stat_manifest:
     path: source-files.stat.tsv
-    sha256: 668b9e76ed4bcaea1714394d0d615d48e29c00a4f7114d42b3c10b86442afa15
+    sha256: b2ecdd0bee86e5d189d26e029a53ce60f82d203bcd9e7f87dfd824260ba572d3
+  remote_mode_manifest:
+    path: remote-file-modes.tsv
+    sha256: c17aade3624c619de2e1879b5b875dc6f3104d71e151c2e5c4c518cadd6f9624
 local_recovery_archive:
-  path_hint: /home/lenovo/uav/nuc-baseline-archives/20260814/nuc-live-20260814-source.tar.gz
-  sha256: 09770eee37692ed753dbe2374e4755dd2d89c1b857de04a52ac50cb18e17bd87
-  bytes: 171288388
+  path_hint: /home/lenovo/uav/nuc-baseline-archives/20260814/nuc-live-20260814-source-complete.tar.gz
+  sha256: 9d7b5bc738303dc895fa7ee1b944e03c715af97ae00139985b8069f859f6bedb
+  bytes: 171280676
 git_policy:
   full_snapshot_committed: false
   reason: upstream datasets and recovery-only material are excluded from Git

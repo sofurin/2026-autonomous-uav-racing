@@ -1,0 +1,620 @@
+diff --git a/ov_init/src/init/InertialInitializerOptions.h b/ov_init/src/init/InertialInitializerOptions.h
+index 47d1c3b..ba10e3b 100644
+--- a/ov_init/src/init/InertialInitializerOptions.h
++++ b/ov_init/src/init/InertialInitializerOptions.h
+@@ -414,4 +414,4 @@ struct InertialInitializerOptions {
+ 
+ } // namespace ov_init
+ 
+-#endif // OV_INIT_INERTIALINITIALIZEROPTIONS_H
+\ No newline at end of file
++#endif // OV_INIT_INERTIALINITIALIZEROPTIONS_H
+diff --git a/ov_msckf/launch/display_ros2.rviz b/ov_msckf/launch/display_ros2.rviz
+index a5f72a0..c4ed8c4 100644
+--- a/ov_msckf/launch/display_ros2.rviz
++++ b/ov_msckf/launch/display_ros2.rviz
+@@ -1,24 +1,8 @@
+ Panels:
+   - Class: rviz_common/Displays
+-    Help Height: 0
+     Name: Displays
+-    Property Tree Widget:
+-      Expanded: ~
+-      Splitter Ratio: 0.4882352948188782
+-    Tree Height: 272
+-  - Class: rviz_common/Selection
+-    Name: Selection
+-  - Class: rviz_common/Tool Properties
+-    Expanded:
+-      - /2D Nav Goal1
+-      - /Publish Point1
+-    Name: Tool Properties
+-    Splitter Ratio: 0.5886790156364441
+   - Class: rviz_common/Views
+-    Expanded:
+-      - /Current View1
+     Name: Views
+-    Splitter Ratio: 0.5
+ Visualization Manager:
+   Class: ""
+   Displays:
+@@ -28,10 +12,9 @@ Visualization Manager:
+       Color: 160; 160; 164
+       Enabled: true
+       Line Style:
+-        Line Width: 0.029999999329447746
++        Line Width: 0.03
+         Value: Lines
+       Name: Grid
+-      Normal Cell Count: 0
+       Offset:
+         X: 0
+         Y: 0
+@@ -40,65 +23,16 @@ Visualization Manager:
+       Plane Cell Count: 10
+       Reference Frame: <Fixed Frame>
+       Value: true
+-    - Class: rviz_default_plugins/TF
+-      Enabled: true
+-      Frame Timeout: 120
+-      Frames:
+-        All Enabled: true
+-        cam0:
+-          Value: true
+-        global:
+-          Value: true
+-        imu:
+-          Value: true
+-        truth:
+-          Value: true
+-      Marker Scale: 1
+-      Name: TF
+-      Show Arrows: false
+-      Show Axes: true
+-      Show Names: true
+-      Tree:
+-        global:
+-          imu:
+-            cam0:
+-              {}
+-          truth:
+-            {}
+-      Update Interval: 0
+-      Value: true
+-    - Class: rviz_default_plugins/Image
+-      Enabled: true
+-      Max Value: 1
+-      Median window: 5
+-      Min Value: 0
+-      Name: Image Tracks
+-      Normalize Range: true
+-      Queue Size: 10
+-      Topic: /ov_msckf/trackhist
+-      Unreliable: false
+-      Value: true
+-    - Class: rviz_default_plugins/Image
+-      Enabled: false
+-      Max Value: 1
+-      Median window: 5
+-      Min Value: 0
+-      Name: Current Depths
+-      Normalize Range: true
+-      Queue Size: 10
+-      Topic: /ov_msckf/loop_depth_colored
+-      Unreliable: false
+-      Value: false
+     - Alpha: 1
+       Buffer Length: 1
+       Class: rviz_default_plugins/Path
+       Color: 25; 255; 0
+       Enabled: true
+-      Head Diameter: 0.30000001192092896
+-      Head Length: 0.20000000298023224
+-      Length: 0.30000001192092896
++      Head Diameter: 0.3
++      Head Length: 0.2
++      Length: 0.3
+       Line Style: Billboards
+-      Line Width: 0.009999999776482582
++      Line Width: 0.01
+       Name: Path VIO
+       Offset:
+         X: 0
+@@ -106,204 +40,22 @@ Visualization Manager:
+         Z: 0
+       Pose Color: 255; 85; 255
+       Pose Style: None
+-      Radius: 0.029999999329447746
+-      Shaft Diameter: 0.10000000149011612
+-      Shaft Length: 0.10000000149011612
++      Radius: 0.03
++      Shaft Diameter: 0.1
++      Shaft Length: 0.1
+       Topic: /ov_msckf/pathimu
+-      Unreliable: false
+-      Value: true
+-    - Alpha: 1
+-      Buffer Length: 1
+-      Class: rviz_default_plugins/Path
+-      Color: 0; 255; 255
+-      Enabled: true
+-      Head Diameter: 0.30000001192092896
+-      Head Length: 0.20000000298023224
+-      Length: 0.30000001192092896
+-      Line Style: Billboards
+-      Line Width: 0.009999999776482582
+-      Name: Path GT
+-      Offset:
+-        X: 0
+-        Y: 0
+-        Z: 0
+-      Pose Color: 255; 85; 255
+-      Pose Style: None
+-      Radius: 0.029999999329447746
+-      Shaft Diameter: 0.10000000149011612
+-      Shaft Length: 0.10000000149011612
+-      Topic: /ov_msckf/pathgt
+-      Unreliable: false
+-      Value: true
+-    - Alpha: 0.800000011920929
+-      Autocompute Intensity Bounds: true
+-      Autocompute Value Bounds:
+-        Max Value: 10
+-        Min Value: -10
+-        Value: true
+-      Axis: Z
+-      Channel Name: intensity
+-      Class: rviz_default_plugins/PointCloud2
+-      Color: 252; 175; 62
+-      Color Transformer: FlatColor
+-      Decay Time: 0
+-      Enabled: true
+-      Invert Rainbow: false
+-      Max Color: 255; 255; 255
+-      Max Intensity: 4096
+-      Min Color: 0; 0; 0
+-      Min Intensity: 0
+-      Name: MSCKF Points
+-      Position Transformer: XYZ
+-      Queue Size: 10
+-      Selectable: true
+-      Size (Pixels): 8
+-      Size (m): 0.009999999776482582
+-      Style: Points
+-      Topic: /ov_msckf/points_msckf
+-      Unreliable: false
+-      Use Fixed Frame: true
+-      Use rainbow: true
+-      Value: true
+-    - Alpha: 1
+-      Autocompute Intensity Bounds: true
+-      Autocompute Value Bounds:
+-        Max Value: 10
+-        Min Value: -10
+-        Value: true
+-      Axis: Z
+-      Channel Name: intensity
+-      Class: rviz_default_plugins/PointCloud2
+-      Color: 255; 0; 0
+-      Color Transformer: FlatColor
+-      Decay Time: 0
+-      Enabled: true
+-      Invert Rainbow: false
+-      Max Color: 255; 255; 255
+-      Max Intensity: 4096
+-      Min Color: 0; 0; 0
+-      Min Intensity: 0
+-      Name: SLAM Points
+-      Position Transformer: XYZ
+-      Queue Size: 10
+-      Selectable: true
+-      Size (Pixels): 8
+-      Size (m): 0.009999999776482582
+-      Style: Points
+-      Topic: /ov_msckf/points_slam
+-      Unreliable: false
+-      Use Fixed Frame: true
+-      Use rainbow: true
+-      Value: true
+-    - Alpha: 1
+-      Autocompute Intensity Bounds: true
+-      Autocompute Value Bounds:
+-        Max Value: 10
+-        Min Value: -10
+-        Value: true
+-      Axis: Z
+-      Channel Name: intensity
+-      Class: rviz_default_plugins/PointCloud2
+-      Color: 117; 80; 123
+-      Color Transformer: FlatColor
+-      Decay Time: 0
+-      Enabled: true
+-      Invert Rainbow: false
+-      Max Color: 255; 255; 255
+-      Max Intensity: 4096
+-      Min Color: 0; 0; 0
+-      Min Intensity: 0
+-      Name: ARUCO Points
+-      Position Transformer: XYZ
+-      Queue Size: 10
+-      Selectable: true
+-      Size (Pixels): 15
+-      Size (m): 0.009999999776482582
+-      Style: Points
+-      Topic: /ov_msckf/points_aruco
+-      Unreliable: false
+-      Use Fixed Frame: true
+-      Use rainbow: true
+-      Value: true
+-    - Alpha: 1
+-      Autocompute Intensity Bounds: true
+-      Autocompute Value Bounds:
+-        Max Value: 10
+-        Min Value: -10
+-        Value: true
+-      Axis: Z
+-      Channel Name: intensity
+-      Class: rviz_default_plugins/PointCloud
+-      Color: 255; 255; 255
+-      Color Transformer: FlatColor
+-      Decay Time: 0
+-      Enabled: true
+-      Invert Rainbow: false
+-      Max Color: 255; 255; 255
+-      Max Intensity: 4096
+-      Min Color: 0; 0; 0
+-      Min Intensity: 0
+-      Name: ACTIVE Points
+-      Position Transformer: XYZ
+-      Queue Size: 10
+-      Selectable: true
+-      Size (Pixels): 3
+-      Size (m): 0.009999999776482582
+-      Style: Points
+-      Topic: /ov_msckf/loop_feats
+-      Unreliable: false
+-      Use Fixed Frame: true
+-      Use rainbow: true
+-      Value: true
+-    - Alpha: 1
+-      Autocompute Intensity Bounds: true
+-      Autocompute Value Bounds:
+-        Max Value: 10
+-        Min Value: -10
+-        Value: true
+-      Axis: Z
+-      Channel Name: intensity
+-      Class: rviz_default_plugins/PointCloud2
+-      Color: 255; 255; 127
+-      Color Transformer: FlatColor
+-      Decay Time: 0
+-      Enabled: true
+-      Invert Rainbow: false
+-      Max Color: 255; 255; 255
+-      Max Intensity: 4096
+-      Min Color: 0; 0; 0
+-      Min Intensity: 0
+-      Name: SIM Points
+-      Position Transformer: XYZ
+-      Queue Size: 10
+-      Selectable: true
+-      Size (Pixels): 3
+-      Size (m): 0.009999999776482582
+-      Style: Points
+-      Topic: /ov_msckf/points_sim
+-      Unreliable: false
+-      Use Fixed Frame: true
+-      Use rainbow: true
++      Unreliable: true
+       Value: true
+   Enabled: true
+   Global Options:
+     Background Color: 48; 48; 48
+     Fixed Frame: global
+-    Frame Rate: 60
++    Frame Rate: 30
+   Name: root
+   Tools:
+     - Class: rviz_default_plugins/MoveCamera
+     - Class: rviz_default_plugins/Select
+     - Class: rviz_default_plugins/FocusCamera
+-    - Class: rviz_default_plugins/Measure
+-      Line color: 128; 128; 0
+-    - Class: rviz_default_plugins/SetInitialPose
+-      Topic: /initialpose
+-    - Class: rviz_default_plugins/SetGoal
+-      Topic: /move_base_simple/goal
+-    - Class: rviz_default_plugins/PublishPoint
+-      Single click: true
+-      Topic: /clicked_point
+   Transformation:
+     Current:
+       Class: rviz_default_plugins/TF
+@@ -311,9 +63,9 @@ Visualization Manager:
+   Views:
+     Current:
+       Class: rviz_default_plugins/Orbit
+-      Distance: 10
++      Distance: 5
+       Enable Stereo Rendering:
+-        Stereo Eye Separation: 0.05999999865889549
++        Stereo Eye Separation: 0.06
+         Stereo Focal Distance: 1
+         Swap Stereo Eyes: false
+         Value: false
+@@ -322,32 +74,23 @@ Visualization Manager:
+         Y: 0
+         Z: 0
+       Focal Shape Fixed Size: false
+-      Focal Shape Size: 0.05000000074505806
++      Focal Shape Size: 0.05
+       Invert Z Axis: false
+       Name: Current View
+-      Near Clip Distance: 0.009999999776482582
+-      Pitch: 0.9453980326652527
++      Near Clip Distance: 0.01
++      Pitch: 0.8
+       Target Frame: <Fixed Frame>
+       Value: Orbit (rviz)
+-      Yaw: 0.7853981852531433
++      Yaw: 0.8
+     Saved: ~
+ Window Geometry:
+-  Current Depths:
+-    collapsed: false
+   Displays:
+     collapsed: false
+-  Height: 690
++  Height: 720
+   Hide Left Dock: false
+   Hide Right Dock: true
+-  Image Tracks:
+-    collapsed: false
+-  QMainWindow State: 000000ff00000000fd00000004000000000000016a00000258fc020000000bfb0000001200530065006c0065006300740069006f006e00000001e10000009b0000005c00fffffffb0000001e0054006f006f006c002000500072006f007000650072007400690065007302000001ed000001df00000185000000a3fb000000120056006900650077007300200054006f006f02000001df000002110000018500000122fb000000200054006f006f006c002000500072006f0070006500720074006900650073003203000002880000011d000002210000017afb000000100044006900730070006c006100790073010000003d0000014d000000c900fffffffb0000002000730065006c0065006300740069006f006e00200062007500660066006500720200000138000000aa0000023a00000294fb00000014005700690064006500530074006500720065006f02000000e6000000d2000003ee0000030bfb0000000c004b0069006e0065006300740200000186000001060000030c00000261fb000000180049006d00610067006500200054007200610063006b00730100000190000001050000002800fffffffb0000000a0049006d00610067006501000001c60000011c0000000000000000fb0000001c00430075007200720065006e0074002000440065007000740068007300000001eb000000b50000002800ffffff000000010000010f00000218fc0200000003fb0000001e0054006f006f006c002000500072006f00700065007200740069006500730100000041000000780000000000000000fb0000000a00560069006500770073000000003d00000218000000a400fffffffb0000001200530065006c0065006300740069006f006e010000025a000000b200000000000000000000000200000490000000a9fc0100000001fb0000000a00560069006500770073030000004e00000080000002e10000019700000003000004420000003efc0100000002fb0000000800540069006d00650100000000000004420000000000000000fb0000000800540069006d006501000000000000045000000000000000000000039b0000025800000004000000040000000800000008fc0000000100000002000000010000000a0054006f006f006c00730100000000ffffffff0000000000000000
+-  Selection:
+-    collapsed: false
+-  Tool Properties:
+-    collapsed: false
+   Views:
+     collapsed: true
+-  Width: 1291
+-  X: 2051
+-  Y: 110
++  Width: 1280
++  X: 0
++  Y: 0
+diff --git a/ov_msckf/launch/subscribe.launch.py b/ov_msckf/launch/subscribe.launch.py
+index 58b8874..5930a63 100644
+--- a/ov_msckf/launch/subscribe.launch.py
++++ b/ov_msckf/launch/subscribe.launch.py
+@@ -44,7 +44,12 @@ launch_args = [
+         name="save_total_state",
+         default_value="false",
+         description="record the total state with calibration and features to a txt file",
+-    )
++    ),
++    DeclareLaunchArgument(
++        name="publish_track_image",
++        default_value="false",
++        description="publish the expensive OpenVINS diagnostic track image",
++    ),
+ ]
+ 
+ def launch_setup(context):
+@@ -85,6 +90,7 @@ def launch_setup(context):
+             {"use_stereo": LaunchConfiguration("use_stereo")},
+             {"max_cameras": LaunchConfiguration("max_cameras")},
+             {"save_total_state": LaunchConfiguration("save_total_state")},
++            {"publish_track_image": LaunchConfiguration("publish_track_image")},
+             {"config_path": config_path},
+         ],
+     )
+diff --git a/ov_msckf/src/core/VioManagerHelper.cpp b/ov_msckf/src/core/VioManagerHelper.cpp
+index 48198bc..d6b6e0f 100644
+--- a/ov_msckf/src/core/VioManagerHelper.cpp
++++ b/ov_msckf/src/core/VioManagerHelper.cpp
+@@ -116,6 +116,10 @@ bool VioManager::try_to_initialize(const ov_core::CameraData &message) {
+       // Set the state time
+       state->_timestamp = timestamp;
+       startup_time = timestamp;
++      // Static initialization followed immediately by accepted ZUPT updates
++      // is already a valid filter state. Mark the initialization timestamp as
++      // the first update so ROS output is not blocked waiting for motion.
++      timelastupdate = timestamp;
+ 
+       // Cleanup any features older than the initialization time
+       // Also increase the number of features to the desired amount during estimation
+diff --git a/ov_msckf/src/ros/ROS2Visualizer.cpp b/ov_msckf/src/ros/ROS2Visualizer.cpp
+index e91cd74..ea09f47 100644
+--- a/ov_msckf/src/ros/ROS2Visualizer.cpp
++++ b/ov_msckf/src/ros/ROS2Visualizer.cpp
+@@ -38,6 +38,11 @@ using namespace ov_msckf;
+ ROS2Visualizer::ROS2Visualizer(std::shared_ptr<rclcpp::Node> node, std::shared_ptr<VioManager> app, std::shared_ptr<Simulator> sim)
+     : _node(node), _app(app), _sim(sim), thread_update_running(false) {
+ 
++  if (!_node->has_parameter("publish_track_image")) {
++    _node->declare_parameter<bool>("publish_track_image", false);
++  }
++  _node->get_parameter("publish_track_image", publish_track_image);
++
+   // Setup our transform broadcaster
+   mTfBr = std::make_shared<tf2_ros::TransformBroadcaster>(node);
+ 
+@@ -49,7 +54,8 @@ ROS2Visualizer::ROS2Visualizer(std::shared_ptr<rclcpp::Node> node, std::shared_p
+   PRINT_DEBUG("Publishing: %s\n", pub_poseimu->get_topic_name());
+   pub_odomimu = node->create_publisher<nav_msgs::msg::Odometry>("odomimu", 2);
+   PRINT_DEBUG("Publishing: %s\n", pub_odomimu->get_topic_name());
+-  pub_pathimu = node->create_publisher<nav_msgs::msg::Path>("pathimu", 2);
++  pub_pathimu = node->create_publisher<nav_msgs::msg::Path>(
++      "pathimu", rclcpp::SensorDataQoS().keep_last(2));
+   PRINT_DEBUG("Publishing: %s\n", pub_pathimu->get_topic_name());
+ 
+   // 3D points publishing
+@@ -63,8 +69,10 @@ ROS2Visualizer::ROS2Visualizer(std::shared_ptr<rclcpp::Node> node, std::shared_p
+   PRINT_DEBUG("Publishing: %s\n", pub_points_sim->get_topic_name());
+ 
+   // Our tracking image
+-  it_pub_tracks = it.advertise("trackhist", 2);
+-  PRINT_DEBUG("Publishing: %s\n", it_pub_tracks.getTopic().c_str());
++  if (publish_track_image) {
++    it_pub_tracks = it.advertise("trackhist", 2);
++    PRINT_DEBUG("Publishing: %s\n", it_pub_tracks.getTopic().c_str());
++  }
+ 
+   // Groundtruth publishers
+   pub_posegt = node->create_publisher<geometry_msgs::msg::PoseStamped>("posegt", 2);
+@@ -170,7 +178,12 @@ void ROS2Visualizer::setup_subscribers(std::shared_ptr<ov_core::YamlParser> pars
+   _node->declare_parameter<std::string>("topic_imu", "/imu0");
+   _node->get_parameter("topic_imu", topic_imu);
+   parser->parse_external("relative_config_imu", "imu0", "rostopic", topic_imu);
+-  sub_imu = _node->create_subscription<sensor_msgs::msg::Imu>(topic_imu, rclcpp::SensorDataQoS(),
++  // OpenVINS performs camera updates inline in the flight configuration.  A
++  // feature-update spike can exceed the default SensorDataQoS depth of five
++  // samples (only 50 ms at 100 Hz), leaving propagation without an IMU sample
++  // on each side of the requested interval.  Two seconds of IMU buffering is
++  // small in memory and prevents executor stalls from creating that gap.
++  sub_imu = _node->create_subscription<sensor_msgs::msg::Imu>(topic_imu, rclcpp::SensorDataQoS().keep_last(200),
+                                                               std::bind(&ROS2Visualizer::callback_inertial, this, std::placeholders::_1));
+   PRINT_INFO("subscribing to IMU: %s\n", topic_imu.c_str());
+ 
+@@ -450,10 +463,9 @@ void ROS2Visualizer::callback_inertial(const sensor_msgs::msg::Imu::SharedPtr ms
+   // If the processing queue is currently active / running just return so we can keep getting measurements
+   // Otherwise create a second thread to do our update in an async manor
+   // The visualization of the state, images, and features will be synchronous with the update!
+-  if (thread_update_running)
++  if (thread_update_running.exchange(true))
+     return;
+-  thread_update_running = true;
+-  std::thread thread([&] {
++  auto process_camera_queue = [this, message] {
+     // Lock on the queue (prevents new images from appending)
+     std::lock_guard<std::mutex> lck(camera_queue_mtx);
+ 
+@@ -484,13 +496,14 @@ void ROS2Visualizer::callback_inertial(const sensor_msgs::msg::Imu::SharedPtr ms
+       }
+     }
+     thread_update_running = false;
+-  });
++  };
+ 
+-  // If we are single threaded, then run single threaded
+-  // Otherwise detach this thread so it runs in the background!
++  // Process inline in single-threaded mode. Constructing and joining a new
++  // std::thread for every 100 Hz IMU callback adds avoidable CPU overhead.
+   if (!_app->get_params().use_multi_threading_subs) {
+-    thread.join();
++    process_camera_queue();
+   } else {
++    std::thread thread(std::move(process_camera_queue));
+     thread.detach();
+   }
+ }
+@@ -645,6 +658,9 @@ void ROS2Visualizer::publish_state() {
+ 
+ void ROS2Visualizer::publish_images() {
+ 
++  if (!publish_track_image)
++    return;
++
+   // Return if we have already visualized
+   if (_app->get_state() == nullptr)
+     return;
+diff --git a/ov_msckf/src/ros/ROS2Visualizer.h b/ov_msckf/src/ros/ROS2Visualizer.h
+index a737f80..d1b2fb9 100644
+--- a/ov_msckf/src/ros/ROS2Visualizer.h
++++ b/ov_msckf/src/ros/ROS2Visualizer.h
+@@ -179,7 +179,7 @@ protected:
+   boost::posix_time::ptime rT1, rT2;
+ 
+   // Thread atomics
+-  std::atomic<bool> thread_update_running;
++  std::atomic<bool> thread_update_running{false};
+ 
+   /// Queue up camera measurements sorted by time and trigger once we have
+   /// exactly one IMU measurement with timestamp newer than the camera measurement
+@@ -194,7 +194,6 @@ protected:
+   // Last timestamp we visualized at
+   double last_visualization_timestamp = 0;
+   double last_visualization_timestamp_image = 0;
+-
+   // Our groundtruth states
+   std::map<double, Eigen::Matrix<double, 17, 1>> gt_states;
+ 
+@@ -202,6 +201,7 @@ protected:
+   std::vector<geometry_msgs::msg::PoseStamped> poses_gt;
+   bool publish_global2imu_tf = true;
+   bool publish_calibration_tf = true;
++  bool publish_track_image = false;
+ 
+   // Files and if we should save total state
+   bool save_total_state = false;
+diff --git a/ov_msckf/src/run_subscribe_msckf.cpp b/ov_msckf/src/run_subscribe_msckf.cpp
+index 6a5b341..6e7806b 100644
+--- a/ov_msckf/src/run_subscribe_msckf.cpp
++++ b/ov_msckf/src/run_subscribe_msckf.cpp
+@@ -82,7 +82,6 @@ int main(int argc, char **argv) {
+   // Create our VIO system
+   VioManagerOptions params;
+   params.print_and_load(parser);
+-  params.use_multi_threading_subs = true;
+   sys = std::make_shared<VioManager>(params);
+ #if ROS_AVAILABLE == 1
+   viz = std::make_shared<ROS1Visualizer>(nh, sys);
+@@ -95,7 +94,18 @@ int main(int argc, char **argv) {
+   // Ensure we read in all parameters required
+   if (!parser->successful()) {
+     PRINT_ERROR(RED "unable to parse all parameters, please fix\n" RESET);
++#if ROS_AVAILABLE == 2
++    // Release ROS entities while the context is still valid. The visualizer
++    // owns subscriptions/publishers and shared references to both node and VIO.
++    viz.reset();
++    sys.reset();
++    parser.reset();
++    node.reset();
++    rclcpp::shutdown();
++    return EXIT_FAILURE;
++#else
+     std::exit(EXIT_FAILURE);
++#endif
+   }
+ 
+   // Spin off to ROS
+@@ -107,7 +117,12 @@ int main(int argc, char **argv) {
+   ros::waitForShutdown();
+ #elif ROS_AVAILABLE == 2
+   // rclcpp::spin(node);
+-  rclcpp::executors::MultiThreadedExecutor executor;
++  // The filter state is shared by IMU and camera callbacks.  A multi-threaded
++  // executor can enter feed_measurement_imu while an inline camera update is
++  // mutating the same state, even when multi_threading_subs is disabled.
++  // Serialize ROS callbacks here; the explicitly enabled asynchronous camera
++  // worker remains available through use_multi_threading_subs when requested.
++  rclcpp::executors::SingleThreadedExecutor executor;
+   executor.add_node(node);
+   executor.spin();
+ #endif
+@@ -117,6 +132,13 @@ int main(int argc, char **argv) {
+ #if ROS_AVAILABLE == 1
+   ros::shutdown();
+ #elif ROS_AVAILABLE == 2
++  // Remove the node before destroying the publishers/subscriptions owned by
++  // the visualizer, then release every node owner before shutting ROS down.
++  executor.remove_node(node);
++  viz.reset();
++  sys.reset();
++  parser.reset();
++  node.reset();
+   rclcpp::shutdown();
+ #endif
+ 
+diff --git a/ov_msckf/src/state/Propagator.cpp b/ov_msckf/src/state/Propagator.cpp
+index 47879ec..d784ab3 100644
+--- a/ov_msckf/src/state/Propagator.cpp
++++ b/ov_msckf/src/state/Propagator.cpp
+@@ -1013,4 +1013,4 @@ Eigen::MatrixXd Propagator::compute_H_Tg(std::shared_ptr<State> state, const Eig
+   Eigen::MatrixXd H_Tg = Eigen::MatrixXd::Zero(3, 9);
+   H_Tg << a_1 * I_3x3, a_2 * I_3x3, a_3 * I_3x3;
+   return H_Tg;
+-}
+\ No newline at end of file
++}

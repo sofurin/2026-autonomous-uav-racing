@@ -1,0 +1,4 @@
+imu_topic: "/vio/imu"
+imu_rate: 100
+measure_rate: 100
+sequence_time: 10800

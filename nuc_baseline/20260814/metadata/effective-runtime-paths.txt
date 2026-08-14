@@ -1,0 +1,10 @@
+verified_at=2026-08-14T20:34:00+08:00
+container_mount=/home/zjutdeus/docker_ws:/root/docker_ws
+hardware_install_link=/root/docker_ws/uav/src/uav_bringup/launch/hardware.launch.py
+hardware_source_sha256=748d7d47ad6a93b3efb4d75138fe3684fff6eef215c5d837acf8104b1cbf8423
+openvins_install_link=/root/docker_ws/uav/src/open_vins/config/d435/estimator_config.yaml
+openvins_effective_source_sha256=1b10c4bdf022a0ae17da17a6c684c4b4db65cf13cfb80734037ab651f5c2600d
+openvins_effective_track_frequency_hz=21.0
+root_provenance_config_sha256=e3f619490d05415c0e7e8b2c3f13b32378edf000457cef65b6f6463be8f95a53
+root_provenance_track_frequency_hz=31.0
+resolution=container install uses symlink-install and therefore resolves the nested live source; the differing root config is provenance, not the current effective runtime file

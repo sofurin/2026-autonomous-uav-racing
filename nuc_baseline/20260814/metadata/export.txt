@@ -1,4 +1,4 @@
-host=10.163.184.126
+host=nuc-13
 source=/home/zjutdeus/docker_ws/uav
 archive_sha256=9c2c47bcc24793ade411ecbc6e9cc29a3c1fcdfb4c94e3ac76e97a1d20267747
 archive_bytes=458301440

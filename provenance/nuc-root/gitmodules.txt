@@ -1,0 +1,9 @@
+[submodule "src/open_vins"]
+	path = src/open_vins
+	url = https://github.com/rpng/open_vins.git
+[submodule "src/px4_msgs"]
+	path = src/px4_msgs
+	url = https://github.com/PX4/px4_msgs.git
+[submodule "src/px4-ros2-interface-lib"]
+	path = src/px4-ros2-interface-lib
+	url = https://github.com/Auterion/px4-ros2-interface-lib.git

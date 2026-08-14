@@ -1,0 +1,6 @@
+/home/zjutdeus/docker_ws/uav/bags/hover_20260813_015652/hover_20260813_015652_0.db3	13746176	2026-08-13T01:58:50.6788264260+0800
+/home/zjutdeus/docker_ws/uav/bags/hover_20260813_015652/metadata.yaml	9543	2026-08-13T01:58:50.6978255630+0800
+/home/zjutdeus/docker_ws/uav/bags/hover_20260813_023403/hover_20260813_023403_0.db3	8241152	2026-08-13T02:35:11.1120677390+0800
+/home/zjutdeus/docker_ws/uav/bags/hover_20260813_023403/metadata.yaml	10724	2026-08-13T02:35:11.1890695850+0800
+/home/zjutdeus/docker_ws/flight_logs/px4-log-138.ulg	637438	2026-08-09T00:05:12.2261365800+0800
+/home/zjutdeus/docker_ws/flight_logs/px4-log-139.ulg	637833	2026-08-09T00:05:13.2911301350+0800

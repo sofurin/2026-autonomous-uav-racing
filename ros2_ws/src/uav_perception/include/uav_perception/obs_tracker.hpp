@@ -1,0 +1,155 @@
+#pragma once
+
+/// @file obs_tracker.hpp
+/// @brief EMA center tracker with jump rejection, timeout, and target lock.
+
+#include "uav_perception/types.hpp"
+
+#include <Eigen/Dense>
+
+#include <algorithm>
+#include <cmath>
+#include <optional>
+#include <stdexcept>
+#include <vector>
+
+namespace uav_perception {
+
+// ================================================================
+// ObsCenterTracker
+// ================================================================
+class ObsCenterTracker {
+ public:
+  explicit ObsCenterTracker(const TrackerConfig& config = {}) : cfg_(config) {
+    if (cfg_.smoothing_alpha <= 0.0 || cfg_.smoothing_alpha > 1.0)
+      throw std::invalid_argument("smoothing_alpha must be in (0, 1]");
+    if (cfg_.max_center_jump_m <= 0.0)
+      throw std::invalid_argument("max_center_jump_m must be positive");
+    if (cfg_.min_confirmations <= 0)
+      throw std::invalid_argument("min_confirmations must be positive");
+    if (cfg_.timeout_s <= 0.0)
+      throw std::invalid_argument("timeout_s must be positive");
+  }
+
+  TrackState update(const Eigen::Vector3d& center, double stamp_s) {
+    if (!center.allFinite())
+      throw std::invalid_argument("center must contain three finite coordinates");
+    if (last_obs_s_ && stamp_s < *last_obs_s_)
+      throw std::invalid_argument("observation timestamps cannot move backwards");
+
+    const bool expired =
+        last_obs_s_ && (stamp_s - *last_obs_s_ > cfg_.timeout_s);
+    const bool jumped =
+        center_ &&
+        ((center - *center_).norm() > cfg_.max_center_jump_m);
+
+    if (!center_ || expired || jumped) {
+      center_ = center;
+      confirmations_ = 1;
+    } else {
+      *center_ = cfg_.smoothing_alpha * center +
+                 (1.0 - cfg_.smoothing_alpha) * (*center_);
+      confirmations_++;
+    }
+    last_obs_s_ = stamp_s;
+    return state();
+  }
+
+  bool miss(double stamp_s) {
+    if (!last_obs_s_) return false;
+    if (stamp_s < *last_obs_s_)
+      throw std::invalid_argument("observation timestamps cannot move backwards");
+    if (stamp_s - *last_obs_s_ > cfg_.timeout_s) {
+      center_.reset();
+      confirmations_ = 0;
+      last_obs_s_.reset();
+      return true;
+    }
+    return false;
+  }
+
+ private:
+  TrackState state() const {
+    if (!center_)
+      throw std::runtime_error("tracker has no active observation");
+    return {*center_, confirmations_,
+            confirmations_ >= cfg_.min_confirmations};
+  }
+
+  TrackerConfig cfg_;
+  std::optional<Eigen::Vector3d> center_;
+  int confirmations_ = 0;
+  std::optional<double> last_obs_s_;
+};
+
+// ================================================================
+// ObsTargetLock
+// ================================================================
+class ObsTargetLock {
+ public:
+  explicit ObsTargetLock(const TargetLockConfig& config = {}) : cfg_(config) {
+    if (cfg_.max_horizontal_jump_m <= 0.0)
+      throw std::invalid_argument("max_horizontal_jump_m must be positive");
+    if (cfg_.max_vertical_jump_m <= 0.0)
+      throw std::invalid_argument("max_vertical_jump_m must be positive");
+    if (cfg_.max_depth_jump_m <= 0.0)
+      throw std::invalid_argument("max_depth_jump_m must be positive");
+  }
+
+  bool locked() const { return locked_; }
+
+  void reset() {
+    ref_center_.reset();
+    locked_ = false;
+  }
+
+  std::optional<int> select_index(
+      const std::vector<Eigen::Vector3d>& centers) const {
+    if (centers.empty()) return std::nullopt;
+    if (!ref_center_) return 0;
+
+    const Eigen::Vector3d& ref = *ref_center_;
+    struct Candidate {
+      double dist;
+      int index;
+    };
+    std::vector<Candidate> admissible;
+
+    for (int i = 0; i < static_cast<int>(centers.size()); ++i) {
+      const Eigen::Vector3d delta =
+          (centers[i] - ref).cwiseAbs();
+      if (delta.x() <= cfg_.max_horizontal_jump_m &&
+          delta.y() <= cfg_.max_vertical_jump_m &&
+          delta.z() <= cfg_.max_depth_jump_m) {
+        const double n =
+            std::pow(delta.x() / cfg_.max_horizontal_jump_m, 2) +
+            std::pow(delta.y() / cfg_.max_vertical_jump_m, 2) +
+            std::pow(delta.z() / cfg_.max_depth_jump_m, 2);
+        admissible.push_back({n, i});
+      }
+    }
+
+    if (!admissible.empty()) {
+      return std::min_element(admissible.begin(), admissible.end(),
+                              [](const Candidate& a, const Candidate& b) {
+                                return a.dist < b.dist;
+                              })
+          ->index;
+    }
+    return locked_ ? std::optional<int>{} : 0;
+  }
+
+  void observe(const Eigen::Vector3d& center, bool confirmed) {
+    if (!center.allFinite())
+      throw std::invalid_argument("center must contain three finite coordinates");
+    ref_center_ = center;
+    locked_ = locked_ || confirmed;
+  }
+
+ private:
+  TargetLockConfig cfg_;
+  std::optional<Eigen::Vector3d> ref_center_;
+  bool locked_ = false;
+};
+
+}  // namespace uav_perception

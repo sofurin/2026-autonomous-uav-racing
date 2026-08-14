@@ -1,0 +1,26 @@
+2026-08-14T20:21:04+08:00
+ Static hostname: nuc-13
+       Icon name: computer-desktop
+         Chassis: desktop
+      Machine ID: [redacted from public repository]
+         Boot ID: [redacted from public repository]
+Operating System: Ubuntu 22.04.5 LTS
+          Kernel: Linux 6.8.0-124-generic
+    Architecture: x86-64
+ Hardware Vendor: ASUSTeK COMPUTER INC.
+  Hardware Model: NUC13ANKi5
+Linux nuc-13 6.8.0-124-generic #124~22.04.1-Ubuntu SMP PREEMPT_DYNAMIC Tue May 26 21:05:19 UTC  x86_64 x86_64 x86_64 GNU/Linux
+               total        used        free      shared  buff/cache   available
+内存：      3.4Gi       632Mi       266Mi        23Mi       2.5Gi       2.5Gi
+交换：       17Gi       187Mi        17Gi
+文件系统                  类型  大小  已用  可用 已用% 挂载点
+/dev/mapper/vgubuntu-root ext4  467G  192G  251G   44% /
+/dev/mapper/vgubuntu-root ext4  467G  192G  251G   44% /
+NRestarts=74
+MemoryCurrent=[not set]
+TasksCurrent=[not set]
+ActiveState=failed
+SubState=failed
+UnitFileState=enabled
+socat=0
+tasks=328

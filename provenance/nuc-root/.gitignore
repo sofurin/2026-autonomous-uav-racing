@@ -1,0 +1,30 @@
+# ROS 2 / colcon outputs
+build/
+install/
+log/
+src/build/
+src/install/
+src/log/
+
+# Flight recordings and local recovery files
+bags/
+.codex_backup/
+*.db3
+*.mcap
+*.bag
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+
+# Python/editor generated files
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.vscode/
+.idea/
+
+# Native build products
+*.o
+*.a
+*.so
+compile_commands.json

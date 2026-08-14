@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<CycloneDDS xmlns="https://cdds.io/config">
+  <Domain id="any">
+    <General>
+      <!-- The NUC also has a PX4-only Ethernet interface (10.41.10.1).
+           Pin ROS 2 DDS to Wi-Fi so remote visualization does not advertise
+           unreachable PX4-network addresses to the operator laptop. -->
+      <Interfaces>
+        <NetworkInterface name="wlo1" priority="default" multicast="default" />
+      </Interfaces>
+      <AllowMulticast>true</AllowMulticast>
+    </General>
+    <Discovery>
+      <ParticipantIndex>auto</ParticipantIndex>
+      <MaxAutoParticipantIndex>120</MaxAutoParticipantIndex>
+    </Discovery>
+  </Domain>
+</CycloneDDS>

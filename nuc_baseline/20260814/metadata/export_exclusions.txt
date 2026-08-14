@@ -1,0 +1,8 @@
+The read-only source archive intentionally excluded:
+- every .git directory (Git state is captured separately under metadata/)
+- build/, install/, log/, bags/
+- __pycache__/, *.pyc, *.pyo
+- .cache/, .pytest_cache/, .mypy_cache/
+- device files, container layers, ROS runtime state
+- bag/ULog payloads (only inventory and hashes are retained)
+No PX4 parameter dump was available from an inactive flight stack.

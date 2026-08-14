@@ -24,7 +24,11 @@ def _write_manifest(root: Path, manifest: Path) -> None:
     manifest.write_text("".join(entries), encoding="utf-8")
 
 
-def _run_verifier(root: Path, manifest: Path) -> subprocess.CompletedProcess[str]:
+def _run_verifier(
+    root: Path,
+    manifest: Path,
+    *extra_arguments: str,
+) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         [
             sys.executable,
@@ -33,6 +37,7 @@ def _run_verifier(root: Path, manifest: Path) -> subprocess.CompletedProcess[str
             str(root),
             "--manifest",
             str(manifest),
+            *extra_arguments,
         ],
         check=False,
         capture_output=True,
@@ -88,3 +93,40 @@ def test_verifier_rejects_paths_outside_the_snapshot(tmp_path: Path) -> None:
 
     assert result.returncode == 2
     assert "unsafe manifest path" in result.stderr
+
+
+def test_verifier_can_check_a_protected_subset(tmp_path: Path) -> None:
+    repository = tmp_path / "repository"
+    repository.mkdir()
+    protected = repository / "flight.yaml"
+    protected.write_text("altitude: 0.5\n", encoding="utf-8")
+    manifest = tmp_path / "flight-baseline.sha256"
+    _write_manifest(repository, manifest)
+    (repository / "new-mission.yaml").write_text("altitude: 1.5\n", encoding="utf-8")
+
+    result = _run_verifier(repository, manifest, "--allow-unexpected")
+
+    assert result.returncode == 0, result.stderr
+    assert "verified 1 files" in result.stdout
+
+    protected.write_text("altitude: 0.6\n", encoding="utf-8")
+    result = _run_verifier(repository, manifest, "--allow-unexpected")
+
+    assert result.returncode == 1
+    assert "modified: flight.yaml" in result.stderr
+
+
+def test_imported_flight_and_legacy_baselines_are_unchanged() -> None:
+    metadata = REPOSITORY_ROOT / "nuc_baseline" / "20260814" / "metadata"
+
+    for manifest_name, expected_count in (
+        ("flight-baseline.sha256", 28),
+        ("legacy-baseline.sha256", 126),
+    ):
+        result = _run_verifier(
+            REPOSITORY_ROOT,
+            metadata / manifest_name,
+            "--allow-unexpected",
+        )
+        assert result.returncode == 0, result.stderr
+        assert f"verified {expected_count} files" in result.stdout

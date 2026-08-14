@@ -1,0 +1,4 @@
+## release/1.17...origin/release/1.17
+4a3370f084ac6f1ef001a4afa2b007845ffd0837
+origin	https://github.com/Auterion/px4-ros2-interface-lib.git (fetch)
+origin	https://github.com/Auterion/px4-ros2-interface-lib.git (push)

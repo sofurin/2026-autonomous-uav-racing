@@ -1,0 +1,153 @@
+diff --git a/ov_init/src/init/InertialInitializerOptions.h b/ov_init/src/init/InertialInitializerOptions.h
+index 47d1c3b..ba10e3b 100644
+--- a/ov_init/src/init/InertialInitializerOptions.h
++++ b/ov_init/src/init/InertialInitializerOptions.h
+@@ -414,4 +414,4 @@ struct InertialInitializerOptions {
+
+ } // namespace ov_init
+
+-#endif // OV_INIT_INERTIALINITIALIZEROPTIONS_H
+\ No newline at end of file
++#endif // OV_INIT_INERTIALINITIALIZEROPTIONS_H
+diff --git a/ov_msckf/src/core/VioManagerHelper.cpp b/ov_msckf/src/core/VioManagerHelper.cpp
+index 48198bc..d6b6e0f 100644
+--- a/ov_msckf/src/core/VioManagerHelper.cpp
++++ b/ov_msckf/src/core/VioManagerHelper.cpp
+@@ -116,6 +116,10 @@ bool VioManager::try_to_initialize(const ov_core::CameraData &message) {
+       // Set the state time
+       state->_timestamp = timestamp;
+       startup_time = timestamp;
++      // Static initialization followed immediately by accepted ZUPT updates
++      // is already a valid filter state. Mark the initialization timestamp as
++      // the first update so ROS output is not blocked waiting for motion.
++      timelastupdate = timestamp;
+
+       // Cleanup any features older than the initialization time
+       // Also increase the number of features to the desired amount during estimation
+diff --git a/ov_msckf/src/ros/ROS2Visualizer.cpp b/ov_msckf/src/ros/ROS2Visualizer.cpp
+index e91cd74..430d8ed 100644
+--- a/ov_msckf/src/ros/ROS2Visualizer.cpp
++++ b/ov_msckf/src/ros/ROS2Visualizer.cpp
+@@ -450,10 +450,9 @@ void ROS2Visualizer::callback_inertial(const sensor_msgs::msg::Imu::SharedPtr ms
+   // If the processing queue is currently active / running just return so we can keep getting measurements
+   // Otherwise create a second thread to do our update in an async manor
+   // The visualization of the state, images, and features will be synchronous with the update!
+-  if (thread_update_running)
++  if (thread_update_running.exchange(true))
+     return;
+-  thread_update_running = true;
+-  std::thread thread([&] {
++  auto process_camera_queue = [this, message] {
+     // Lock on the queue (prevents new images from appending)
+     std::lock_guard<std::mutex> lck(camera_queue_mtx);
+
+@@ -484,13 +483,14 @@ void ROS2Visualizer::callback_inertial(const sensor_msgs::msg::Imu::SharedPtr ms
+       }
+     }
+     thread_update_running = false;
+-  });
++  };
+
+-  // If we are single threaded, then run single threaded
+-  // Otherwise detach this thread so it runs in the background!
++  // Process inline in single-threaded mode. Constructing and joining a new
++  // std::thread for every 100 Hz IMU callback adds avoidable CPU overhead.
+   if (!_app->get_params().use_multi_threading_subs) {
+-    thread.join();
++    process_camera_queue();
+   } else {
++    std::thread thread(std::move(process_camera_queue));
+     thread.detach();
+   }
+ }
+diff --git a/ov_msckf/src/ros/ROS2Visualizer.h b/ov_msckf/src/ros/ROS2Visualizer.h
+index a737f80..9d65d71 100644
+--- a/ov_msckf/src/ros/ROS2Visualizer.h
++++ b/ov_msckf/src/ros/ROS2Visualizer.h
+@@ -179,7 +179,7 @@ protected:
+   boost::posix_time::ptime rT1, rT2;
+
+   // Thread atomics
+-  std::atomic<bool> thread_update_running;
++  std::atomic<bool> thread_update_running{false};
+
+   /// Queue up camera measurements sorted by time and trigger once we have
+   /// exactly one IMU measurement with timestamp newer than the camera measurement
+@@ -194,7 +194,6 @@ protected:
+   // Last timestamp we visualized at
+   double last_visualization_timestamp = 0;
+   double last_visualization_timestamp_image = 0;
+-
+   // Our groundtruth states
+   std::map<double, Eigen::Matrix<double, 17, 1>> gt_states;
+
+diff --git a/ov_msckf/src/run_subscribe_msckf.cpp b/ov_msckf/src/run_subscribe_msckf.cpp
+index 6a5b341..6e7806b 100644
+--- a/ov_msckf/src/run_subscribe_msckf.cpp
++++ b/ov_msckf/src/run_subscribe_msckf.cpp
+@@ -82,7 +82,6 @@ int main(int argc, char **argv) {
+   // Create our VIO system
+   VioManagerOptions params;
+   params.print_and_load(parser);
+-  params.use_multi_threading_subs = true;
+   sys = std::make_shared<VioManager>(params);
+ #if ROS_AVAILABLE == 1
+   viz = std::make_shared<ROS1Visualizer>(nh, sys);
+@@ -95,7 +94,18 @@ int main(int argc, char **argv) {
+   // Ensure we read in all parameters required
+   if (!parser->successful()) {
+     PRINT_ERROR(RED "unable to parse all parameters, please fix\n" RESET);
++#if ROS_AVAILABLE == 2
++    // Release ROS entities while the context is still valid. The visualizer
++    // owns subscriptions/publishers and shared references to both node and VIO.
++    viz.reset();
++    sys.reset();
++    parser.reset();
++    node.reset();
++    rclcpp::shutdown();
++    return EXIT_FAILURE;
++#else
+     std::exit(EXIT_FAILURE);
++#endif
+   }
+
+   // Spin off to ROS
+@@ -107,7 +117,12 @@ int main(int argc, char **argv) {
+   ros::waitForShutdown();
+ #elif ROS_AVAILABLE == 2
+   // rclcpp::spin(node);
+-  rclcpp::executors::MultiThreadedExecutor executor;
++  // The filter state is shared by IMU and camera callbacks.  A multi-threaded
++  // executor can enter feed_measurement_imu while an inline camera update is
++  // mutating the same state, even when multi_threading_subs is disabled.
++  // Serialize ROS callbacks here; the explicitly enabled asynchronous camera
++  // worker remains available through use_multi_threading_subs when requested.
++  rclcpp::executors::SingleThreadedExecutor executor;
+   executor.add_node(node);
+   executor.spin();
+ #endif
+@@ -117,6 +132,13 @@ int main(int argc, char **argv) {
+ #if ROS_AVAILABLE == 1
+   ros::shutdown();
+ #elif ROS_AVAILABLE == 2
++  // Remove the node before destroying the publishers/subscriptions owned by
++  // the visualizer, then release every node owner before shutting ROS down.
++  executor.remove_node(node);
++  viz.reset();
++  sys.reset();
++  parser.reset();
++  node.reset();
+   rclcpp::shutdown();
+ #endif
+
+diff --git a/ov_msckf/src/state/Propagator.cpp b/ov_msckf/src/state/Propagator.cpp
+index 47879ec..d784ab3 100644
+--- a/ov_msckf/src/state/Propagator.cpp
++++ b/ov_msckf/src/state/Propagator.cpp
+@@ -1013,4 +1013,4 @@ Eigen::MatrixXd Propagator::compute_H_Tg(std::shared_ptr<State> state, const Eig
+   Eigen::MatrixXd H_Tg = Eigen::MatrixXd::Zero(3, 9);
+   H_Tg << a_1 * I_3x3, a_2 * I_3x3, a_3 * I_3x3;
+   return H_Tg;
+-}
+\ No newline at end of file
++}

@@ -1,0 +1,107 @@
+%YAML:1.0
+
+verbosity: WARNING
+use_fej: true
+integration: "rk4"
+use_stereo: true
+max_cameras: 2
+
+calib_cam_extrinsics: false
+calib_cam_intrinsics: false
+calib_cam_timeoffset: false
+calib_imu_intrinsics: false
+calib_imu_g_sensitivity: false
+
+max_clones: 11
+max_slam: 50
+max_slam_in_update: 25
+max_msckf_in_update: 40
+dt_slam_delay: 1
+gravity_mag: 9.81
+
+feat_rep_msckf: "GLOBAL_3D"
+feat_rep_slam: "ANCHORED_MSCKF_INVERSE_DEPTH"
+feat_rep_aruco: "ANCHORED_MSCKF_INVERSE_DEPTH"
+
+try_zupt: true
+# Combine the IMU chi-square test with image disparity.  A zero multiplier
+# makes ZUPT depend entirely on having >20 common visual tracks, so one weak
+# frame can permanently release a stationary estimate and allow it to drift.
+# Flight IMU noise is intentionally larger than the quiet Allan floor. Keep
+# the ZUPT chi-square decision strict so that motor vibration/takeoff is not
+# reclassified as zero velocity after that noise inflation.
+zupt_chi2_multipler: 0.001
+zupt_max_velocity: 0.1
+zupt_noise_multiplier: 1
+# Disable OpenVINS' visual OR-override for runtime ZUPT. A positive threshold
+# can accept ZUPT even when the IMU chi-square or velocity test says moving.
+zupt_max_disparity: 0.0
+# Motor-idle motion rejects ZUPT before OFFBOARD. Disable further attempts for
+# this short mission so takeoff vibration cannot be reclassified as zero speed.
+zupt_only_at_beginning: true
+
+# Use two ~0.5 s / ~50-sample IMU halves at 100 Hz for static initialization.
+# OpenVINS' "disparity" gate measures temporal KLT motion within each camera,
+# not left/right stereo disparity. At perfect rest its fundamental-matrix
+# RANSAC can repeatedly replace tracks, leaving the old half-window at zero.
+# A non-positive disparity disables only that initialization gate. OpenVINS'
+# option validation permits this only with init_dyn_use=true; with the gate
+# disabled `is_still` is always true, so the dynamic MLE branch is not run.
+# The tighter IMU variance threshold remains the actual stationary safeguard.
+init_window_time: 1.0
+init_imu_thresh: 0.3
+init_max_disparity: 0.0
+init_max_features: 50
+init_dyn_use: true
+init_dyn_mle_opt_calib: false
+init_dyn_mle_max_iter: 50
+init_dyn_mle_max_time: 0.05
+init_dyn_mle_max_threads: 6
+init_dyn_num_pose: 6
+init_dyn_min_deg: 10.0
+init_dyn_inflation_ori: 10
+init_dyn_inflation_vel: 100
+init_dyn_inflation_bg: 10
+init_dyn_inflation_ba: 100
+init_dyn_min_rec_cond: 1.0e-12
+init_dyn_bias_g: [0.0, 0.0, 0.0]
+init_dyn_bias_a: [0.0, 0.0, 0.0]
+
+record_timing_information: false
+record_timing_filepath: "/tmp/traj_timing.txt"
+# Keep all camera/update publishing synchronous for the flight stack. This
+# avoids detached worker lifetime races and makes shutdown deterministic.
+multi_threading_pubs: false
+multi_threading_subs: false
+save_total_state: false
+filepath_est: "/tmp/ov_estimate.txt"
+filepath_std: "/tmp/ov_estimate_std.txt"
+filepath_gt: "/tmp/ov_groundtruth.txt"
+
+use_klt: true
+num_pts: 200
+fast_threshold: 15
+grid_x: 5
+grid_y: 5
+min_px_dist: 10
+knn_ratio: 0.70
+# The tracker gate is time based. 21 Hz on a 30 Hz input accepts every other
+# frame (about 15 Hz); 31 Hz admits the full calibrated 30 Hz stereo stream.
+track_frequency: 31.0
+downsample_cameras: false
+num_opencv_threads: 2
+histogram_method: "HISTOGRAM"
+
+use_aruco: false
+num_aruco: 1024
+downsize_aruco: true
+up_msckf_sigma_px: 1
+up_msckf_chi2_multipler: 1
+up_slam_sigma_px: 1
+up_slam_chi2_multipler: 1
+up_aruco_sigma_px: 1
+up_aruco_chi2_multipler: 1
+use_mask: false
+
+relative_config_imu: "kalibr_imu_chain.yaml"
+relative_config_imucam: "kalibr_imucam_chain.yaml"

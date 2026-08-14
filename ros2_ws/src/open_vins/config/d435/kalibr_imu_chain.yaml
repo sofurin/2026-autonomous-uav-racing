@@ -1,0 +1,64 @@
+%YAML:1.0
+
+# ================================================================
+# PX4 Flight Controller IMU Configuration (via DDS/UORB)
+# ================================================================
+# The imu_bridge node subscribes to PX4 SensorCombined and
+# republishes as sensor_msgs/Imu on /px4/imu.
+# ================================================================
+
+imu0:
+  # Identity transform (IMU frame = FCU body frame)
+  T_i_b:
+    - [1.0, 0.0, 0.0, 0.0]
+    - [0.0, 1.0, 0.0, 0.0]
+    - [0.0, 0.0, 1.0, 0.0]
+    - [0.0, 0.0, 0.0, 1.0]
+
+  # --- IMU Noise Parameters ---
+  # The quiet Allan recording below measured the sensor floor, but the flight
+  # controller IMU is exposed to much larger motor/airframe vibration. The
+  # guarded 2026-08-09 flight log measured armed-on-ground RMS axis scatter of
+  # about 0.58 m/s^2 and 0.035 rad/s at 100 Hz. The later FIR3 flight test
+  # measured up to about 0.081 m/s^2/sqrt(Hz) during takeoff. Use a rounded
+  # conservative 0.09 value so OpenVINS does not remain overconfident while
+  # its position and velocity are inconsistent under motor vibration.
+  accelerometer_noise_density: 0.09
+  accelerometer_random_walk: 2.8229643594773768e-05
+  gyroscope_noise_density: 0.0035
+  gyroscope_random_walk: 2.9195591111388875e-06
+
+  # Topic published by imu_bridge node
+  rostopic: /px4/imu
+  time_offset: 0.0
+
+  # PX4 IMU update rate [Hz]
+  update_rate: 100
+
+  # IMU model (kalibr format with scale-misalignment matrices)
+  model: "kalibr"
+
+  # --- IMU Intrinsic Calibration ---
+  # Scale matrices
+  Tw:
+    - [ 1.0, 0.0, 0.0 ]
+    - [ 0.0, 1.0, 0.0 ]
+    - [ 0.0, 0.0, 1.0 ]
+  Ta:
+    - [ 1.0, 0.0, 0.0 ]
+    - [ 0.0, 1.0, 0.0 ]
+    - [ 0.0, 0.0, 1.0 ]
+  # Misalignment matrices
+  R_IMUtoGYRO:
+    - [ 1.0, 0.0, 0.0 ]
+    - [ 0.0, 1.0, 0.0 ]
+    - [ 0.0, 0.0, 1.0 ]
+  R_IMUtoACC:
+    - [ 1.0, 0.0, 0.0 ]
+    - [ 0.0, 1.0, 0.0 ]
+    - [ 0.0, 0.0, 1.0 ]
+  # Gravity sensitivity (zero = none)
+  Tg:
+    - [ 0.0, 0.0, 0.0 ]
+    - [ 0.0, 0.0, 0.0 ]
+    - [ 0.0, 0.0, 0.0 ]

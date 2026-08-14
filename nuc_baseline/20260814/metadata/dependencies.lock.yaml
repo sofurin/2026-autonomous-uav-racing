@@ -1,0 +1,26 @@
+schema_version: 1
+root_workspace:
+  origin: https://github.com/dofarifa/Unmanned-Aerial-Vehicle.git
+  base_commit: 2efbd3a2e0b1c6fc24b0ca80551cdc355ce6287f
+  captured_state: dirty
+open_vins:
+  origin: https://github.com/rpng/open_vins.git
+  base_commit: 69488123ed9362dd44b6f28e7f4680abbff1442b
+  captured_state: dirty
+  tracked_content_modifications: 8
+  untracked_file_count: 3
+  untracked_flight_config: config/d435
+  import_mode: vendored_flight_subset
+px4_msgs:
+  origin: https://github.com/PX4/px4_msgs.git
+  commit: 86d8239e962f6939e05c3737784f60c02fa884db
+  captured_state: clean
+  import_mode: vendored_exact_tree
+px4_ros2_interface_lib:
+  origin: https://github.com/Auterion/px4-ros2-interface-lib.git
+  commit: 4a3370f084ac6f1ef001a4afa2b007845ffd0837
+  captured_state: clean
+  import_mode: vendored_px4_ros2_cpp
+px4_firmware:
+  status: unverified
+  flight_gate: resolve_firmware_and_message_compatibility_before_prop_on_test

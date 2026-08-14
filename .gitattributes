@@ -1,0 +1,13 @@
+# Keep active ROS sources deterministic across Windows and Linux checkouts.
+/ros2_ws/src/uav_bringup/** text eol=lf
+/ros2_ws/src/uav_controller/** text eol=lf
+/ros2_ws/src/uav_perception/** text eol=lf
+/ros2_ws/src/open_vins/** text eol=lf
+/ros2_ws/src/px4_msgs/** text eol=lf
+/ros2_ws/src/px4-ros2-interface-lib/** text eol=lf
+
+# These trees are immutable byte-for-byte evidence and may contain binary data.
+/legacy/** -text
+/provenance/nuc-root/** -text
+
+/nuc_baseline/** text eol=lf

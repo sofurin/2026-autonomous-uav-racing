@@ -1,0 +1,25 @@
+# /etc/systemd/system/racing-xrce-agent.service
+[Unit]
+Description=PX4 Micro XRCE-DDS Agent in the ROS 2 container
+After=docker.service network-online.target
+Wants=network-online.target
+Requires=docker.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+EnvironmentFile=-/etc/default/racing-xrce-agent
+ExecStartPre=/usr/local/sbin/racing-xrce-agent prepare
+ExecStart=/usr/local/sbin/racing-xrce-agent run
+ExecStop=/usr/local/sbin/racing-xrce-agent stop
+Restart=always
+RestartSec=2
+TimeoutStartSec=30
+TimeoutStopSec=10
+
+[Install]
+WantedBy=multi-user.target
+ExecStart={ path=/usr/local/sbin/racing-xrce-agent ; argv[]=/usr/local/sbin/racing-xrce-agent run ; ignore_errors=no ; start_time=[n/a] ; stop_time=[n/a] ; pid=0 ; code=(null) ; status=0/0 }
+ActiveState=inactive
+SubState=dead
+UnitFileState=disabled

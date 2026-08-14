@@ -9,23 +9,30 @@ repository. The pre-existing local checkout is not a source of flight truth.
 - Transport archive reported by the capture process:
   `9c2c47bcc24793ade411ecbc6e9cc29a3c1fcdfb4c94e3ac76e97a1d20267747`
   (`458301440` bytes).
-- Extracted snapshot: `1057` regular files.
+- Complete extracted snapshot: `1066` regular files. This includes the tracked
+  root recovery files and the pre-success-detector backup found by the final
+  remote inventory.
 - `metadata/source-files.sha256` SHA-256:
-  `4abaf2c66d414c8017f704d9d65e19603f164beeb43f141ce9b8bbc298862de8`.
+  `f15cdc2e1ada716dacdb75b5f50ae2641b60e31acea784c4dd5380418b8c4f3e`.
 - `metadata/source-files.stat.tsv` SHA-256:
-  `668b9e76ed4bcaea1714394d0d615d48e29c00a4f7114d42b3c10b86442afa15`.
-- Local recovery archive SHA-256:
-  `09770eee37692ed753dbe2374e4755dd2d89c1b857de04a52ac50cb18e17bd87`
-  (`171288388` bytes).
+  `b2ecdd0bee86e5d189d26e029a53ce60f82d203bcd9e7f87dfd824260ba572d3`.
+  Its columns are path, mode, size, and modification time.
+- `metadata/remote-file-modes.tsv` SHA-256:
+  `c17aade3624c619de2e1879b5b875dc6f3104d71e151c2e5c4c518cadd6f9624`.
+- Complete local recovery archive SHA-256:
+  `9d7b5bc738303dc895fa7ee1b944e03c715af97ae00139985b8069f859f6bedb`
+  (`171280676` bytes).
 
 The recovery archive is intentionally outside Git at:
 
 ```text
-/home/lenovo/uav/nuc-baseline-archives/20260814/nuc-live-20260814-source.tar.gz
+/home/lenovo/uav/nuc-baseline-archives/20260814/nuc-live-20260814-source-complete.tar.gz
 ```
 
 That path is a recovery location, not a deployment input. Copy the archive to
 managed team storage before removing this machine or this WSL distribution.
+The sibling `source-initial-1057.tar.gz` is retained only as a superseded
+recovery artifact and must not be selected for migration.
 
 Verify an extracted copy with:
 
@@ -34,6 +41,25 @@ python3 scripts/verify_nuc_baseline.py \
   --root /path/to/extracted/source \
   --manifest nuc_baseline/20260814/metadata/source-files.sha256
 ```
+
+Verify the protected active-flight subset and the complete legacy donor with:
+
+```bash
+python3 scripts/verify_nuc_baseline.py --root . \
+  --manifest nuc_baseline/20260814/metadata/flight-baseline.sha256 \
+  --allow-unexpected
+python3 scripts/verify_nuc_baseline.py --root . \
+  --manifest nuc_baseline/20260814/metadata/legacy-baseline.sha256 \
+  --allow-unexpected
+```
+
+`flight-baseline.sha256` covers the effective D435/OpenVINS, DDS, bridge,
+launch, hover, landing, and safety-gate files. New competition modules may be
+added without changing it. Any proposed change to a listed file requires an
+explicit flight-baseline review and cannot be merged as incidental refactoring.
+Both the effective nested OpenVINS configuration (`21 Hz`) and the differing
+tracked root provenance copy (`31 Hz`) are protected; runtime symlink evidence
+is recorded in `metadata/effective-runtime-paths.txt`.
 
 ## Migration guardrails
 

@@ -1,0 +1,1 @@
+name=/ros2_humble_main image=ros2:humble-desktopV1.0 status=exited exit=137 oom=false error= restart=no privileged=true network=host user= path=/bin/bash args=[] mounts=/dev/bus/usb:/dev/bus/usb:;/home/zjutdeus/docker_ws:/root/docker_ws:;/tmp/.X11-unix:/tmp/.X11-unix:rw;/dev:/dev:;

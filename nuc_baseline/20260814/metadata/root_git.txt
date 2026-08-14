@@ -1,0 +1,82 @@
+## main
+ M README.md
+ m src/open_vins
+ M src/uav_bringup/CMakeLists.txt
+ M src/uav_bringup/launch/hardware.launch.py
+ M src/uav_controller/CMakeLists.txt
+ M src/uav_controller/include/uav_controller/mission_controller.hpp
+ M src/uav_controller/launch/offboard_mission.launch.py
+ M src/uav_controller/package.xml
+ D src/uav_controller/src/gate_crossing_flight_node.cpp
+ M src/uav_controller/src/mission_controller.cpp
+ M src/uav_controller/src/waypoint_flight_node.cpp
+ D src/uav_controller/test/test_gate_mission_controller.cpp
+ M src/uav_perception/README.md
+ M src/uav_perception/config/obs_detector.yaml
+ D src/uav_perception/include/uav_perception/gate_guidance.hpp
+ D src/uav_perception/include/uav_perception/gate_tracker.hpp
+ M src/uav_perception/include/uav_perception/obs_detector.hpp
+ D src/uav_perception/include/uav_perception/square_gate_geometry.hpp
+ M src/uav_perception/include/uav_perception/types.hpp
+ M src/uav_perception/launch/handheld_record.launch.py
+ M src/uav_perception/package.xml
+ M src/uav_perception/src/obs_detector_node.cpp
+ M src/uav_perception/test/test_obs_detector.cpp
+?? src/uav_bringup/config/cyclonedds_nuc.xml
+?? src/uav_controller/src/obs_crossing_flight_node.cpp
+?? src/uav_controller/test/test_mission_controller.cpp
+?? src/uav_controller/test/test_offboard_mission_launch.py
+?? src/uav_perception/include/uav_perception/obs_guidance.hpp
+?? src/uav_perception/include/uav_perception/obs_tracker.hpp
+?? src/uav_perception/include/uav_perception/square_frame_geometry.hpp
+2efbd3a2e0b1c6fc24b0ca80551cdc355ce6287f
+origin	git@github.com:dofarifa/Unmanned-Aerial-Vehicle.git (fetch)
+origin	git@github.com:dofarifa/Unmanned-Aerial-Vehicle.git (push)
+-69488123ed9362dd44b6f28e7f4680abbff1442b src/open_vins
+-4a3370f084ac6f1ef001a4afa2b007845ffd0837 src/px4-ros2-interface-lib
+-86d8239e962f6939e05c3737784f60c02fa884db src/px4_msgs
+100644 19e933677832139d91eca4f28660293b0c041f6f 0	.gitignore
+100644 3ce3a0e370738081c2ceb44227dc2560ac698631 0	.gitmodules
+100644 ff6fac6732ab1459e0683d67296d0a6953edf316 0	README.md
+100644 71c7cfe666bd0f3ddf052030272c2e0011ada4ec 0	config/openvins/d435/estimator_config.yaml
+100644 d653e3240a8fef2e90edcc3f2a2a16abc74a8a45 0	config/openvins/d435/kalibr_imu_chain.yaml
+100644 802f334c97835dbe5ad62c5a82f4a4db1749c46e 0	config/openvins/d435/kalibr_imucam_chain.yaml
+100644 96b2ddca6b1d5b79347f0088e5a2885e531e110e 0	patches/open_vins.patch
+100755 27ccab376996379d78eb4a1c5125da2562fefdac 0	scripts/setup_dependencies.sh
+160000 69488123ed9362dd44b6f28e7f4680abbff1442b 0	src/open_vins
+160000 4a3370f084ac6f1ef001a4afa2b007845ffd0837 0	src/px4-ros2-interface-lib
+160000 86d8239e962f6939e05c3737784f60c02fa884db 0	src/px4_msgs
+100644 7af8a8740dc0bcce00cc3dcd78d31a73eff4fbd2 0	src/uav_bringup/CMakeLists.txt
+100644 da3402218a3049a549110014fdb5891b662b0d97 0	src/uav_bringup/launch/hardware.launch.py
+100644 b3121f9d100f3e2a2a484427fb3d70eab767d34b 0	src/uav_bringup/package.xml
+100644 73a491882d9c6d36f3c8e738d5150ede19aaa744 0	src/uav_controller/CMakeLists.txt
+100644 982e7dadd8d04d2978cdd19758e539e43ae03ff5 0	src/uav_controller/include/uav_controller/mission_controller.hpp
+100644 bb1f80c76ff1e3a270d6c148636cbe524e6155f3 0	src/uav_controller/launch/offboard_mission.launch.py
+100644 a3552f87016387d6e94d0f5a1c89d4d78c8ebbc9 0	src/uav_controller/package.xml
+100644 8899b00ff6f4720a7d30e66439de76405ae70166 0	src/uav_controller/src/gate_crossing_flight_node.cpp
+100644 c8572438b0e52729175077b130b0905f19802b6c 0	src/uav_controller/src/imu_bridge.cpp
+100644 88a49f921042a08dda684d48c27d0a909c4677c3 0	src/uav_controller/src/landing_mode_policy.hpp
+100644 a1fbe1503f0c340531aaad41679bcd488dcbdffd 0	src/uav_controller/src/mission_controller.cpp
+100644 1047d1931844585c9ba283aecd1e356c2928b88a 0	src/uav_controller/src/odom_bridge.cpp
+100644 b67f1c8c292d94fa2ef2db636f4a070df34c2d91 0	src/uav_controller/src/vio_prediction_gate.hpp
+100644 70a5a6280fcd3bff6f5ddf6ccec9f83317fcb417 0	src/uav_controller/src/vio_sanity_latch.hpp
+100644 bf3da21730ad04b3de13582e7998b7d65a18bd96 0	src/uav_controller/src/waypoint_flight_node.cpp
+100644 410f38940e1c850876487ed88a0d944acbe8fb8c 0	src/uav_controller/test/test_gate_mission_controller.cpp
+100644 c5fcd6681f083e27702792831cd72ade3e33231b 0	src/uav_controller/test/test_landing_mode_policy.cpp
+100644 b241e5fd6b8431b017f0945d6722b6b2dbac70c3 0	src/uav_controller/test/test_vio_prediction_gate.cpp
+100644 4807b2cf6f56fa9f17999a0dffa0b89c7428422d 0	src/uav_controller/test/test_vio_sanity_latch.cpp
+100644 ac178f536b97702ba97d6ed007072932af53826b 0	src/uav_perception/CMakeLists.txt
+100644 2219d691d83b962de9011c4b9b2a8f20c7727354 0	src/uav_perception/README.md
+100644 3f40ef71124bd6cda2d50881ddbf7cfa90214290 0	src/uav_perception/config/obs_detector.yaml
+100644 293c5584a725071da65eff3cb118908a1ed18d4c 0	src/uav_perception/include/uav_perception/depth_geometry.hpp
+100644 35e3234e277679da89890dfb0ab413dc247447d4 0	src/uav_perception/include/uav_perception/euclidean_clustering.hpp
+100644 f661bb382fa9bf803cf83f138291331d00411e7e 0	src/uav_perception/include/uav_perception/gate_guidance.hpp
+100644 94663f39d5d6a55c70463412f777a56d91c73086 0	src/uav_perception/include/uav_perception/gate_tracker.hpp
+100644 29663e3aa284553d47d04dbb06541e9e47413886 0	src/uav_perception/include/uav_perception/obs_detector.hpp
+100644 5bd4affb5066c27fdae254e1558645f3f2ba131b 0	src/uav_perception/include/uav_perception/square_gate_geometry.hpp
+100644 b31816f10d2256d530b0bb20061b4d718fec57dd 0	src/uav_perception/include/uav_perception/types.hpp
+100644 5592f70cbce583458654ced5908c9efca10fb08a 0	src/uav_perception/launch/handheld_record.launch.py
+100644 93923128911df45e9b13823b7016f14a1f507066 0	src/uav_perception/launch/obs_detector.launch.py
+100644 5f69bcc1c0e20b4979601a605b5dd684c42e9e0b 0	src/uav_perception/package.xml
+100644 cc732f2fac5d6f9d680b5e68da46dc282522d658 0	src/uav_perception/src/obs_detector_node.cpp
+100644 79d6ab58f0924d06e002f352c5e465fe74a36edc 0	src/uav_perception/test/test_obs_detector.cpp

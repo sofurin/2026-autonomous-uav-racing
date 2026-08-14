@@ -57,7 +57,12 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def verify_snapshot(root: Path, manifest: Path) -> list[str]:
+def verify_snapshot(
+    root: Path,
+    manifest: Path,
+    *,
+    allow_unexpected: bool = False,
+) -> list[str]:
     if not root.is_dir():
         raise ManifestError(f"snapshot root is not a directory: {root}")
     entries = _parse_manifest(manifest)
@@ -76,10 +81,11 @@ def verify_snapshot(root: Path, manifest: Path) -> list[str]:
     actual_names = set(actual_files)
     for relative_name in sorted(expected_names - actual_names):
         problems.append(f"missing: {relative_name}")
-    for relative_name in sorted(actual_names - expected_names):
-        problems.append(f"unexpected: {relative_name}")
-    for relative_name in sorted(unexpected_links):
-        problems.append(f"unexpected symlink: {relative_name}")
+    if not allow_unexpected:
+        for relative_name in sorted(actual_names - expected_names):
+            problems.append(f"unexpected: {relative_name}")
+        for relative_name in sorted(unexpected_links):
+            problems.append(f"unexpected symlink: {relative_name}")
     for relative_name in sorted(expected_names & actual_names):
         actual_hash = _sha256(actual_files[relative_name])
         if actual_hash != entries[relative_name]:
@@ -91,6 +97,11 @@ def _argument_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", required=True, type=Path)
     parser.add_argument("--manifest", required=True, type=Path)
+    parser.add_argument(
+        "--allow-unexpected",
+        action="store_true",
+        help="verify only manifest entries and permit other files below root",
+    )
     return parser
 
 
@@ -98,7 +109,11 @@ def main() -> int:
     arguments = _argument_parser().parse_args()
     try:
         entries = _parse_manifest(arguments.manifest)
-        problems = verify_snapshot(arguments.root, arguments.manifest)
+        problems = verify_snapshot(
+            arguments.root,
+            arguments.manifest,
+            allow_unexpected=arguments.allow_unexpected,
+        )
     except ManifestError as error:
         print(error, file=sys.stderr)
         return 2
