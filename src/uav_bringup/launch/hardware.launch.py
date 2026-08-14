@@ -39,6 +39,7 @@ def generate_launch_description():
         DeclareLaunchArgument("rviz_enable", default_value="false"),
         DeclareLaunchArgument("max_position_prediction_error_m", default_value="0.15"),
         DeclareLaunchArgument("mission_profile", default_value="hover"),
+        DeclareLaunchArgument("auto_start", default_value="true"),
         DeclareLaunchArgument(
             "start_perception",
             default_value=PythonExpression([
@@ -128,6 +129,7 @@ def generate_launch_description():
         ])),
         launch_arguments={
             "mission_profile": LaunchConfiguration("mission_profile"),
+            "auto_start": LaunchConfiguration("auto_start"),
             "enable_obs_alignment": LaunchConfiguration("enable_obs_alignment"),
             "enable_obs_crossing": LaunchConfiguration("enable_obs_crossing"),
             "obs_search_hold_mode": LaunchConfiguration("obs_search_hold_mode"),

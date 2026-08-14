@@ -128,7 +128,7 @@ def test_active_flight_baseline_is_unchanged_after_root_src_move() -> None:
     assert "verified 28 files" in result.stdout
 
 
-def test_root_manifest_preserves_import_manifest_hashes() -> None:
+def test_root_manifest_preserves_import_hashes_except_reviewed_nuc_update() -> None:
     metadata = REPOSITORY_ROOT / "nuc_baseline" / "20260814" / "metadata"
 
     def entries(name: str) -> dict[str, str]:
@@ -147,6 +147,18 @@ def test_root_manifest_preserves_import_manifest_hashes() -> None:
         for path, digest in imported.items()
     }
 
+    reviewed_nuc_update = {
+        "src/uav_bringup/launch/hardware.launch.py":
+            "48c72551c0d5d0daf503d9c36dbabeb6bdc43db27858a5ec2136cf55e5f51189",
+        "src/uav_controller/launch/offboard_mission.launch.py":
+            "c4abaf06d2f4a2f2a1c530affae68278dbefb4f6af0affce01bf5659bc9d95cc",
+    }
+
     assert len(imported) == len(active) == 28
-    assert active == remapped
+    assert active.keys() == remapped.keys()
+    assert {
+        path: digest
+        for path, digest in active.items()
+        if digest != remapped[path]
+    } == reviewed_nuc_update
     assert len((metadata / "legacy-baseline.sha256").read_text().splitlines()) == 126

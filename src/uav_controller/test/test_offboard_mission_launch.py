@@ -61,7 +61,7 @@ def test_hover_uses_guarded_mission_controller():
     assert node._Node__node_name == "hover_flight"
     assert parameters["allow_mission_start"] is True
     assert parameters["allow_arming_command"] is False
-    assert parameters["auto_start"] is False
+    assert parameters["auto_start"] is True
     assert parameters["forward_distance_m"] == 0.0
     assert parameters["target_tolerance_m"] == 0.08
     assert parameters["target_max_speed_m_s"] == 0.15
@@ -84,7 +84,7 @@ def test_obs_crossing_uses_obstacle_controller_configuration():
 
     assert node._Node__node_executable == "obs_crossing_flight_node"
     assert node._Node__node_name == "obs_crossing_flight"
-    assert parameters["auto_start"] is False
+    assert parameters["auto_start"] is True
     assert parameters["max_horizontal_distance_m"] == 2.5
     assert parameters["enable_obs_alignment"] is True
     assert parameters["enable_obs_crossing"] is True

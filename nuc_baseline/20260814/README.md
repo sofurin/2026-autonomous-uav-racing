@@ -60,8 +60,12 @@ is recorded in `metadata/effective-runtime-paths.txt`.
 
 `flight-baseline-import.sha256` and `.paths` preserve the original imported
 `ros2_ws/src` path mapping as immutable historical evidence. The active
-manifest contains the same 28 hashes with the six NUC packages mapped to
-root `src/`. `legacy-baseline.sha256` remains evidence for the archived donor;
+manifest keeps the same 28 paths with the six NUC packages mapped to root
+`src/`. Twenty-six hashes remain identical. The hardware and offboard launch
+hashes follow the later NUC-authoritative commit `7c34f77d0f0d14696131904c5992d19d461bd13b`
+(`修改start`) from `dofarifa/Unmanned-Aerial-Vehicle`, which restores the proven
+configurable `auto_start` path with a default of `true` while retaining manual
+arming. `legacy-baseline.sha256` remains evidence for the archived donor;
 verify it only against the pre-refactor tag or an extracted recovery archive.
 The external donor archive is recorded in `metadata/donor-archive.sha256` and
 the same tree remains available from tag `archive/racing-donor-20260814`.

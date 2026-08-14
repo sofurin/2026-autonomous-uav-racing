@@ -39,12 +39,14 @@ def generate_launch_description():
         output="screen",
         condition=LaunchConfigurationEquals("mission_profile", "hover"),
         parameters=[{
-            # A separate start service prevents capturing home before VIO has
-            # settled. Start it with /hover_flight/start, then arm only after
-            # the state reaches wait_for_arm.
+            # Auto-start enters the mission state machine as soon as the node
+            # comes up. The guarded state machine itself waits for a fresh
+            # position and VIO/PX4 health before capturing home; the aircraft
+            # must still be armed manually (allow_arming_command is false).
             "allow_mission_start": True,
             "allow_arming_command": False,
-            "auto_start": False,
+            "auto_start": ParameterValue(
+                LaunchConfiguration("auto_start"), value_type=bool),
             "takeoff_altitude_m": ParameterValue(
                 LaunchConfiguration("takeoff_altitude_m"), value_type=float),
             "forward_distance_m": 0.0,
@@ -71,7 +73,8 @@ def generate_launch_description():
         parameters=[{
             "allow_mission_start": True,
             "allow_arming_command": False,
-            "auto_start": False,
+            "auto_start": ParameterValue(
+                LaunchConfiguration("auto_start"), value_type=bool),
             "takeoff_altitude_m": ParameterValue(
                 LaunchConfiguration("takeoff_altitude_m"), value_type=float),
             "forward_distance_m": 0.0,
@@ -95,6 +98,7 @@ def generate_launch_description():
 
     return LaunchDescription([
         DeclareLaunchArgument("mission_profile", default_value="hover"),
+        DeclareLaunchArgument("auto_start", default_value="true"),
         DeclareLaunchArgument("enable_obs_alignment", default_value="true"),
         DeclareLaunchArgument("enable_obs_crossing", default_value="true"),
         DeclareLaunchArgument("obs_search_hold_mode", default_value="false"),
