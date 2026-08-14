@@ -82,6 +82,8 @@ def test_hardware_launch_is_the_preserved_nuc_entrypoint() -> None:
 
     assert 'DeclareLaunchArgument("start_xrce_agent", default_value="true")' in hardware_launch
     assert 'DeclareLaunchArgument("mission_profile", default_value="hover")' in hardware_launch
+    assert 'DeclareLaunchArgument("auto_start", default_value="true")' in hardware_launch
+    assert '"auto_start": LaunchConfiguration("auto_start")' in hardware_launch
     assert 'package="uav_controller", executable="imu_bridge"' in hardware_launch
     assert 'package="uav_controller", executable="odom_bridge"' in hardware_launch
     assert 'FindPackageShare("ov_msckf")' in hardware_launch

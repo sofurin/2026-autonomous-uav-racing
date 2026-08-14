@@ -30,10 +30,11 @@ def _load_launch_description():
     return module.generate_launch_description()
 
 
-def _active_node(profile):
+def _active_node(profile, **overrides):
     description = _load_launch_description()
     context = LaunchContext()
     context.launch_configurations["mission_profile"] = profile
+    context.launch_configurations.update(overrides)
 
     for entity in description.entities:
         if isinstance(entity, DeclareLaunchArgument):
@@ -88,3 +89,10 @@ def test_obs_crossing_uses_obstacle_controller_configuration():
     assert parameters["max_horizontal_distance_m"] == 2.5
     assert parameters["enable_obs_alignment"] is True
     assert parameters["enable_obs_crossing"] is True
+
+
+def test_auto_start_can_be_explicitly_disabled_for_guarded_profiles():
+    for profile in ("hover", "obs_crossing"):
+        _, parameters = _active_node(profile, auto_start="false")
+
+        assert parameters["auto_start"] is False
