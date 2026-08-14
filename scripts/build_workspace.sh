@@ -43,6 +43,7 @@ done
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 repository_root="$(cd -- "$script_dir/.." && pwd)"
 source_root="${ROS2_SOURCE_ROOT:-$repository_root/src}"
+source_root="$(realpath -m -- "$source_root")"
 ros_setup="${ROS_SETUP:-/opt/ros/humble/setup.bash}"
 
 package_selection=(--packages-up-to uav_bringup)
@@ -107,6 +108,11 @@ cmake_testing=OFF
 if [[ "$run_tests" == true ]]; then
   cmake_testing=ON
 fi
+
+# `colcon test` discovers packages from the current directory. Anchor every
+# invocation to this checkout so callers cannot expose sibling workspaces or
+# /proc/*/cwd links merely by launching the helper from another directory.
+cd -- "$repository_root"
 
 mkdir -p -- "$stage_root/build" "$stage_root/install" "$stage_root/log"
 colcon --log-base "$stage_root/log" build \

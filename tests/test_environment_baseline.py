@@ -145,7 +145,7 @@ def test_environment_helper_starts_then_enters_the_selected_service(
 def test_workspace_helper_builds_the_isolated_nuc_profile_and_tests(
     tmp_path: Path,
 ) -> None:
-    helper = REPOSITORY_ROOT / "scripts" / "build_workspace.sh"
+    helper = (REPOSITORY_ROOT / "scripts" / "build_workspace.sh").resolve()
     fake_bin = tmp_path / "bin"
     fake_bin.mkdir()
     colcon_log = tmp_path / "colcon.log"
@@ -153,6 +153,7 @@ def test_workspace_helper_builds_the_isolated_nuc_profile_and_tests(
     fake_colcon.write_text(
         "#!/usr/bin/env bash\n"
         'printf "%s\\n" "$*" >>"$COLCON_LOG"\n'
+        'printf "%s\\n" "$PWD" >>"$COLCON_CWD_LOG"\n'
         'if [[ " $* " == *" build "* ]]; then\n'
         '  arguments=("$@")\n'
         '  for ((index=0; index<${#arguments[@]}; index++)); do\n'
@@ -188,15 +189,20 @@ def test_workspace_helper_builds_the_isolated_nuc_profile_and_tests(
     environment = os.environ.copy()
     environment["PATH"] = f"{fake_bin}:{environment['PATH']}"
     environment["COLCON_LOG"] = str(colcon_log)
+    colcon_cwd_log = tmp_path / "colcon-cwd.log"
+    environment["COLCON_CWD_LOG"] = str(colcon_cwd_log)
     environment["ROS_SETUP"] = str(ros_setup)
     environment["ROS2_SOURCE_ROOT"] = str(source_root)
     environment["FAKE_INSTALL_PREFIX"] = str(stage / "install")
+    outside_cwd = tmp_path / "outside"
+    outside_cwd.mkdir()
     result = subprocess.run(
         ["bash", str(helper), "--test", "--stage", str(stage)],
         check=False,
         capture_output=True,
         text=True,
         env=environment,
+        cwd=outside_cwd,
     )
 
     assert result.returncode == 0, result.stderr
@@ -210,6 +216,11 @@ def test_workspace_helper_builds_the_isolated_nuc_profile_and_tests(
     assert " test " in f" {invocations[1]} "
     assert "--packages-up-to uav_bringup" in invocations[1]
     assert invocations[2].startswith("test-result ")
+    assert colcon_cwd_log.read_text(encoding="utf-8").splitlines() == [
+        str(REPOSITORY_ROOT.resolve()),
+        str(REPOSITORY_ROOT.resolve()),
+        str(REPOSITORY_ROOT.resolve()),
+    ]
 
 
 def test_hardware_topic_check_is_read_only_and_verifies_both_directions(
