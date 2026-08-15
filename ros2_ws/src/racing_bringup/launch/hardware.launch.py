@@ -76,6 +76,13 @@ def generate_launch_description():
         "gate_search_min_altitude_m"
     )
     gate_search_timeout_s = LaunchConfiguration("gate_search_timeout_s")
+    gate_approach_standoff_m = LaunchConfiguration("gate_approach_standoff_m")
+    initial_alignment_guidance_dropout_grace_s = LaunchConfiguration(
+        "initial_alignment_guidance_dropout_grace_s"
+    )
+    post_approach_guidance_dropout_grace_s = LaunchConfiguration(
+        "post_approach_guidance_dropout_grace_s"
+    )
     max_altitude_m = LaunchConfiguration("max_altitude_m")
     max_horizontal_distance_m = LaunchConfiguration(
         "max_horizontal_distance_m"
@@ -156,6 +163,13 @@ def generate_launch_description():
             "gate_search_hold_mode": gate_search_hold_mode,
             "gate_search_min_altitude_m": gate_search_min_altitude_m,
             "gate_search_timeout_s": gate_search_timeout_s,
+            "gate_approach_standoff_m": gate_approach_standoff_m,
+            "initial_alignment_guidance_dropout_grace_s": (
+                initial_alignment_guidance_dropout_grace_s
+            ),
+            "post_approach_guidance_dropout_grace_s": (
+                post_approach_guidance_dropout_grace_s
+            ),
             "max_altitude_m": max_altitude_m,
             "max_horizontal_distance_m": max_horizontal_distance_m,
         }.items(),
@@ -206,6 +220,17 @@ def generate_launch_description():
                 "gate_search_min_altitude_m", default_value="0.30"
             ),
             DeclareLaunchArgument("gate_search_timeout_s", default_value="8.0"),
+            DeclareLaunchArgument(
+                "gate_approach_standoff_m", default_value="1.0"
+            ),
+            DeclareLaunchArgument(
+                "initial_alignment_guidance_dropout_grace_s",
+                default_value="0.0",
+            ),
+            DeclareLaunchArgument(
+                "post_approach_guidance_dropout_grace_s",
+                default_value="0.5",
+            ),
             DeclareLaunchArgument("max_altitude_m", default_value="2.0"),
             DeclareLaunchArgument(
                 "max_horizontal_distance_m", default_value="3.0"

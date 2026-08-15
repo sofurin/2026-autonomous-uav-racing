@@ -25,6 +25,15 @@ def generate_launch_description():
                 "gate_search_min_altitude_m", default_value="0.30"
             ),
             DeclareLaunchArgument("gate_search_timeout_s", default_value="8.0"),
+            DeclareLaunchArgument("gate_approach_standoff_m", default_value="1.0"),
+            DeclareLaunchArgument(
+                "initial_alignment_guidance_dropout_grace_s",
+                default_value="0.0",
+            ),
+            DeclareLaunchArgument(
+                "post_approach_guidance_dropout_grace_s",
+                default_value="0.5",
+            ),
             DeclareLaunchArgument("planned_descent_rate_m_s", default_value="0.15"),
             DeclareLaunchArgument("land_handoff_height_m", default_value="0.10"),
             DeclareLaunchArgument("max_altitude_m", default_value="2.0"),
@@ -72,6 +81,19 @@ def generate_launch_description():
                         ),
                         "gate_search_timeout_s": LaunchConfiguration(
                             "gate_search_timeout_s"
+                        ),
+                        "gate_approach_standoff_m": LaunchConfiguration(
+                            "gate_approach_standoff_m"
+                        ),
+                        "initial_alignment_guidance_dropout_grace_s": (
+                            LaunchConfiguration(
+                                "initial_alignment_guidance_dropout_grace_s"
+                            )
+                        ),
+                        "post_approach_guidance_dropout_grace_s": (
+                            LaunchConfiguration(
+                                "post_approach_guidance_dropout_grace_s"
+                            )
                         ),
                         "planned_descent_rate_m_s": LaunchConfiguration(
                             "planned_descent_rate_m_s"

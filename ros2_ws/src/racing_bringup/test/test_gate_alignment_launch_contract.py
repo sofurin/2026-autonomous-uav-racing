@@ -49,6 +49,13 @@ class GateAlignmentLaunchContractTest(unittest.TestCase):
         self.assertIn('"gate_search_min_altitude_m": "0.30"', source)
         self.assertIn('"gate_search_timeout_s": "8.0"', source)
         self.assertIn('"takeoff_altitude_m": "1.5"', source)
+        self.assertIn('"gate_approach_standoff_m": "1.3"', source)
+        self.assertIn(
+            '"initial_alignment_guidance_dropout_grace_s": "1.5"', source
+        )
+        self.assertIn(
+            '"post_approach_guidance_dropout_grace_s": "1.0"', source
+        )
         self.assertIn('"max_altitude_m": "1.6"', source)
         self.assertIn("aligns to the detected gate, crosses it, then lands", source)
 
@@ -65,6 +72,19 @@ class GateAlignmentLaunchContractTest(unittest.TestCase):
         )
         self.assertIn(
             '"gate_search_timeout_s": gate_search_timeout_s', source
+        )
+        self.assertIn(
+            '"gate_approach_standoff_m": gate_approach_standoff_m', source
+        )
+        self.assertRegex(
+            source,
+            r'"initial_alignment_guidance_dropout_grace_s":\s+'
+            r'\(?\s*initial_alignment_guidance_dropout_grace_s',
+        )
+        self.assertRegex(
+            source,
+            r'"post_approach_guidance_dropout_grace_s":\s+'
+            r'\(?\s*post_approach_guidance_dropout_grace_s',
         )
 
     def test_gate_crossing_uses_stable_centered_entry_and_bounded_visual_servo(

@@ -741,6 +741,91 @@ TEST(MissionController, GateAlignmentResetsCenteredHoldAfterGuidanceTimeout)
   EXPECT_EQ(mission.state(), MissionState::GateAlign);
 }
 
+TEST(MissionController, InitialCrossingAlignmentToleratesConfiguredDetectionGaps)
+{
+  MissionConfig config{};
+  config.allow_mission_start = true;
+  config.allow_arming_command = true;
+  config.warmup_duration_s = 0.0;
+  config.hover_duration_s = 0.0;
+  config.enable_gate_alignment = true;
+  config.enable_gate_crossing = true;
+  config.preflight_stable_s = 0.0;
+  config.alignment_hold_s = 2.0;
+  config.gate_guidance_timeout_s = 0.5;
+  config.initial_alignment_guidance_dropout_grace_s = 1.5;
+  config.gate_approach_standoff_m = 1.3;
+  MissionController mission{config};
+  auto telemetry = valid_telemetry();
+
+  advance_gate_alignment_to_align(mission, telemetry);
+  telemetry.gate_guidance_valid = true;
+  telemetry.gate_guidance_age_s = 0.0;
+  telemetry.gate_forward_distance_m = 1.0;
+  telemetry.gate_centered = true;
+  mission.update(0.6, telemetry);
+
+  telemetry.gate_guidance_valid = false;
+  telemetry.gate_guidance_age_s = 0.8;
+  telemetry.gate_centered = false;
+  mission.update(1.4, telemetry);
+
+  telemetry.gate_guidance_valid = true;
+  telemetry.gate_guidance_age_s = 0.0;
+  telemetry.gate_centered = true;
+  mission.update(1.8, telemetry);
+
+  telemetry.gate_guidance_valid = false;
+  telemetry.gate_guidance_age_s = 1.2;
+  telemetry.gate_centered = false;
+  mission.update(2.6, telemetry);
+  ASSERT_EQ(mission.state(), MissionState::GateAlign);
+
+  telemetry.gate_guidance_valid = true;
+  telemetry.gate_guidance_age_s = 0.0;
+  telemetry.gate_centered = true;
+  const auto crossing = mission.update(2.7, telemetry);
+
+  EXPECT_EQ(mission.state(), MissionState::GateCross);
+  EXPECT_TRUE(crossing.publish_setpoint);
+}
+
+TEST(MissionController, InitialCrossingAlignmentResetsAfterConfiguredDetectionGap)
+{
+  MissionConfig config{};
+  config.allow_mission_start = true;
+  config.allow_arming_command = true;
+  config.warmup_duration_s = 0.0;
+  config.hover_duration_s = 0.0;
+  config.enable_gate_alignment = true;
+  config.enable_gate_crossing = true;
+  config.preflight_stable_s = 0.0;
+  config.alignment_hold_s = 2.0;
+  config.gate_guidance_timeout_s = 0.5;
+  config.initial_alignment_guidance_dropout_grace_s = 1.5;
+  MissionController mission{config};
+  auto telemetry = valid_telemetry();
+
+  advance_gate_alignment_to_align(mission, telemetry);
+  telemetry.gate_guidance_valid = true;
+  telemetry.gate_guidance_age_s = 0.0;
+  telemetry.gate_forward_distance_m = 1.0;
+  telemetry.gate_centered = true;
+  mission.update(0.6, telemetry);
+
+  telemetry.gate_guidance_valid = false;
+  telemetry.gate_guidance_age_s = 1.6;
+  telemetry.gate_centered = false;
+  mission.update(2.2, telemetry);
+
+  telemetry.gate_guidance_valid = true;
+  telemetry.gate_guidance_age_s = 0.0;
+  telemetry.gate_centered = true;
+  mission.update(2.7, telemetry);
+
+  EXPECT_EQ(mission.state(), MissionState::GateAlign);
+}
+
 TEST(MissionController, GateAlignmentIgnoresStaleGuidance)
 {
   MissionConfig config{};
@@ -858,6 +943,103 @@ TEST(MissionController, DistantGateUsesApproachWaypointBeforeFinalCrossing)
   EXPECT_NEAR(crossing.target_x, 2.30, 1e-6);
   EXPECT_NEAR(crossing.target_y, 0.0, 1e-6);
   EXPECT_NEAR(crossing.target_z, -1.0, 1e-6);
+}
+
+TEST(MissionController, PostApproachAlignmentToleratesBoundedGuidanceDropout)
+{
+  MissionConfig config{};
+  config.allow_mission_start = true;
+  config.allow_arming_command = true;
+  config.warmup_duration_s = 0.0;
+  config.hover_duration_s = 0.0;
+  config.enable_gate_alignment = true;
+  config.enable_gate_crossing = true;
+  config.preflight_stable_s = 0.0;
+  config.alignment_hold_s = 1.0;
+  config.gate_guidance_timeout_s = 0.5;
+  config.post_approach_guidance_dropout_grace_s = 1.0;
+  config.gate_approach_standoff_m = 1.0;
+  config.gate_approach_tolerance_m = 0.10;
+  MissionController mission{config};
+  auto telemetry = valid_telemetry();
+
+  advance_gate_alignment_to_align(mission, telemetry);
+  telemetry.gate_guidance_valid = true;
+  telemetry.gate_guidance_age_s = 0.0;
+  telemetry.gate_forward_distance_m = 1.80;
+  telemetry.gate_centered = true;
+  mission.update(0.6, telemetry);
+  mission.update(1.7, telemetry);
+  ASSERT_EQ(mission.state(), MissionState::GateApproach);
+
+  telemetry.x = 0.71;
+  telemetry.gate_forward_distance_m = 1.09;
+  mission.update(2.0, telemetry);
+  ASSERT_EQ(mission.state(), MissionState::GateAlign);
+
+  telemetry.vx = 0.0;
+  telemetry.gate_centered = true;
+  mission.update(2.1, telemetry);
+
+  telemetry.gate_guidance_valid = false;
+  telemetry.gate_guidance_age_s = 0.6;
+  telemetry.gate_centered = false;
+  mission.update(2.7, telemetry);
+  ASSERT_EQ(mission.state(), MissionState::GateAlign);
+
+  telemetry.gate_guidance_valid = true;
+  telemetry.gate_guidance_age_s = 0.0;
+  telemetry.gate_centered = true;
+  const auto crossing = mission.update(3.2, telemetry);
+
+  EXPECT_EQ(mission.state(), MissionState::GateCross);
+  EXPECT_TRUE(crossing.publish_setpoint);
+}
+
+TEST(MissionController, PostApproachAlignmentResetsAfterDropoutGraceExpires)
+{
+  MissionConfig config{};
+  config.allow_mission_start = true;
+  config.allow_arming_command = true;
+  config.warmup_duration_s = 0.0;
+  config.hover_duration_s = 0.0;
+  config.enable_gate_alignment = true;
+  config.enable_gate_crossing = true;
+  config.preflight_stable_s = 0.0;
+  config.alignment_hold_s = 1.0;
+  config.gate_guidance_timeout_s = 0.5;
+  config.post_approach_guidance_dropout_grace_s = 1.0;
+  config.gate_approach_standoff_m = 1.0;
+  MissionController mission{config};
+  auto telemetry = valid_telemetry();
+
+  advance_gate_alignment_to_align(mission, telemetry);
+  telemetry.gate_guidance_valid = true;
+  telemetry.gate_guidance_age_s = 0.0;
+  telemetry.gate_forward_distance_m = 1.80;
+  telemetry.gate_centered = true;
+  mission.update(0.6, telemetry);
+  mission.update(1.7, telemetry);
+
+  telemetry.x = 0.71;
+  telemetry.gate_forward_distance_m = 1.09;
+  mission.update(2.0, telemetry);
+  ASSERT_EQ(mission.state(), MissionState::GateAlign);
+
+  telemetry.vx = 0.0;
+  mission.update(2.1, telemetry);
+
+  telemetry.gate_guidance_valid = false;
+  telemetry.gate_guidance_age_s = 1.1;
+  telemetry.gate_centered = false;
+  mission.update(3.2, telemetry);
+
+  telemetry.gate_guidance_valid = true;
+  telemetry.gate_guidance_age_s = 0.0;
+  telemetry.gate_centered = true;
+  mission.update(3.3, telemetry);
+
+  EXPECT_EQ(mission.state(), MissionState::GateAlign);
 }
 
 TEST(MissionController, GateCrossUsesDedicatedAlongHeadingCompletionTolerance)

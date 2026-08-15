@@ -52,6 +52,10 @@ public:
       "gate_search_min_altitude_m", 0.30);
     config.gate_search_timeout_s = declare_parameter("gate_search_timeout_s", 8.0);
     config.gate_guidance_timeout_s = declare_parameter("gate_guidance_timeout_s", 0.5);
+    config.initial_alignment_guidance_dropout_grace_s = declare_parameter(
+      "initial_alignment_guidance_dropout_grace_s", 0.0);
+    config.post_approach_guidance_dropout_grace_s = declare_parameter(
+      "post_approach_guidance_dropout_grace_s", 0.5);
     config.alignment_gain = declare_parameter("alignment_gain", 0.7);
     config.gate_approach_standoff_m = declare_parameter(
       "gate_approach_standoff_m", 1.0);

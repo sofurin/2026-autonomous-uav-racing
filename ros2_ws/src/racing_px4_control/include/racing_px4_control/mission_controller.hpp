@@ -49,6 +49,8 @@ struct MissionConfig
   double gate_search_min_altitude_m{0.30};
   double gate_search_timeout_s{8.0};
   double gate_guidance_timeout_s{0.5};
+  double initial_alignment_guidance_dropout_grace_s{0.0};
+  double post_approach_guidance_dropout_grace_s{0.5};
   double alignment_gain{0.7};
   double gate_approach_standoff_m{1.0};
   double gate_approach_tolerance_m{0.10};
@@ -136,7 +138,8 @@ private:
   bool gate_preflight_is_healthy(const Telemetry & telemetry) const;
   bool flight_is_healthy(const Telemetry & telemetry) const;
   bool gate_preflight_drift_is_stable(const Telemetry & telemetry) const;
-  void begin_gate_alignment(const Telemetry & telemetry, double now_s);
+  void begin_gate_alignment(
+    const Telemetry & telemetry, double now_s, bool post_approach = false);
   void reset_preflight_stability();
   void capture_home(const Telemetry & telemetry);
   void transition(MissionState next, double now_s);
@@ -176,6 +179,7 @@ private:
   double alignment_target_y_{0.0};
   double alignment_target_z_{0.0};
   bool alignment_centered_{false};
+  bool post_approach_alignment_{false};
   double alignment_centered_since_s_{0.0};
   double gate_search_hold_z_{0.0};
   double soft_descent_x_{0.0};

@@ -24,6 +24,7 @@ bool MissionController::start(const double now_s)
   reason_.clear();
   home_captured_ = false;
   alignment_centered_ = false;
+  post_approach_alignment_ = false;
   gate_cross_start_x_ = 0.0;
   gate_cross_start_y_ = 0.0;
   gate_cross_distance_m_ = 0.0;
@@ -248,12 +249,22 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
         } else {
           alignment_centered_ = false;
         }
-      } else if (config_.enable_gate_crossing ||
-        !std::isfinite(telemetry.gate_guidance_age_s) ||
-        telemetry.gate_guidance_age_s < 0.0 ||
-        telemetry.gate_guidance_age_s > config_.gate_guidance_timeout_s)
-      {
-        alignment_centered_ = false;
+      } else {
+        const double configured_dropout_grace_s = post_approach_alignment_ ?
+          config_.post_approach_guidance_dropout_grace_s :
+          config_.initial_alignment_guidance_dropout_grace_s;
+        const double dropout_grace_s = std::max(
+          config_.gate_guidance_timeout_s, configured_dropout_grace_s);
+        const bool strict_initial_alignment =
+          config_.enable_gate_crossing && !post_approach_alignment_ &&
+          configured_dropout_grace_s <= 0.0;
+        const bool dropout_expired = strict_initial_alignment ||
+          !std::isfinite(telemetry.gate_guidance_age_s) ||
+          telemetry.gate_guidance_age_s < 0.0 ||
+          telemetry.gate_guidance_age_s > dropout_grace_s;
+        if (dropout_expired) {
+          alignment_centered_ = false;
+        }
       }
       break;
     case MissionState::GateApproach:
@@ -264,7 +275,7 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
         update_gate_approach_visual_target(telemetry);
       }
       if (gate_approach_reached(telemetry)) {
-        begin_gate_alignment(telemetry, now_s);
+        begin_gate_alignment(telemetry, now_s, true);
       }
       break;
     case MissionState::GateCross:
@@ -568,7 +579,7 @@ bool MissionController::gate_preflight_drift_is_stable(const Telemetry & telemet
 }
 
 void MissionController::begin_gate_alignment(
-  const Telemetry & telemetry, const double now_s)
+  const Telemetry & telemetry, const double now_s, const bool post_approach)
 {
   alignment_anchor_x_ = telemetry.x;
   alignment_anchor_y_ = telemetry.y;
@@ -577,6 +588,7 @@ void MissionController::begin_gate_alignment(
   alignment_target_y_ = alignment_anchor_y_;
   alignment_target_z_ = alignment_anchor_z_;
   alignment_centered_ = false;
+  post_approach_alignment_ = post_approach;
   transition(MissionState::GateAlign, now_s);
 }
 
