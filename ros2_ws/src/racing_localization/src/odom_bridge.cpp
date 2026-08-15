@@ -30,6 +30,7 @@
 #include <memory>
 #include <optional>
 
+#include "vio_covariance_gate.hpp"
 #include "vio_prediction_gate.hpp"
 #include "vio_sanity_latch.hpp"
 
@@ -356,6 +357,24 @@ private:
     publish_vio_sanity(false);
   }
 
+  bool covariance_value_gate(const char * reason, double value, double limit)
+  {
+    const auto decision =
+      vio_covariance_decision(value, limit, have_gate_sample_);
+    if (decision == VioCovarianceDecision::Accept) {
+      return true;
+    }
+    if (decision == VioCovarianceDecision::DropDuringInitialization) {
+      RCLCPP_WARN_THROTTLE(
+        get_logger(), *get_clock(), 2000,
+        "[INFRA] Waiting for initialized VIO covariance: %s %.6f, limit %.6f",
+        reason, value, limit);
+      return false;
+    }
+    latch_gate_fault(reason, value, limit);
+    return false;
+  }
+
   bool covariance_gate(
     const std::array<double, 36> & pose_covariance,
     const std::optional<std::array<double, 36>> & twist_covariance)
@@ -364,32 +383,26 @@ private:
       {pose_covariance[0], pose_covariance[7], pose_covariance[14]});
     const double max_attitude_variance = std::max(
       {pose_covariance[21], pose_covariance[28], pose_covariance[35]});
-    if (!std::isfinite(max_position_variance) ||
-      max_position_variance <= 0.0 ||
-      max_position_variance > max_position_variance_m2_)
+    if (!covariance_value_gate(
+        "position variance", max_position_variance,
+        max_position_variance_m2_))
     {
-      latch_gate_fault(
-        "position variance", max_position_variance, max_position_variance_m2_);
       return false;
     }
-    if (!std::isfinite(max_attitude_variance) ||
-      max_attitude_variance <= 0.0 ||
-      max_attitude_variance > max_attitude_variance_rad2_)
+    if (!covariance_value_gate(
+        "attitude variance", max_attitude_variance,
+        max_attitude_variance_rad2_))
     {
-      latch_gate_fault(
-        "attitude variance", max_attitude_variance, max_attitude_variance_rad2_);
       return false;
     }
     if (twist_covariance.has_value()) {
       const auto & covariance = *twist_covariance;
       const double max_velocity_variance = std::max(
         {covariance[0], covariance[7], covariance[14]});
-      if (!std::isfinite(max_velocity_variance) ||
-        max_velocity_variance <= 0.0 ||
-        max_velocity_variance > max_velocity_variance_m2_s2_)
+      if (!covariance_value_gate(
+          "velocity variance", max_velocity_variance,
+          max_velocity_variance_m2_s2_))
       {
-        latch_gate_fault(
-          "velocity variance", max_velocity_variance, max_velocity_variance_m2_s2_);
         return false;
       }
     }

@@ -43,6 +43,12 @@ if(BUILD_TESTING)
     ${CMAKE_CURRENT_SOURCE_DIR}/src
   )
   add_test(NAME vio_sanity_latch COMMAND test_vio_sanity_latch)
+
+  add_executable(test_vio_covariance_gate test/test_vio_covariance_gate.cpp)
+  target_include_directories(test_vio_covariance_gate PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+  )
+  add_test(NAME vio_covariance_gate COMMAND test_vio_covariance_gate)
 endif()
 
 ament_package()
