@@ -5,6 +5,7 @@ from __future__ import annotations
 import time
 from dataclasses import replace
 
+import numpy as np
 import rclpy
 from geometry_msgs.msg import PoseStamped, Vector3Stamped
 from rclpy.callback_groups import MutuallyExclusiveCallbackGroup
@@ -23,7 +24,11 @@ from .gate_tracker import (
     TrackerConfig,
 )
 from .ros_helpers import depth_buffer_to_array, normal_to_quaternion
-from .square_gate_detector import DetectorConfig, detect_square_gates
+from .square_gate_detector import (
+    DetectorConfig,
+    detect_square_gates,
+    observation_from_square_detection,
+)
 
 
 class SquareGateDetectorNode(Node):
@@ -385,12 +390,21 @@ class SquareGateDetectorNode(Node):
             return
 
         estimate = selected_detection.estimate
+        observation = observation_from_square_detection(
+            selected_detection,
+            opening_width_m=self._expected_opening_width_m,
+            opening_height_m=self._expected_opening_height_m,
+        )
         frame_id = message.header.frame_id or self._frame_id
         pose = PoseStamped()
         pose.header = message.header
         pose.header.frame_id = frame_id
-        pose.pose.position.x, pose.pose.position.y, pose.pose.position.z = estimate.center.tolist()
-        quaternion = normal_to_quaternion(estimate.normal)
+        (
+            pose.pose.position.x,
+            pose.pose.position.y,
+            pose.pose.position.z,
+        ) = observation.center_xyz
+        quaternion = normal_to_quaternion(observation.normal_xyz)
         pose.pose.orientation.x, pose.pose.orientation.y, pose.pose.orientation.z, pose.pose.orientation.w = quaternion
         self._pose_publisher.publish(pose)
 
@@ -402,15 +416,17 @@ class SquareGateDetectorNode(Node):
 
         opening_size = Vector3Stamped()
         opening_size.header = pose.header
-        opening_size.vector.x = self._expected_opening_width_m
-        opening_size.vector.y = self._expected_opening_height_m
+        opening_size.vector.x = observation.opening.width_m
+        opening_size.vector.y = observation.opening.height_m
         self._opening_size_publisher.publish(opening_size)
 
         confidence = Float32()
-        confidence.data = max(0.0, min(1.0, estimate.frame_score))
+        confidence.data = observation.confidence
         self._confidence_publisher.publish(confidence)
 
-        track = self._tracker.update(estimate.center, stamp_s)
+        track = self._tracker.update(
+            np.asarray(observation.center_xyz, dtype=np.float64), stamp_s
+        )
         self._target_lock.observe(track.center, confirmed=track.confirmed)
         if not track.confirmed:
             self._centered_publisher.publish(centered)

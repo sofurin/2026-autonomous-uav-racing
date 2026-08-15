@@ -9,6 +9,7 @@ import numpy as np
 
 from .depth_geometry import CameraIntrinsics, depth_to_point_cloud
 from .euclidean_clustering import euclidean_cluster_indices
+from .gate_observation import GateObservation, RectangularOpening
 from .square_gate_geometry import SquareGateEstimate, estimate_square_gate
 
 
@@ -37,6 +38,25 @@ class GateDetection:
     cluster_size: int
     score: float
     aspect_ratio_log_error: float
+
+
+def observation_from_square_detection(
+    detection: GateDetection,
+    *,
+    opening_width_m: float,
+    opening_height_m: float,
+) -> GateObservation:
+    """Adapt the flight-proven detector output to the shared contract."""
+    estimate = detection.estimate
+    return GateObservation(
+        center_xyz=tuple(estimate.center.tolist()),
+        normal_xyz=tuple(estimate.normal.tolist()),
+        opening=RectangularOpening(
+            width_m=opening_width_m,
+            height_m=opening_height_m,
+        ),
+        confidence=max(0.0, min(1.0, estimate.frame_score)),
+    )
 
 
 def gate_matches_prior(
