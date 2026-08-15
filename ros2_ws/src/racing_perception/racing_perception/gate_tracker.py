@@ -60,6 +60,11 @@ class GateTargetLock:
     def locked(self) -> bool:
         return self._locked
 
+    def reset(self) -> None:
+        """Release the completed target before acquiring the next gate."""
+        self._reference_center = None
+        self._locked = False
+
     def select_index(self, centers: Sequence[np.ndarray]) -> int | None:
         observations = [self._validated_center(center) for center in centers]
         if not observations:

@@ -44,6 +44,27 @@ def test_selects_nearest_passable_gate_without_shape_specific_order() -> None:
     assert isinstance(selected.passage_boundary, PassageEnvelope)
 
 
+def test_rank_preserves_all_passable_candidates_in_nearest_first_order() -> None:
+    selector = GateSelector(GateSelectionConfig(min_confidence=0.5))
+    near_circle = _observation(
+        z_m=1.1,
+        opening=CircularOpening(1.2),
+        confidence=0.60,
+    )
+    far_rectangle = _observation(
+        z_m=2.0,
+        opening=RectangularOpening(1.2, 0.7),
+        confidence=0.95,
+    )
+
+    ranked = selector.rank([far_rectangle, near_circle])
+
+    assert [candidate.observation for candidate in ranked] == [
+        near_circle,
+        far_rectangle,
+    ]
+
+
 def test_after_front_gate_disappears_selector_uses_round_gate_geometry() -> None:
     selector = GateSelector(GateSelectionConfig(min_confidence=0.5))
     circle = _observation(

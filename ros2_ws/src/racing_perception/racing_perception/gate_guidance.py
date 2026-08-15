@@ -14,6 +14,14 @@ class PassageBoundary(Protocol):
     def is_passable(self) -> bool:
         ...
 
+    @property
+    def safe_half_width_m(self) -> float:
+        ...
+
+    @property
+    def safe_half_height_m(self) -> float:
+        ...
+
     def contains_center_error(
         self, horizontal_m: float, vertical_m: float
     ) -> bool:

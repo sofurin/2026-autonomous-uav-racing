@@ -88,7 +88,8 @@ class GateSelector:
     def __init__(self, config: GateSelectionConfig = GateSelectionConfig()) -> None:
         self._config = config
 
-    def select(self, observations: Iterable[GateObservation]) -> SelectedGate | None:
+    def rank(self, observations: Iterable[GateObservation]) -> list[SelectedGate]:
+        """Return every safe candidate in nearest-first selection order."""
         candidates: list[SelectedGate] = []
         for observation in observations:
             forward_distance_m = observation.center_xyz[2]
@@ -109,12 +110,14 @@ class GateSelector:
                     passage_boundary=passage_boundary,
                 )
             )
-        if not candidates:
-            return None
-        return min(
+        return sorted(
             candidates,
             key=lambda candidate: (
                 candidate.observation.center_xyz[2],
                 -candidate.observation.confidence,
             ),
         )
+
+    def select(self, observations: Iterable[GateObservation]) -> SelectedGate | None:
+        ranked = self.rank(observations)
+        return ranked[0] if ranked else None

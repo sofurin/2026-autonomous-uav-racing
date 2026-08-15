@@ -53,6 +53,7 @@ def _start_bag(context):
         "/perception/square_gate/pose",
         "/perception/square_gate/valid",
         "/perception/square_gate/confidence",
+        "/perception/square_gate/shape",
         "/perception/square_gate/guidance_error",
         "/perception/square_gate/guidance_valid",
         "/perception/square_gate/centered",
@@ -90,6 +91,11 @@ def generate_launch_description():
     openvins_config_path = LaunchConfiguration("openvins_config_path")
     start_rviz = LaunchConfiguration("start_rviz")
     enable_gate_crossing = LaunchConfiguration("enable_gate_crossing")
+    enable_circle_detection = LaunchConfiguration("enable_circle_detection")
+    gate_count = LaunchConfiguration("gate_count")
+    expected_circle_opening_diameter_m = LaunchConfiguration(
+        "expected_circle_opening_diameter_m"
+    )
     xrce_agent_port = LaunchConfiguration("xrce_agent_port")
     # Launch only the proven detector directly. The shared perception launch may
     # contain teammates' experimental helper nodes that are not part of this test.
@@ -98,7 +104,15 @@ def generate_launch_description():
         executable="square_gate_detector",
         name="square_gate_detector",
         output="screen",
-        parameters=[str(perception_share / "config" / "square_gate.yaml")],
+        parameters=[
+            str(perception_share / "config" / "square_gate.yaml"),
+            {
+                "enable_circle_detection": enable_circle_detection,
+                "expected_circle_opening_diameter_m": (
+                    expected_circle_opening_diameter_m
+                ),
+            },
+        ],
     )
 
     return LaunchDescription(
@@ -115,6 +129,13 @@ def generate_launch_description():
             ),
             DeclareLaunchArgument("start_rviz", default_value="false"),
             DeclareLaunchArgument("enable_gate_crossing", default_value="true"),
+            DeclareLaunchArgument("gate_count", default_value="1"),
+            DeclareLaunchArgument(
+                "enable_circle_detection", default_value="false"
+            ),
+            DeclareLaunchArgument(
+                "expected_circle_opening_diameter_m", default_value="1.0"
+            ),
             DeclareLaunchArgument("xrce_agent_port", default_value="8888"),
             DeclareLaunchArgument("record_bag", default_value="true"),
             DeclareLaunchArgument("bag_stop_delay_s", default_value="5.0"),
@@ -149,7 +170,7 @@ def generate_launch_description():
                     "land_handoff_height_m": "0.10",
                     "enable_gate_alignment": "true",
                     "enable_gate_crossing": enable_gate_crossing,
-                    "gate_count": "1",
+                    "gate_count": gate_count,
                     "inter_gate_settle_s": "0.5",
                     "gate_search_hold_mode": "true",
                     "gate_search_min_altitude_m": "0.30",
@@ -170,7 +191,8 @@ def generate_launch_description():
             LogInfo(
                 msg=(
                     "Gate-alignment test ready: manual start and RC arming only; "
-                    "aligns to the detected gate, crosses it, then lands."
+                    "aligns to each selected gate, crosses the configured "
+                    "gate count, then lands."
                 )
             ),
         ]

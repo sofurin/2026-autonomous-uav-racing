@@ -1,5 +1,14 @@
 square_gate_detector:
   ros__parameters:
+    # Opt-in only: keep the flight-proven square-only callback path unchanged.
+    enable_circle_detection: false
+    shape_topic: /perception/square_gate/shape
+    expected_circle_opening_diameter_m: 1.0
+    circle_min_gate_diameter_m: 0.7
+    circle_max_gate_diameter_m: 2.0
+    circle_max_radial_rms_m: 0.05
+    circle_min_frame_score: 0.65
+    circle_min_angular_coverage: 0.55
     depth_topic: /camera/realsense2_camera/depth/image_rect_raw
     camera_info_topic: /camera/realsense2_camera/depth/camera_info
     # Flight bag gate_alignment_20260810_223508: 5 Hz was sampling-phase

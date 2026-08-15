@@ -89,3 +89,14 @@ def test_confirmed_square_lock_waits_instead_of_switching_targets() -> None:
     assert target_lock.locked
     assert target_lock.select_index([np.array([-0.45, -0.08, 2.06])]) is None
     assert target_lock.select_index([np.array([0.08, -0.22, 1.98])]) == 0
+
+
+def test_target_lock_can_release_completed_gate_before_next_acquisition() -> None:
+    target_lock = GateTargetLock(TargetLockConfig(max_depth_jump_m=0.35))
+    target_lock.observe(np.array([0.0, 0.0, 0.4]), confirmed=True)
+    assert target_lock.select_index([np.array([0.0, 0.0, 1.4])]) is None
+
+    target_lock.reset()
+
+    assert not target_lock.locked
+    assert target_lock.select_index([np.array([0.0, 0.0, 1.4])]) == 0

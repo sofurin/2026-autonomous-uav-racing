@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import time
-from dataclasses import replace
+from dataclasses import dataclass, replace
 
 import numpy as np
 import rclpy
@@ -13,10 +13,17 @@ from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
 from rclpy.qos import HistoryPolicy, QoSProfile, ReliabilityPolicy
 from sensor_msgs.msg import CameraInfo, Image
-from std_msgs.msg import Bool, Float32
+from std_msgs.msg import Bool, Float32, String
 
+from .circle_gate_detector import (
+    CircleDetectorConfig,
+    detect_circle_gates,
+    observation_from_circle_detection,
+)
 from .depth_geometry import CameraIntrinsics, crop_depth_roi
-from .gate_guidance import PassageEnvelope, evaluate_guidance
+from .gate_guidance import PassageBoundary, PassageEnvelope, evaluate_guidance
+from .gate_observation import CircularOpening, GateObservation
+from .gate_selector import GateSelectionConfig, GateSelector
 from .gate_tracker import (
     GateCenterTracker,
     GateTargetLock,
@@ -31,6 +38,13 @@ from .square_gate_detector import (
 )
 
 
+@dataclass(frozen=True)
+class _RuntimeGateCandidate:
+    observation: GateObservation
+    measured_width_m: float
+    measured_height_m: float
+
+
 class SquareGateDetectorNode(Node):
     def __init__(self) -> None:
         super().__init__("square_gate_detector")
@@ -38,6 +52,13 @@ class SquareGateDetectorNode(Node):
             "depth_topic",
             "/camera/realsense2_camera/depth/image_rect_raw",
         )
+        self.declare_parameter("enable_circle_detection", False)
+        self.declare_parameter("expected_circle_opening_diameter_m", 1.0)
+        self.declare_parameter("circle_min_gate_diameter_m", 0.7)
+        self.declare_parameter("circle_max_gate_diameter_m", 2.0)
+        self.declare_parameter("circle_max_radial_rms_m", 0.05)
+        self.declare_parameter("circle_min_frame_score", 0.65)
+        self.declare_parameter("circle_min_angular_coverage", 0.55)
         self.declare_parameter(
             "camera_info_topic",
             "/camera/realsense2_camera/depth/camera_info",
@@ -48,6 +69,7 @@ class SquareGateDetectorNode(Node):
             "opening_size_topic", "/perception/square_gate/nominal_opening_size"
         )
         self.declare_parameter("confidence_topic", "/perception/square_gate/confidence")
+        self.declare_parameter("shape_topic", "/perception/square_gate/shape")
         self.declare_parameter("valid_topic", "/perception/square_gate/valid")
         self.declare_parameter(
             "guidance_error_topic", "/perception/square_gate/guidance_error"
@@ -112,6 +134,12 @@ class SquareGateDetectorNode(Node):
         self._processed_frames = 0
         self._detected_frames = 0
         self._processing_total_s = 0.0
+        self._enable_circle_detection = bool(
+            self.get_parameter("enable_circle_detection").value
+        )
+        self._expected_circle_opening_diameter_m = float(
+            self.get_parameter("expected_circle_opening_diameter_m").value
+        )
         self._expected_opening_width_m = float(
             self.get_parameter("expected_opening_width_m").value
         )
@@ -136,6 +164,9 @@ class SquareGateDetectorNode(Node):
             float(self.get_parameter("body_center_x_in_camera_m").value),
             float(self.get_parameter("body_center_y_in_camera_m").value),
         )
+        self._tracker_timeout_s = float(
+            self.get_parameter("tracker_timeout_s").value
+        )
         self._tracker = GateCenterTracker(
             TrackerConfig(
                 smoothing_alpha=float(
@@ -147,7 +178,7 @@ class SquareGateDetectorNode(Node):
                 min_confirmations=int(
                     self.get_parameter("tracker_min_confirmations").value
                 ),
-                timeout_s=float(self.get_parameter("tracker_timeout_s").value),
+                timeout_s=self._tracker_timeout_s,
             )
         )
         self._target_lock = GateTargetLock(
@@ -186,6 +217,47 @@ class SquareGateDetectorNode(Node):
                 self.get_parameter("min_facing_normal_z").value
             ),
         )
+        self._circle_config = CircleDetectorConfig(
+            min_depth_m=self._config.min_depth_m,
+            max_depth_m=self._config.max_depth_m,
+            pixel_stride=self._config.pixel_stride,
+            cluster_tolerance_m=self._config.cluster_tolerance_m,
+            min_cluster_points=self._config.min_cluster_points,
+            max_cluster_points=self._config.max_cluster_points,
+            min_gate_diameter_m=float(
+                self.get_parameter("circle_min_gate_diameter_m").value
+            ),
+            max_gate_diameter_m=float(
+                self.get_parameter("circle_max_gate_diameter_m").value
+            ),
+            max_plane_rms_m=self._config.max_plane_rms_m,
+            max_radial_rms_m=float(
+                self.get_parameter("circle_max_radial_rms_m").value
+            ),
+            min_frame_score=float(
+                self.get_parameter("circle_min_frame_score").value
+            ),
+            min_angular_coverage=float(
+                self.get_parameter("circle_min_angular_coverage").value
+            ),
+            min_facing_normal_z=self._config.min_facing_normal_z,
+        )
+        self._gate_selector = GateSelector(
+            GateSelectionConfig(
+                min_confidence=0.0,
+                min_forward_distance_m=self._config.min_depth_m,
+                max_forward_distance_m=self._config.max_depth_m,
+                airframe_width_m=float(
+                    self.get_parameter("airframe_width_m").value
+                ),
+                airframe_height_m=float(
+                    self.get_parameter("airframe_height_m").value
+                ),
+                safety_margin_m=float(
+                    self.get_parameter("passage_safety_margin_m").value
+                ),
+            )
+        )
         locked_pixel_stride = int(self.get_parameter("locked_pixel_stride").value)
         if locked_pixel_stride < 1:
             raise ValueError("locked_pixel_stride must be at least one")
@@ -202,6 +274,17 @@ class SquareGateDetectorNode(Node):
                 self.get_parameter("locked_max_aspect_ratio_log_error").value
             ),
         )
+        self._locked_circle_config = replace(
+            self._circle_config,
+            pixel_stride=locked_pixel_stride,
+            cluster_tolerance_m=float(
+                self.get_parameter("locked_cluster_tolerance_m").value
+            ),
+            max_plane_rms_m=float(
+                self.get_parameter("locked_max_plane_rms_m").value
+            ),
+        )
+        self._last_selected_stamp_s: float | None = None
         self._locked_roi = (
             float(self.get_parameter("locked_roi_x_min_fraction").value),
             float(self.get_parameter("locked_roi_x_max_fraction").value),
@@ -224,6 +307,11 @@ class SquareGateDetectorNode(Node):
         self._confidence_publisher = self.create_publisher(
             Float32,
             str(self.get_parameter("confidence_topic").value),
+            10,
+        )
+        self._shape_publisher = self.create_publisher(
+            String,
+            str(self.get_parameter("shape_topic").value),
             10,
         )
         self._valid_publisher = self.create_publisher(
@@ -339,6 +427,18 @@ class SquareGateDetectorNode(Node):
                 detection_intrinsics,
                 detection_config,
             )
+            circle_detections = []
+            if self._enable_circle_detection:
+                circle_config = (
+                    self._locked_circle_config
+                    if self._target_lock.locked
+                    else self._circle_config
+                )
+                circle_detections = detect_circle_gates(
+                    detection_depth,
+                    detection_intrinsics,
+                    circle_config,
+                )
             processing_s = time.perf_counter() - processing_started
         except ValueError as error:
             self._errors += 1
@@ -346,18 +446,73 @@ class SquareGateDetectorNode(Node):
                 self.get_logger().warning(f"Rejected depth frame: {error}")
             return
 
+        runtime_candidates: list[_RuntimeGateCandidate] = []
+        for detection in detections:
+            runtime_candidates.append(
+                _RuntimeGateCandidate(
+                    observation=observation_from_square_detection(
+                        detection,
+                        opening_width_m=self._expected_opening_width_m,
+                        opening_height_m=self._expected_opening_height_m,
+                    ),
+                    measured_width_m=detection.estimate.width,
+                    measured_height_m=detection.estimate.height,
+                )
+            )
+        for detection in circle_detections:
+            runtime_candidates.append(
+                _RuntimeGateCandidate(
+                    observation=observation_from_circle_detection(
+                        detection,
+                        opening_diameter_m=(
+                            self._expected_circle_opening_diameter_m
+                        ),
+                    ),
+                    measured_width_m=detection.estimate.diameter,
+                    measured_height_m=detection.estimate.diameter,
+                )
+            )
+
+        passage_boundary: PassageBoundary = self._passage_envelope
+        if self._enable_circle_detection:
+            ranked = self._gate_selector.rank(
+                [candidate.observation for candidate in runtime_candidates]
+            )
+            runtime_by_observation = {
+                id(candidate.observation): candidate
+                for candidate in runtime_candidates
+            }
+            runtime_candidates = [
+                runtime_by_observation[id(selected.observation)]
+                for selected in ranked
+            ]
+            selected_boundaries = [
+                selected.passage_boundary for selected in ranked
+            ]
+        else:
+            selected_boundaries = [
+                self._passage_envelope for _ in runtime_candidates
+            ]
+
         selected_index = self._target_lock.select_index(
-            [detection.estimate.center for detection in detections]
+            [
+                np.asarray(candidate.observation.center_xyz, dtype=np.float64)
+                for candidate in runtime_candidates
+            ]
         )
-        selected_detection = (
-            detections[selected_index] if selected_index is not None else None
+        selected_candidate = (
+            runtime_candidates[selected_index]
+            if selected_index is not None
+            else None
         )
+        if selected_index is not None:
+            passage_boundary = selected_boundaries[selected_index]
         valid = Bool()
-        valid.data = selected_detection is not None
+        valid.data = selected_candidate is not None
         self._valid_publisher.publish(valid)
 
         self._processed_frames += 1
-        self._detected_frames += int(selected_detection is not None)
+        self._detected_frames += int(selected_candidate is not None)
         self._processing_total_s += processing_s
         if self._processed_frames == 1 or self._processed_frames % 25 == 0:
             mean_ms = 1000.0 * self._processing_total_s / self._processed_frames
@@ -367,34 +522,41 @@ class SquareGateDetectorNode(Node):
             )
 
         geometry_passable = Bool()
-        geometry_passable.data = self._passage_envelope.is_passable
+        geometry_passable.data = passage_boundary.is_passable
         self._geometry_passable_publisher.publish(geometry_passable)
 
         safe_half_clearance = Vector3Stamped()
         safe_half_clearance.header = message.header
-        safe_half_clearance.vector.x = self._passage_envelope.safe_half_width_m
-        safe_half_clearance.vector.y = self._passage_envelope.safe_half_height_m
+        safe_half_clearance.vector.x = passage_boundary.safe_half_width_m
+        safe_half_clearance.vector.y = passage_boundary.safe_half_height_m
         self._safe_half_clearance_publisher.publish(safe_half_clearance)
 
         centered = Bool()
         centered.data = False
         guidance_valid = Bool()
         guidance_valid.data = False
-        if selected_detection is None:
+        if selected_candidate is None:
             confidence = Float32()
             confidence.data = 0.0
             self._confidence_publisher.publish(confidence)
+            shape = String()
+            shape.data = ""
+            self._shape_publisher.publish(shape)
             self._tracker.miss(stamp_s)
+            if (
+                self._enable_circle_detection
+                and self._last_selected_stamp_s is not None
+                and stamp_s - self._last_selected_stamp_s
+                > self._tracker_timeout_s
+            ):
+                self._target_lock.reset()
+                self._last_selected_stamp_s = None
             self._centered_publisher.publish(centered)
             self._guidance_valid_publisher.publish(guidance_valid)
             return
 
-        estimate = selected_detection.estimate
-        observation = observation_from_square_detection(
-            selected_detection,
-            opening_width_m=self._expected_opening_width_m,
-            opening_height_m=self._expected_opening_height_m,
-        )
+        observation = selected_candidate.observation
+        self._last_selected_stamp_s = stamp_s
         frame_id = message.header.frame_id or self._frame_id
         pose = PoseStamped()
         pose.header = message.header
@@ -410,19 +572,26 @@ class SquareGateDetectorNode(Node):
 
         size = Vector3Stamped()
         size.header = pose.header
-        size.vector.x = estimate.width
-        size.vector.y = estimate.height
+        size.vector.x = selected_candidate.measured_width_m
+        size.vector.y = selected_candidate.measured_height_m
         self._size_publisher.publish(size)
 
         opening_size = Vector3Stamped()
         opening_size.header = pose.header
-        opening_size.vector.x = observation.opening.width_m
-        opening_size.vector.y = observation.opening.height_m
+        if isinstance(observation.opening, CircularOpening):
+            opening_size.vector.x = observation.opening.diameter_m
+            opening_size.vector.y = observation.opening.diameter_m
+        else:
+            opening_size.vector.x = observation.opening.width_m
+            opening_size.vector.y = observation.opening.height_m
         self._opening_size_publisher.publish(opening_size)
 
         confidence = Float32()
         confidence.data = observation.confidence
         self._confidence_publisher.publish(confidence)
+        shape = String()
+        shape.data = observation.shape.value
+        self._shape_publisher.publish(shape)
 
         track = self._tracker.update(
             np.asarray(observation.center_xyz, dtype=np.float64), stamp_s
@@ -436,7 +605,7 @@ class SquareGateDetectorNode(Node):
         guidance = evaluate_guidance(
             tuple(track.center.tolist()),
             self._body_center_xy,
-            self._passage_envelope,
+            passage_boundary,
         )
         guidance_error = Vector3Stamped()
         guidance_error.header = pose.header

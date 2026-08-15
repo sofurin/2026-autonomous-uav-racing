@@ -10,6 +10,7 @@ def test_live_config_preserves_flight_bag_gate_calibration() -> None:
         "square_gate_detector"
     ]["ros__parameters"]
 
+    assert parameters["enable_circle_detection"] is False
     assert parameters["cluster_tolerance_m"] == pytest.approx(0.08)
     assert parameters["pixel_stride"] == 6
     assert parameters["locked_pixel_stride"] == 4

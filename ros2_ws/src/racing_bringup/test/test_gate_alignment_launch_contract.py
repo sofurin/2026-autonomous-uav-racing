@@ -56,10 +56,27 @@ class GateAlignmentLaunchContractTest(unittest.TestCase):
         self.assertIn(
             '"post_approach_guidance_dropout_grace_s": "1.0"', source
         )
-        self.assertIn('"gate_count": "1"', source)
+        self.assertIn(
+            'DeclareLaunchArgument("gate_count", default_value="1")', source
+        )
+        self.assertIn('"gate_count": gate_count', source)
         self.assertIn('"inter_gate_settle_s": "0.5"', source)
+        self.assertRegex(
+            source,
+            r'DeclareLaunchArgument\(\s*"enable_circle_detection",\s*'
+            r'default_value="false"',
+        )
+        self.assertIn(
+            '"enable_circle_detection": enable_circle_detection', source
+        )
+        self.assertRegex(
+            source,
+            r'"expected_circle_opening_diameter_m":\s+\(\s*'
+            r'expected_circle_opening_diameter_m',
+        )
         self.assertIn('"max_altitude_m": "1.6"', source)
-        self.assertIn("aligns to the detected gate, crosses it, then lands", source)
+        self.assertIn("crosses the configured", source)
+        self.assertIn("gate count, then lands", source)
 
     def test_hardware_forwards_gate_search_parameters(self) -> None:
         source = (LAUNCH_DIR / "hardware.launch.py").read_text(encoding="utf-8")

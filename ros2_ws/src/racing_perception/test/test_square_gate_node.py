@@ -1,8 +1,11 @@
+import numpy as np
 import rclpy
 from rclpy.qos import ReliabilityPolicy
 from sensor_msgs.msg import Image
 
 from racing_perception.depth_geometry import CameraIntrinsics
+from racing_perception.circle_gate_detector import CircleGateDetection
+from racing_perception.circle_gate_geometry import CircleGateEstimate
 import racing_perception.square_gate_node as square_gate_node
 
 
@@ -21,6 +24,15 @@ def _replace_status_publishers(node) -> None:
     node._safe_half_clearance_publisher = _PublisherProbe()
     node._centered_publisher = _PublisherProbe()
     node._guidance_valid_publisher = _PublisherProbe()
+    node._shape_publisher = _PublisherProbe()
+
+
+def _replace_all_publishers(node) -> None:
+    _replace_status_publishers(node)
+    node._pose_publisher = _PublisherProbe()
+    node._size_publisher = _PublisherProbe()
+    node._opening_size_publisher = _PublisherProbe()
+    node._guidance_error_publisher = _PublisherProbe()
 
 
 def _depth_message(stamp_sec: int) -> Image:
@@ -40,6 +52,13 @@ def test_empty_detection_publishes_complete_negative_status(monkeypatch) -> None
     try:
         node._intrinsics = CameraIntrinsics(fx=100.0, fy=100.0, cx=1.0, cy=1.0)
         monkeypatch.setattr(square_gate_node, "detect_square_gates", lambda *_: [])
+        monkeypatch.setattr(
+            square_gate_node,
+            "detect_circle_gates",
+            lambda *_: (_ for _ in ()).throw(
+                AssertionError("circle detector must remain opt-in")
+            ),
+        )
 
         _replace_status_publishers(node)
 
@@ -72,6 +91,52 @@ def test_sensor_timestamp_rollback_does_not_stall_processing(monkeypatch) -> Non
         node._depth_callback(_depth_message(9))
 
         assert len(node._valid_publisher.messages) == 2
+    finally:
+        node.destroy_node()
+        rclpy.shutdown()
+
+
+def test_opt_in_circle_detection_publishes_legacy_guidance_contract(
+    monkeypatch,
+) -> None:
+    rclpy.init(
+        args=[
+            "--ros-args",
+            "-p",
+            "enable_circle_detection:=true",
+        ]
+    )
+    node = square_gate_node.SquareGateDetectorNode()
+    try:
+        node._intrinsics = CameraIntrinsics(fx=100.0, fy=100.0, cx=1.0, cy=1.0)
+        circle = CircleGateDetection(
+            estimate=CircleGateEstimate(
+                center=np.array([0.0, 0.0, 1.2]),
+                normal=np.array([0.0, 0.0, -1.0]),
+                diameter=1.1,
+                plane_rms=0.01,
+                radial_rms=0.01,
+                frame_score=0.8,
+                angular_coverage=0.9,
+            ),
+            cluster_size=240,
+            score=3.0,
+        )
+        monkeypatch.setattr(square_gate_node, "detect_square_gates", lambda *_: [])
+        monkeypatch.setattr(
+            square_gate_node, "detect_circle_gates", lambda *_: [circle]
+        )
+        _replace_all_publishers(node)
+
+        node._depth_callback(_depth_message(1))
+
+        assert node._valid_publisher.messages[-1].data is True
+        assert node._confidence_publisher.messages[-1].data == 0.8
+        assert node._shape_publisher.messages[-1].data == "circle"
+        assert node._size_publisher.messages[-1].vector.x == 1.1
+        assert node._size_publisher.messages[-1].vector.y == 1.1
+        assert node._opening_size_publisher.messages[-1].vector.x == 1.0
+        assert node._opening_size_publisher.messages[-1].vector.y == 1.0
     finally:
         node.destroy_node()
         rclpy.shutdown()
