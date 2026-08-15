@@ -10,6 +10,10 @@ from typing import Protocol
 class PassageBoundary(Protocol):
     """Opening-specific safe region for the airframe center."""
 
+    @property
+    def is_passable(self) -> bool:
+        ...
+
     def contains_center_error(
         self, horizontal_m: float, vertical_m: float
     ) -> bool:
