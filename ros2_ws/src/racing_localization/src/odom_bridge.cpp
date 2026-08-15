@@ -357,10 +357,13 @@ private:
     publish_vio_sanity(false);
   }
 
-  bool covariance_value_gate(const char * reason, double value, double limit)
+  bool covariance_value_gate(
+    const char * reason, double value, double limit,
+    bool have_accepted_covariance_sample)
   {
     const auto decision =
-      vio_covariance_decision(value, limit, have_gate_sample_);
+      vio_covariance_decision(
+        value, limit, have_accepted_covariance_sample);
     if (decision == VioCovarianceDecision::Accept) {
       return true;
     }
@@ -377,7 +380,8 @@ private:
 
   bool covariance_gate(
     const std::array<double, 36> & pose_covariance,
-    const std::optional<std::array<double, 36>> & twist_covariance)
+    const std::optional<std::array<double, 36>> & twist_covariance,
+    bool have_accepted_covariance_sample)
   {
     const double max_position_variance = std::max(
       {pose_covariance[0], pose_covariance[7], pose_covariance[14]});
@@ -385,13 +389,13 @@ private:
       {pose_covariance[21], pose_covariance[28], pose_covariance[35]});
     if (!covariance_value_gate(
         "position variance", max_position_variance,
-        max_position_variance_m2_))
+        max_position_variance_m2_, have_accepted_covariance_sample))
     {
       return false;
     }
     if (!covariance_value_gate(
         "attitude variance", max_attitude_variance,
-        max_attitude_variance_rad2_))
+        max_attitude_variance_rad2_, have_accepted_covariance_sample))
     {
       return false;
     }
@@ -401,7 +405,7 @@ private:
         {covariance[0], covariance[7], covariance[14]});
       if (!covariance_value_gate(
           "velocity variance", max_velocity_variance,
-          max_velocity_variance_m2_s2_))
+          max_velocity_variance_m2_s2_, have_accepted_covariance_sample))
       {
         return false;
       }
@@ -531,10 +535,16 @@ private:
       std::make_optional(twist_covariance);
     const std::optional<E> velocity =
       std::make_optional(odometry_velocity_global(odom));
-    return covariance_gate(pose_covariance, velocity_covariance) &&
-           kinematic_gate(
-             sample_time, odometry_position(odom), velocity,
-             GateSource::FullOdometry);
+    if (!covariance_gate(
+        pose_covariance, velocity_covariance,
+        have_full_odometry_covariance_sample_))
+    {
+      return false;
+    }
+    have_full_odometry_covariance_sample_ = true;
+    return kinematic_gate(
+      sample_time, odometry_position(odom), velocity,
+      GateSource::FullOdometry);
   }
 
   bool stationary_pose_gate(
@@ -545,9 +555,16 @@ private:
       return false;
     }
     const std::array<double, 36> pose_covariance = pose.pose.covariance;
-    return covariance_gate(pose_covariance, std::nullopt) &&
-           kinematic_gate(sample_time, pose_position(pose), std::nullopt,
-             GateSource::StationaryPose);
+    if (!covariance_gate(
+        pose_covariance, std::nullopt,
+        have_stationary_pose_covariance_sample_))
+    {
+      return false;
+    }
+    have_stationary_pose_covariance_sample_ = true;
+    return kinematic_gate(
+      sample_time, pose_position(pose), std::nullopt,
+      GateSource::StationaryPose);
   }
 
   void on_odometry(const nav_msgs::msg::Odometry & odom)
@@ -660,6 +677,8 @@ private:
   bool pose_fallback_active_{false};
   VioSanityLatch vio_sanity_latch_;
   bool have_gate_sample_{false};
+  bool have_full_odometry_covariance_sample_{false};
+  bool have_stationary_pose_covariance_sample_{false};
   rclcpp::Time last_gate_sample_time_{0, 0, RCL_ROS_TIME};
   E last_gate_position_{E::Zero()};
   std::optional<E> last_gate_velocity_;
