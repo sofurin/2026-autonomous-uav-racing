@@ -6,9 +6,12 @@ square_gate_detector:
     expected_circle_opening_diameter_m: 1.0
     circle_min_gate_diameter_m: 0.7
     circle_max_gate_diameter_m: 2.0
-    circle_max_radial_rms_m: 0.05
-    circle_min_frame_score: 0.65
-    circle_min_angular_coverage: 0.55
+    # Real D435 bag ring-d435-20260810-163059: the physical tube has radial
+    # thickness, producing 0.11-0.15 m radial RMS and 0.25-0.55 edge scores.
+    # The original synthetic single-line circle limits rejected every frame.
+    circle_max_radial_rms_m: 0.15
+    circle_min_frame_score: 0.25
+    circle_min_angular_coverage: 0.50
     depth_topic: /camera/realsense2_camera/depth/image_rect_raw
     camera_info_topic: /camera/realsense2_camera/depth/camera_info
     # Flight bag gate_alignment_20260810_223508: 5 Hz was sampling-phase

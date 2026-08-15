@@ -142,6 +142,78 @@ def test_opt_in_circle_detection_publishes_legacy_guidance_contract(
         rclpy.shutdown()
 
 
+def test_confirmed_circle_lock_skips_square_detector(monkeypatch) -> None:
+    rclpy.init(
+        args=["--ros-args", "-p", "enable_circle_detection:=true"]
+    )
+    node = square_gate_node.SquareGateDetectorNode()
+    try:
+        node._intrinsics = CameraIntrinsics(fx=100.0, fy=100.0, cx=1.0, cy=1.0)
+        circle = CircleGateDetection(
+            estimate=CircleGateEstimate(
+                center=np.array([0.0, 0.0, 1.2]),
+                normal=np.array([0.0, 0.0, -1.0]),
+                diameter=1.1,
+                plane_rms=0.01,
+                radial_rms=0.10,
+                frame_score=0.4,
+                angular_coverage=0.9,
+            ),
+            cluster_size=240,
+            score=3.0,
+        )
+        calls = {"square": 0, "circle": 0}
+        circle_enabled = {"value": True}
+
+        def detect_squares(*_):
+            calls["square"] += 1
+            return []
+
+        def detect_circles(*_):
+            calls["circle"] += 1
+            return [circle] if circle_enabled["value"] else []
+
+        monkeypatch.setattr(square_gate_node, "detect_square_gates", detect_squares)
+        monkeypatch.setattr(square_gate_node, "detect_circle_gates", detect_circles)
+        monotonic_times = iter(
+            (
+                1_000_000_000,
+                1_250_000_000,
+                1_500_000_000,
+                1_750_000_000,
+                2_000_000_000,
+                2_250_000_000,
+            )
+        )
+        monkeypatch.setattr(
+            square_gate_node.time,
+            "monotonic_ns",
+            lambda: next(monotonic_times),
+        )
+        _replace_all_publishers(node)
+
+        for _ in range(4):
+            node._depth_callback(_depth_message(1))
+
+        assert node._locked_gate_shape.value == "circle"
+        assert calls == {"square": 3, "circle": 4}
+        assert all(
+            message.data == "circle"
+            for message in node._shape_publisher.messages
+        )
+
+        circle_enabled["value"] = False
+        node._depth_callback(_depth_message(2))
+        assert node._locked_gate_shape is None
+
+        circle_enabled["value"] = True
+        node._depth_callback(_depth_message(3))
+        assert calls == {"square": 4, "circle": 6}
+    finally:
+        node.destroy_node()
+        rclpy.shutdown()
+
+
 def test_main_uses_two_thread_executor(monkeypatch) -> None:
     events = []
 
@@ -163,6 +235,7 @@ def test_main_uses_two_thread_executor(monkeypatch) -> None:
             events.append("remove_node")
 
     monkeypatch.setattr(square_gate_node.rclpy, "init", lambda args=None: None)
+    monkeypatch.setattr(square_gate_node.rclpy, "ok", lambda: True)
     monkeypatch.setattr(square_gate_node.rclpy, "shutdown", lambda: events.append("shutdown"))
     monkeypatch.setattr(square_gate_node.rclpy, "spin", lambda node: events.append("single_spin"))
     monkeypatch.setattr(square_gate_node, "SquareGateDetectorNode", _NodeProbe)

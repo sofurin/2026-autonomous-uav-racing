@@ -22,7 +22,7 @@ from .circle_gate_detector import (
 )
 from .depth_geometry import CameraIntrinsics, crop_depth_roi
 from .gate_guidance import PassageBoundary, PassageEnvelope, evaluate_guidance
-from .gate_observation import CircularOpening, GateObservation
+from .gate_observation import CircularOpening, GateObservation, GateShape
 from .gate_selector import GateSelectionConfig, GateSelector
 from .gate_tracker import (
     GateCenterTracker,
@@ -56,9 +56,9 @@ class SquareGateDetectorNode(Node):
         self.declare_parameter("expected_circle_opening_diameter_m", 1.0)
         self.declare_parameter("circle_min_gate_diameter_m", 0.7)
         self.declare_parameter("circle_max_gate_diameter_m", 2.0)
-        self.declare_parameter("circle_max_radial_rms_m", 0.05)
-        self.declare_parameter("circle_min_frame_score", 0.65)
-        self.declare_parameter("circle_min_angular_coverage", 0.55)
+        self.declare_parameter("circle_max_radial_rms_m", 0.15)
+        self.declare_parameter("circle_min_frame_score", 0.25)
+        self.declare_parameter("circle_min_angular_coverage", 0.50)
         self.declare_parameter(
             "camera_info_topic",
             "/camera/realsense2_camera/depth/camera_info",
@@ -285,6 +285,7 @@ class SquareGateDetectorNode(Node):
             ),
         )
         self._last_selected_stamp_s: float | None = None
+        self._locked_gate_shape: GateShape | None = None
         self._locked_roi = (
             float(self.get_parameter("locked_roi_x_min_fraction").value),
             float(self.get_parameter("locked_roi_x_max_fraction").value),
@@ -422,13 +423,18 @@ class SquareGateDetectorNode(Node):
                     y_max_fraction=y_max,
                 )
                 detection_config = self._locked_config
-            detections = detect_square_gates(
-                detection_depth,
-                detection_intrinsics,
-                detection_config,
-            )
+            detections = []
+            if self._locked_gate_shape in (None, GateShape.RECTANGLE):
+                detections = detect_square_gates(
+                    detection_depth,
+                    detection_intrinsics,
+                    detection_config,
+                )
             circle_detections = []
-            if self._enable_circle_detection:
+            if self._enable_circle_detection and self._locked_gate_shape in (
+                None,
+                GateShape.CIRCLE,
+            ):
                 circle_config = (
                     self._locked_circle_config
                     if self._target_lock.locked
@@ -550,6 +556,7 @@ class SquareGateDetectorNode(Node):
                 > self._tracker_timeout_s
             ):
                 self._target_lock.reset()
+                self._locked_gate_shape = None
                 self._last_selected_stamp_s = None
             self._centered_publisher.publish(centered)
             self._guidance_valid_publisher.publish(guidance_valid)
@@ -597,6 +604,8 @@ class SquareGateDetectorNode(Node):
             np.asarray(observation.center_xyz, dtype=np.float64), stamp_s
         )
         self._target_lock.observe(track.center, confirmed=track.confirmed)
+        if track.confirmed and self._locked_gate_shape is None:
+            self._locked_gate_shape = observation.shape
         if not track.confirmed:
             self._centered_publisher.publish(centered)
             self._guidance_valid_publisher.publish(guidance_valid)
@@ -630,4 +639,5 @@ def main(args=None) -> None:
     finally:
         executor.remove_node(node)
         node.destroy_node()
-        rclpy.shutdown()
+        if rclpy.ok():
+            rclpy.shutdown()
