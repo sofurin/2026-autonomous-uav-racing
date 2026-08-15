@@ -78,6 +78,7 @@ class GateAlignmentLaunchContractTest(unittest.TestCase):
         self.assertIn('"max_alignment_horizontal_step_m": "0.60"', source)
         self.assertIn('"max_alignment_vertical_step_m": "0.60"', source)
         self.assertIn('"max_altitude_m": "1.9"', source)
+        self.assertIn('"max_horizontal_distance_m": "4.2"', source)
         self.assertIn("crosses the configured", source)
         self.assertIn("gate count, then lands", source)
 

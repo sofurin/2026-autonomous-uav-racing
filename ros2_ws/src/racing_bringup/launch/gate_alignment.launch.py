@@ -202,7 +202,11 @@ def generate_launch_description():
                     # center required about 0.21 m climb from a 1.55 m hold.
                     # Keep the course below 1.9 m while allowing that correction.
                     "max_altitude_m": "1.9",
-                    "max_horizontal_distance_m": "2.5",
+                    # Flight 020341 selected a 3.846 m home-relative target for
+                    # the second crossing, but the former 2.5 m course boundary
+                    # aborted at 2.508 m before the circle plane.  Retain a
+                    # bounded 0.35 m margin beyond the measured target.
+                    "max_horizontal_distance_m": "4.2",
                     # Re-anchor after every crossing and follow the next gate's
                     # measured offset instead of assuming collinear gates.
                     "max_alignment_horizontal_step_m": "0.60",
