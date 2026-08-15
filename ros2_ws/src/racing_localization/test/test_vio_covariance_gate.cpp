@@ -11,18 +11,21 @@ int main()
   assert(
     vio_covariance_decision(
       std::numeric_limits<double>::quiet_NaN(), 0.25, false) ==
-    Decision::DropDuringInitialization);
+    Decision::DropInvalidSample);
   assert(
     vio_covariance_decision(0.0, 0.25, false) ==
-    Decision::DropDuringInitialization);
+    Decision::DropInvalidSample);
   assert(
     vio_covariance_decision(0.30, 0.25, false) ==
-    Decision::DropDuringInitialization);
+    Decision::DropInvalidSample);
 
   assert(
     vio_covariance_decision(
       std::numeric_limits<double>::quiet_NaN(), 0.25, true) ==
-    Decision::LatchFault);
+    Decision::DropInvalidSample);
+  assert(
+    vio_covariance_decision(0.0, 0.25, true) ==
+    Decision::DropInvalidSample);
   assert(
     vio_covariance_decision(0.30, 0.25, true) == Decision::LatchFault);
   return 0;

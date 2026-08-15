@@ -367,10 +367,11 @@ private:
     if (decision == VioCovarianceDecision::Accept) {
       return true;
     }
-    if (decision == VioCovarianceDecision::DropDuringInitialization) {
+    if (decision == VioCovarianceDecision::DropInvalidSample) {
       RCLCPP_WARN_THROTTLE(
         get_logger(), *get_clock(), 2000,
-        "[INFRA] Waiting for initialized VIO covariance: %s %.6f, limit %.6f",
+        "[INFRA] Dropping invalid/uninitialized VIO covariance: "
+        "%s %.6f, limit %.6f",
         reason, value, limit);
       return false;
     }
