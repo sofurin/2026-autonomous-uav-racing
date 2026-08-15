@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <string>
 
 namespace racing_px4_control
@@ -46,6 +47,8 @@ struct MissionConfig
   bool enable_gate_crossing{false};
   bool enable_gate_alignment{false};
   bool gate_search_hold_mode{false};
+  std::size_t gate_count{1};
+  double inter_gate_settle_s{0.5};
   double gate_search_min_altitude_m{0.30};
   double gate_search_timeout_s{8.0};
   double gate_guidance_timeout_s{0.5};
@@ -181,6 +184,10 @@ private:
   bool alignment_centered_{false};
   bool post_approach_alignment_{false};
   double alignment_centered_since_s_{0.0};
+  std::size_t completed_gate_count_{0};
+  double inter_gate_ready_s_{0.0};
+  double gate_search_hold_x_{0.0};
+  double gate_search_hold_y_{0.0};
   double gate_search_hold_z_{0.0};
   double soft_descent_x_{0.0};
   double soft_descent_y_{0.0};

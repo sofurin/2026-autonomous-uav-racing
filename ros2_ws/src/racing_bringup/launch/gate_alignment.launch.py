@@ -149,6 +149,8 @@ def generate_launch_description():
                     "land_handoff_height_m": "0.10",
                     "enable_gate_alignment": "true",
                     "enable_gate_crossing": enable_gate_crossing,
+                    "gate_count": "1",
+                    "inter_gate_settle_s": "0.5",
                     "gate_search_hold_mode": "true",
                     "gate_search_min_altitude_m": "0.30",
                     "gate_search_timeout_s": "8.0",

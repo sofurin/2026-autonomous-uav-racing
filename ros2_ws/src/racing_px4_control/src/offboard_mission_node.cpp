@@ -16,6 +16,7 @@
 #include <cstdint>
 #include <limits>
 #include <memory>
+#include <stdexcept>
 #include <string>
 
 #include "racing_px4_control/mission_controller.hpp"
@@ -48,6 +49,12 @@ public:
     config.enable_gate_alignment = declare_parameter("enable_gate_alignment", false);
     config.enable_gate_crossing = declare_parameter("enable_gate_crossing", false);
     config.gate_search_hold_mode = declare_parameter("gate_search_hold_mode", false);
+    const auto gate_count = declare_parameter<int64_t>("gate_count", 1);
+    if (gate_count < 1) {
+      throw std::invalid_argument("gate_count must be at least one");
+    }
+    config.gate_count = static_cast<std::size_t>(gate_count);
+    config.inter_gate_settle_s = declare_parameter("inter_gate_settle_s", 0.5);
     config.gate_search_min_altitude_m = declare_parameter(
       "gate_search_min_altitude_m", 0.30);
     config.gate_search_timeout_s = declare_parameter("gate_search_timeout_s", 8.0);

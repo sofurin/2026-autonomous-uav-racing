@@ -19,6 +19,8 @@ def generate_launch_description():
             DeclareLaunchArgument("hover_duration_s", default_value="5.0"),
             DeclareLaunchArgument("enable_gate_alignment", default_value="false"),
             DeclareLaunchArgument("enable_gate_crossing", default_value="false"),
+            DeclareLaunchArgument("gate_count", default_value="1"),
+            DeclareLaunchArgument("inter_gate_settle_s", default_value="0.5"),
             DeclareLaunchArgument("gate_cross_tolerance_m", default_value="0.10"),
             DeclareLaunchArgument("gate_search_hold_mode", default_value="false"),
             DeclareLaunchArgument(
@@ -63,6 +65,10 @@ def generate_launch_description():
                         ),
                         "enable_gate_crossing": LaunchConfiguration(
                             "enable_gate_crossing"
+                        ),
+                        "gate_count": LaunchConfiguration("gate_count"),
+                        "inter_gate_settle_s": LaunchConfiguration(
+                            "inter_gate_settle_s"
                         ),
                         "gate_cross_tolerance_m": LaunchConfiguration(
                             "gate_cross_tolerance_m"

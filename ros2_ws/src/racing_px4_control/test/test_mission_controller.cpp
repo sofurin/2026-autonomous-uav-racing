@@ -1377,4 +1377,74 @@ TEST(MissionController, GateCrossFreezesCenterlineInsideVisualServoCutoff)
   EXPECT_NEAR(frozen.target_y, crossing.target_y, 1e-6);
   EXPECT_NEAR(frozen.target_z, crossing.target_z, 1e-6);
 }
+
+TEST(MissionController, MultiGateMissionHoldsAtFirstCrossingForNextGate)
+{
+  MissionConfig config{};
+  config.allow_mission_start = true;
+  config.allow_arming_command = true;
+  config.warmup_duration_s = 0.0;
+  config.hover_duration_s = 0.0;
+  config.enable_gate_alignment = true;
+  config.enable_gate_crossing = true;
+  config.preflight_stable_s = 0.0;
+  config.alignment_hold_s = 0.0;
+  config.gate_count = 2;
+  config.inter_gate_settle_s = 0.5;
+  MissionController mission{config};
+  auto telemetry = valid_telemetry();
+
+  advance_gate_alignment_to_align(mission, telemetry);
+  telemetry.gate_guidance_valid = true;
+  telemetry.gate_guidance_age_s = 0.0;
+  telemetry.gate_forward_distance_m = 0.5;
+  telemetry.gate_centered = true;
+  mission.update(0.6, telemetry);
+  mission.update(0.7, telemetry);
+  ASSERT_EQ(mission.state(), MissionState::GateCross);
+
+  telemetry.x = 1.0;
+  const auto hold = mission.update(0.8, telemetry);
+
+  EXPECT_EQ(mission.state(), MissionState::GateSearchHold);
+  EXPECT_TRUE(hold.publish_setpoint);
+  EXPECT_NEAR(hold.target_x, 1.0, 1e-6);
+  EXPECT_NEAR(hold.target_y, 0.0, 1e-6);
+  EXPECT_NEAR(hold.target_z, -1.0, 1e-6);
+}
+
+TEST(MissionController, MultiGateMissionWaitsForSettledFreshNextObservation)
+{
+  MissionConfig config{};
+  config.allow_mission_start = true;
+  config.allow_arming_command = true;
+  config.warmup_duration_s = 0.0;
+  config.hover_duration_s = 0.0;
+  config.enable_gate_alignment = true;
+  config.enable_gate_crossing = true;
+  config.preflight_stable_s = 0.0;
+  config.alignment_hold_s = 0.0;
+  config.gate_count = 2;
+  config.inter_gate_settle_s = 0.5;
+  MissionController mission{config};
+  auto telemetry = valid_telemetry();
+
+  advance_gate_alignment_to_align(mission, telemetry);
+  telemetry.gate_guidance_valid = true;
+  telemetry.gate_guidance_age_s = 0.0;
+  telemetry.gate_forward_distance_m = 0.5;
+  telemetry.gate_centered = true;
+  mission.update(0.6, telemetry);
+  mission.update(0.7, telemetry);
+  telemetry.x = 1.0;
+  mission.update(0.8, telemetry);
+  ASSERT_EQ(mission.state(), MissionState::GateSearchHold);
+
+  mission.update(1.0, telemetry);
+  EXPECT_EQ(mission.state(), MissionState::GateSearchHold);
+
+  telemetry.gate_guidance_age_s = 0.0;
+  mission.update(1.4, telemetry);
+  EXPECT_EQ(mission.state(), MissionState::GateAlign);
+}
 }  // namespace

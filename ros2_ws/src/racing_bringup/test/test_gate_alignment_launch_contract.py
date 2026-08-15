@@ -56,6 +56,8 @@ class GateAlignmentLaunchContractTest(unittest.TestCase):
         self.assertIn(
             '"post_approach_guidance_dropout_grace_s": "1.0"', source
         )
+        self.assertIn('"gate_count": "1"', source)
+        self.assertIn('"inter_gate_settle_s": "0.5"', source)
         self.assertIn('"max_altitude_m": "1.6"', source)
         self.assertIn("aligns to the detected gate, crosses it, then lands", source)
 
@@ -86,6 +88,8 @@ class GateAlignmentLaunchContractTest(unittest.TestCase):
             r'"post_approach_guidance_dropout_grace_s":\s+'
             r'\(?\s*post_approach_guidance_dropout_grace_s',
         )
+        self.assertIn('"gate_count": gate_count', source)
+        self.assertIn('"inter_gate_settle_s": inter_gate_settle_s', source)
 
     def test_gate_crossing_uses_stable_centered_entry_and_bounded_visual_servo(
         self,

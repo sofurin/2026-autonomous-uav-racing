@@ -25,6 +25,8 @@ bool MissionController::start(const double now_s)
   home_captured_ = false;
   alignment_centered_ = false;
   post_approach_alignment_ = false;
+  completed_gate_count_ = 0;
+  inter_gate_ready_s_ = 0.0;
   gate_cross_start_x_ = 0.0;
   gate_cross_start_y_ = 0.0;
   gate_cross_distance_m_ = 0.0;
@@ -139,6 +141,8 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
         {
           begin_gate_alignment(telemetry, now_s);
         } else if (search_cap_reached) {
+          gate_search_hold_x_ = home_x_;
+          gate_search_hold_y_ = home_y_;
           gate_search_hold_z_ = home_z_ - search_altitude;
           transition(MissionState::GateSearchHold, now_s);
         }
@@ -149,7 +153,7 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
       }
       break;
     case MissionState::GateSearchHold:
-      if (gate_guidance_is_fresh(telemetry)) {
+      if (now_s >= inter_gate_ready_s_ && gate_guidance_is_fresh(telemetry)) {
         begin_gate_alignment(telemetry, now_s);
       } else if (now_s - phase_started_s_ > std::max(0.0, config_.gate_search_timeout_s)) {
         return fail(now_s, telemetry, "gate search timed out without valid guidance");
@@ -295,12 +299,24 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
       }
       }
       if (gate_cross_reached(telemetry)) {
-        soft_descent_x_ = gate_cross_target_x_;
-        soft_descent_y_ = gate_cross_target_y_;
-        soft_descent_start_z_ = gate_cross_target_z_;
-        soft_descent_target_z_ = soft_descent_start_z_;
-        soft_descent_handoff_z_ = home_z_ - std::max(0.0, config_.land_handoff_height_m);
-        transition(MissionState::SoftDescent, now_s);
+        ++completed_gate_count_;
+        if (completed_gate_count_ < std::max<std::size_t>(1, config_.gate_count)) {
+          gate_search_hold_x_ = telemetry.x;
+          gate_search_hold_y_ = telemetry.y;
+          gate_search_hold_z_ = gate_cross_target_z_;
+          inter_gate_ready_s_ = now_s + std::max(0.0, config_.inter_gate_settle_s);
+          alignment_centered_ = false;
+          post_approach_alignment_ = false;
+          transition(MissionState::GateSearchHold, now_s);
+        } else {
+          soft_descent_x_ = gate_cross_target_x_;
+          soft_descent_y_ = gate_cross_target_y_;
+          soft_descent_start_z_ = gate_cross_target_z_;
+          soft_descent_target_z_ = soft_descent_start_z_;
+          soft_descent_handoff_z_ =
+            home_z_ - std::max(0.0, config_.land_handoff_height_m);
+          transition(MissionState::SoftDescent, now_s);
+        }
       }
       break;
     case MissionState::SoftDescent:
@@ -638,6 +654,8 @@ MissionOutput MissionController::output_for_state() const
       break;
     case MissionState::GateSearchHold:
       output.publish_setpoint = true;
+      output.target_x = gate_search_hold_x_;
+      output.target_y = gate_search_hold_y_;
       output.target_z = gate_search_hold_z_;
       break;
     case MissionState::GateAlign:
