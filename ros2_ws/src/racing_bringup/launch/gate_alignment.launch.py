@@ -10,8 +10,11 @@ from launch.actions import (
     IncludeLaunchDescription,
     LogInfo,
     OpaqueFunction,
+    RegisterEventHandler,
+    Shutdown,
     TimerAction,
 )
+from launch.event_handlers import OnProcessExit
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import EnvironmentVariable, LaunchConfiguration
 from launch_ros.actions import Node
@@ -64,23 +67,37 @@ def _start_bag(context):
         "/camera/realsense2_camera/infra2/image_rect_raw/compressed",
         "/rosout",
     ]
+    recorder = Node(
+        package="racing_bringup",
+        executable="mission_bag_recorder",
+        name="mission_bag_recorder",
+        output="screen",
+        parameters=[
+            {
+                "output_path": str(output_dir / bag_name),
+                "stop_delay_s": ParameterValue(
+                    LaunchConfiguration("bag_stop_delay_s"),
+                    value_type=float,
+                ),
+                "topics": topics,
+            }
+        ],
+    )
     return [
-        Node(
-            package="racing_bringup",
-            executable="mission_bag_recorder",
-            name="mission_bag_recorder",
-            output="screen",
-            parameters=[
-                {
-                    "output_path": str(output_dir / bag_name),
-                    "stop_delay_s": ParameterValue(
-                        LaunchConfiguration("bag_stop_delay_s"),
-                        value_type=float,
-                    ),
-                    "topics": topics,
-                }
-            ],
-        )
+        recorder,
+        RegisterEventHandler(
+            OnProcessExit(
+                target_action=recorder,
+                on_exit=[
+                    Shutdown(
+                        reason=(
+                            "Mission reached a terminal state and the flight "
+                            "bag was closed"
+                        )
+                    )
+                ],
+            )
+        ),
     ]
 
 
@@ -166,6 +183,9 @@ def generate_launch_description():
                     "takeoff_altitude_m": "1.5",
                     "forward_distance_m": "0.0",
                     "hover_duration_s": "3.0",
+                    # The second gate may require a lateral reposition before
+                    # the 1.5 s centered hold can begin.
+                    "phase_timeout_s": "30.0",
                     "planned_descent_rate_m_s": "0.15",
                     "land_handoff_height_m": "0.10",
                     "enable_gate_alignment": "true",
@@ -178,8 +198,15 @@ def generate_launch_description():
                     "gate_approach_standoff_m": "1.3",
                     "initial_alignment_guidance_dropout_grace_s": "1.5",
                     "post_approach_guidance_dropout_grace_s": "1.0",
-                    "max_altitude_m": "1.6",
+                    # Flight 010808 saw the second circle continuously but its
+                    # center required about 0.21 m climb from a 1.55 m hold.
+                    # Keep the course below 1.9 m while allowing that correction.
+                    "max_altitude_m": "1.9",
                     "max_horizontal_distance_m": "2.5",
+                    # Re-anchor after every crossing and follow the next gate's
+                    # measured offset instead of assuming collinear gates.
+                    "max_alignment_horizontal_step_m": "0.60",
+                    "max_alignment_vertical_step_m": "0.60",
                     "prediction_error_consecutive_samples": "3",
                     # Flights 175106 and 184709 both produced repeatable
                     # 0.06-0.069 m motor-on prediction transients.  Keep the

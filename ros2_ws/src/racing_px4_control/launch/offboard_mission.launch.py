@@ -17,6 +17,7 @@ def generate_launch_description():
             DeclareLaunchArgument("takeoff_altitude_m", default_value="1.0"),
             DeclareLaunchArgument("forward_distance_m", default_value="1.0"),
             DeclareLaunchArgument("hover_duration_s", default_value="5.0"),
+            DeclareLaunchArgument("phase_timeout_s", default_value="20.0"),
             DeclareLaunchArgument("enable_gate_alignment", default_value="false"),
             DeclareLaunchArgument("enable_gate_crossing", default_value="false"),
             DeclareLaunchArgument("gate_count", default_value="1"),
@@ -41,6 +42,12 @@ def generate_launch_description():
             DeclareLaunchArgument("max_altitude_m", default_value="2.0"),
             DeclareLaunchArgument(
                 "max_horizontal_distance_m", default_value="3.0"
+            ),
+            DeclareLaunchArgument(
+                "max_alignment_horizontal_step_m", default_value="0.25"
+            ),
+            DeclareLaunchArgument(
+                "max_alignment_vertical_step_m", default_value="0.60"
             ),
             Node(
                 package="racing_px4_control",
@@ -75,6 +82,9 @@ def generate_launch_description():
                         ),
                         "hover_duration_s": LaunchConfiguration(
                             "hover_duration_s"
+                        ),
+                        "phase_timeout_s": LaunchConfiguration(
+                            "phase_timeout_s"
                         ),
                         "enable_gate_alignment": LaunchConfiguration(
                             "enable_gate_alignment"
@@ -112,6 +122,12 @@ def generate_launch_description():
                         ),
                         "max_horizontal_distance_m": LaunchConfiguration(
                             "max_horizontal_distance_m"
+                        ),
+                        "max_alignment_horizontal_step_m": LaunchConfiguration(
+                            "max_alignment_horizontal_step_m"
+                        ),
+                        "max_alignment_vertical_step_m": LaunchConfiguration(
+                            "max_alignment_vertical_step_m"
                         ),
                     },
                 ],

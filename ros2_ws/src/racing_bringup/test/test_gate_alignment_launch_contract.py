@@ -74,7 +74,10 @@ class GateAlignmentLaunchContractTest(unittest.TestCase):
             r'"expected_circle_opening_diameter_m":\s+\(\s*'
             r'expected_circle_opening_diameter_m',
         )
-        self.assertIn('"max_altitude_m": "1.6"', source)
+        self.assertIn('"phase_timeout_s": "30.0"', source)
+        self.assertIn('"max_alignment_horizontal_step_m": "0.60"', source)
+        self.assertIn('"max_alignment_vertical_step_m": "0.60"', source)
+        self.assertIn('"max_altitude_m": "1.9"', source)
         self.assertIn("crosses the configured", source)
         self.assertIn("gate count, then lands", source)
 
@@ -107,6 +110,17 @@ class GateAlignmentLaunchContractTest(unittest.TestCase):
         )
         self.assertIn('"gate_count": gate_count', source)
         self.assertIn('"inter_gate_settle_s": inter_gate_settle_s', source)
+        self.assertIn('"phase_timeout_s": phase_timeout_s', source)
+        self.assertRegex(
+            source,
+            r'"max_alignment_horizontal_step_m":\s+'
+            r'\(?\s*max_alignment_horizontal_step_m',
+        )
+        self.assertIn(
+            '"max_alignment_vertical_step_m": '
+            "max_alignment_vertical_step_m",
+            source,
+        )
 
     def test_gate_crossing_uses_stable_centered_entry_and_bounded_visual_servo(
         self,
@@ -248,3 +262,7 @@ class GateAlignmentLaunchContractTest(unittest.TestCase):
             'DeclareLaunchArgument("bag_stop_delay_s", default_value="5.0")',
             source,
         )
+        self.assertIn("RegisterEventHandler", source)
+        self.assertIn("OnProcessExit", source)
+        self.assertIn("target_action=recorder", source)
+        self.assertIn("Shutdown(", source)
