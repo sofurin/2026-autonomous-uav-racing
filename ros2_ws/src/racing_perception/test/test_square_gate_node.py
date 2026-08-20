@@ -2,6 +2,7 @@ import numpy as np
 import rclpy
 from rclpy.qos import ReliabilityPolicy
 from sensor_msgs.msg import Image
+from std_msgs.msg import String, UInt32
 
 from racing_perception.depth_geometry import CameraIntrinsics
 from racing_perception.circle_gate_detector import CircleGateDetection
@@ -277,6 +278,45 @@ def test_locked_detector_tolerates_confirmed_fabric_frame_distortion() -> None:
         assert node._locked_config.min_outer_opening_scale == (
             node._config.min_outer_opening_scale
         )
+    finally:
+        node.destroy_node()
+        rclpy.shutdown()
+
+
+def test_task_epoch_releases_completed_target_and_tracker_immediately(
+) -> None:
+    rclpy.init()
+    node = square_gate_node.SquareGateDetectorNode()
+    try:
+        center = np.array([0.0, 0.0, 0.5])
+        node._target_lock.observe(center, confirmed=True)
+        node._tracker.update(center, stamp_s=0.0)
+        node._tracker.update(center, stamp_s=0.2)
+
+        epoch = UInt32()
+        epoch.data = 1
+        node._target_epoch_callback(epoch)
+
+        assert not node._target_lock.locked
+        next_track = node._tracker.update(
+            np.array([0.0, 0.0, 1.5]), stamp_s=0.3
+        )
+        assert next_track.confirmations == 1
+        assert not next_track.confirmed
+    finally:
+        node.destroy_node()
+        rclpy.shutdown()
+
+
+def test_expected_gate_shape_callback_accepts_obs_aliases() -> None:
+    rclpy.init()
+    node = square_gate_node.SquareGateDetectorNode()
+    try:
+        message = String()
+        message.data = "obs2"
+        node._expected_gate_shape_callback(message)
+
+        assert node._expected_gate_shape.value == "circle"
     finally:
         node.destroy_node()
         rclpy.shutdown()

@@ -13,7 +13,7 @@ from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
 from rclpy.qos import HistoryPolicy, QoSProfile, ReliabilityPolicy
 from sensor_msgs.msg import CameraInfo, Image
-from std_msgs.msg import Bool, Float32, String
+from std_msgs.msg import Bool, Float32, String, UInt32
 
 from .circle_gate_detector import (
     CircleDetectorConfig,
@@ -70,6 +70,12 @@ class SquareGateDetectorNode(Node):
         )
         self.declare_parameter("confidence_topic", "/perception/square_gate/confidence")
         self.declare_parameter("shape_topic", "/perception/square_gate/shape")
+        self.declare_parameter(
+            "expected_shape_topic", "/offboard_mission/expected_gate_shape"
+        )
+        self.declare_parameter(
+            "target_epoch_topic", "/offboard_mission/target_epoch"
+        )
         self.declare_parameter("valid_topic", "/perception/square_gate/valid")
         self.declare_parameter(
             "guidance_error_topic", "/perception/square_gate/guidance_error"
@@ -286,6 +292,8 @@ class SquareGateDetectorNode(Node):
         )
         self._last_selected_stamp_s: float | None = None
         self._locked_gate_shape: GateShape | None = None
+        self._expected_gate_shape: GateShape | None = None
+        self._target_epoch = 0
         self._locked_roi = (
             float(self.get_parameter("locked_roi_x_min_fraction").value),
             float(self.get_parameter("locked_roi_x_max_fraction").value),
@@ -366,6 +374,25 @@ class SquareGateDetectorNode(Node):
             realsense_qos,
             callback_group=self._depth_callback_group,
         )
+        task_qos = QoSProfile(
+            history=HistoryPolicy.KEEP_LAST,
+            depth=1,
+            reliability=ReliabilityPolicy.RELIABLE,
+        )
+        self._expected_gate_shape_subscription = self.create_subscription(
+            String,
+            str(self.get_parameter("expected_shape_topic").value),
+            self._expected_gate_shape_callback,
+            task_qos,
+            callback_group=self._depth_callback_group,
+        )
+        self._target_epoch_subscription = self.create_subscription(
+            UInt32,
+            str(self.get_parameter("target_epoch_topic").value),
+            self._target_epoch_callback,
+            task_qos,
+            callback_group=self._depth_callback_group,
+        )
         self.get_logger().info(
             f"Square-gate depth detector ready; nominal opening "
             f"{self._expected_opening_width_m:.2f} x "
@@ -384,6 +411,37 @@ class SquareGateDetectorNode(Node):
             cy=float(message.k[5]),
         )
         self._frame_id = message.header.frame_id
+
+    def _release_target(self) -> None:
+        self._target_lock.reset()
+        self._tracker.reset()
+        self._locked_gate_shape = None
+        self._last_selected_stamp_s = None
+
+    def _expected_gate_shape_callback(self, message: String) -> None:
+        aliases = {
+            "": None,
+            "unknown": None,
+            "obs1": GateShape.RECTANGLE,
+            "rectangle": GateShape.RECTANGLE,
+            "obs2": GateShape.CIRCLE,
+            "circle": GateShape.CIRCLE,
+        }
+        requested = aliases.get(message.data.strip().lower())
+        if message.data.strip().lower() not in aliases:
+            self.get_logger().warning(
+                f"Ignoring unsupported expected gate shape: {message.data}"
+            )
+            return
+        if requested is not self._expected_gate_shape:
+            self._expected_gate_shape = requested
+            self._release_target()
+
+    def _target_epoch_callback(self, message: UInt32) -> None:
+        epoch = int(message.data)
+        if epoch != self._target_epoch:
+            self._target_epoch = epoch
+            self._release_target()
 
     def _depth_callback(self, message: Image) -> None:
         if self._intrinsics is None:
@@ -482,7 +540,8 @@ class SquareGateDetectorNode(Node):
         passage_boundary: PassageBoundary = self._passage_envelope
         if self._enable_circle_detection:
             ranked = self._gate_selector.rank(
-                [candidate.observation for candidate in runtime_candidates]
+                [candidate.observation for candidate in runtime_candidates],
+                expected_shape=self._expected_gate_shape,
             )
             runtime_by_observation = {
                 id(candidate.observation): candidate

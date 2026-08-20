@@ -9,6 +9,7 @@
 #include <rclcpp/rclcpp.hpp>
 #include <std_msgs/msg/bool.hpp>
 #include <std_msgs/msg/string.hpp>
+#include <std_msgs/msg/u_int32.hpp>
 #include <std_srvs/srv/trigger.hpp>
 
 #include <chrono>
@@ -54,6 +55,8 @@ public:
       throw std::invalid_argument("gate_count must be at least one");
     }
     config.gate_count = static_cast<std::size_t>(gate_count);
+    config.task_sequence = parse_gate_task_sequence(
+      declare_parameter("task_sequence", std::string{}));
     config.inter_gate_settle_s = declare_parameter("inter_gate_settle_s", 0.5);
     config.gate_search_min_altitude_m = declare_parameter(
       "gate_search_min_altitude_m", 0.30);
@@ -107,6 +110,12 @@ public:
       "gate_guidance_valid_topic", std::string{"/perception/square_gate/guidance_valid"});
     const auto gate_centered_topic = declare_parameter(
       "gate_centered_topic", std::string{"/perception/square_gate/centered"});
+    const auto gate_shape_topic = declare_parameter(
+      "gate_shape_topic", std::string{"/perception/square_gate/shape"});
+    const auto expected_gate_shape_topic = declare_parameter(
+      "expected_gate_shape_topic", std::string{"/offboard_mission/expected_gate_shape"});
+    const auto target_epoch_topic = declare_parameter(
+      "target_epoch_topic", std::string{"/offboard_mission/target_epoch"});
     mission_ = std::make_unique<MissionController>(config);
 
     const auto input_qos = rclcpp::QoS(rclcpp::KeepLast(10)).best_effort();
@@ -187,6 +196,15 @@ public:
       [this](const std_msgs::msg::Bool::SharedPtr msg) {
         telemetry_.gate_centered = msg->data;
       });
+    gate_shape_sub_ = create_subscription<std_msgs::msg::String>(
+      gate_shape_topic, 10,
+      [this](const std_msgs::msg::String::SharedPtr msg) {
+        try {
+          telemetry_.gate_shape = gate_shape_from_string(msg->data);
+        } catch (const std::invalid_argument &) {
+          telemetry_.gate_shape = GateShape::Unknown;
+        }
+      });
 
     offboard_mode_pub_ = create_publisher<px4_msgs::msg::OffboardControlMode>(
       "/fmu/in/offboard_control_mode", 10);
@@ -196,6 +214,10 @@ public:
       "/fmu/in/vehicle_command", 10);
     state_pub_ = create_publisher<std_msgs::msg::String>(
       "~/state", rclcpp::QoS(1).transient_local());
+    expected_gate_shape_pub_ = create_publisher<std_msgs::msg::String>(
+      expected_gate_shape_topic, rclcpp::QoS(1).reliable().transient_local());
+    target_epoch_pub_ = create_publisher<std_msgs::msg::UInt32>(
+      target_epoch_topic, rclcpp::QoS(1).reliable().transient_local());
 
     start_service_ = create_service<std_srvs::srv::Trigger>(
       "~/start",
@@ -221,6 +243,7 @@ public:
     telemetry_.landed = false;
     timer_ = create_wall_timer(
       std::chrono::milliseconds(100), std::bind(&OffboardMissionNode::timer_callback, this));
+    publish_task_contract();
     publish_state(true);
 
     RCLCPP_WARN(
@@ -276,6 +299,7 @@ private:
     const auto previous_state = mission_->state();
     const auto output = mission_->update(seconds_now(), telemetry_);
     handle_output(output);
+    publish_task_contract();
     if (mission_->state() != previous_state) {
       publish_state(true);
     }
@@ -359,6 +383,17 @@ private:
     }
   }
 
+  void publish_task_contract()
+  {
+    std_msgs::msg::String expected_shape{};
+    expected_shape.data = gate_shape_name(mission_->expected_gate_shape());
+    expected_gate_shape_pub_->publish(expected_shape);
+
+    std_msgs::msg::UInt32 epoch{};
+    epoch.data = static_cast<uint32_t>(mission_->target_epoch());
+    target_epoch_pub_->publish(epoch);
+  }
+
   std::unique_ptr<MissionController> mission_;
   Telemetry telemetry_{};
   bool auto_start_{false};
@@ -385,10 +420,13 @@ private:
   rclcpp::Subscription<geometry_msgs::msg::Vector3Stamped>::SharedPtr gate_guidance_sub_;
   rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr gate_guidance_valid_sub_;
   rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr gate_centered_sub_;
+  rclcpp::Subscription<std_msgs::msg::String>::SharedPtr gate_shape_sub_;
   rclcpp::Publisher<px4_msgs::msg::OffboardControlMode>::SharedPtr offboard_mode_pub_;
   rclcpp::Publisher<px4_msgs::msg::TrajectorySetpoint>::SharedPtr trajectory_pub_;
   rclcpp::Publisher<px4_msgs::msg::VehicleCommand>::SharedPtr vehicle_command_pub_;
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr state_pub_;
+  rclcpp::Publisher<std_msgs::msg::String>::SharedPtr expected_gate_shape_pub_;
+  rclcpp::Publisher<std_msgs::msg::UInt32>::SharedPtr target_epoch_pub_;
   rclcpp::Service<std_srvs::srv::Trigger>::SharedPtr start_service_;
   rclcpp::Service<std_srvs::srv::Trigger>::SharedPtr abort_service_;
   rclcpp::TimerBase::SharedPtr timer_;

@@ -14,6 +14,7 @@ from .gate_guidance import (
 from .gate_observation import (
     CircularOpening,
     GateObservation,
+    GateShape,
     RectangularOpening,
 )
 
@@ -88,10 +89,20 @@ class GateSelector:
     def __init__(self, config: GateSelectionConfig = GateSelectionConfig()) -> None:
         self._config = config
 
-    def rank(self, observations: Iterable[GateObservation]) -> list[SelectedGate]:
+    def rank(
+        self,
+        observations: Iterable[GateObservation],
+        *,
+        expected_shape: GateShape | None = None,
+    ) -> list[SelectedGate]:
         """Return every safe candidate in nearest-first selection order."""
         candidates: list[SelectedGate] = []
         for observation in observations:
+            if (
+                expected_shape is not None
+                and observation.shape is not expected_shape
+            ):
+                continue
             forward_distance_m = observation.center_xyz[2]
             if observation.confidence < self._config.min_confidence:
                 continue
@@ -118,6 +129,11 @@ class GateSelector:
             ),
         )
 
-    def select(self, observations: Iterable[GateObservation]) -> SelectedGate | None:
-        ranked = self.rank(observations)
+    def select(
+        self,
+        observations: Iterable[GateObservation],
+        *,
+        expected_shape: GateShape | None = None,
+    ) -> SelectedGate | None:
+        ranked = self.rank(observations, expected_shape=expected_shape)
         return ranked[0] if ranked else None

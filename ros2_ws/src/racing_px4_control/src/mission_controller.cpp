@@ -1,11 +1,75 @@
 #include "racing_px4_control/mission_controller.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
+#include <sstream>
+#include <stdexcept>
 #include <utility>
 
 namespace racing_px4_control
 {
+
+namespace
+{
+
+std::string normalized_token(std::string value)
+{
+  value.erase(
+    std::remove_if(value.begin(), value.end(), [](const unsigned char character) {
+      return std::isspace(character) != 0;
+    }),
+    value.end());
+  std::transform(value.begin(), value.end(), value.begin(), [](const unsigned char character) {
+    return static_cast<char>(std::tolower(character));
+  });
+  return value;
+}
+
+}  // namespace
+
+GateShape gate_shape_from_string(const std::string & value)
+{
+  const auto token = normalized_token(value);
+  if (token.empty() || token == "unknown") {
+    return GateShape::Unknown;
+  }
+  if (token == "obs1" || token == "rectangle") {
+    return GateShape::Rectangle;
+  }
+  if (token == "obs2" || token == "circle") {
+    return GateShape::Circle;
+  }
+  throw std::invalid_argument("unsupported qualification task shape: " + value);
+}
+
+const char * gate_shape_name(const GateShape shape)
+{
+  switch (shape) {
+    case GateShape::Rectangle: return "rectangle";
+    case GateShape::Circle: return "circle";
+    case GateShape::Unknown: return "";
+  }
+  return "";
+}
+
+std::vector<GateShape> parse_gate_task_sequence(const std::string & value)
+{
+  std::vector<GateShape> sequence;
+  std::stringstream stream{value};
+  std::string token;
+  while (std::getline(stream, token, ',')) {
+    if (normalized_token(token).empty()) {
+      continue;
+    }
+    const auto shape = gate_shape_from_string(token);
+    if (shape == GateShape::Unknown) {
+      throw std::invalid_argument("task sequence entries cannot be unknown");
+    }
+    sequence.push_back(shape);
+  }
+  return sequence;
+}
 
 MissionController::MissionController(MissionConfig config)
 : config_(std::move(config))
@@ -300,7 +364,7 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
       }
       if (gate_cross_reached(telemetry)) {
         ++completed_gate_count_;
-        if (completed_gate_count_ < std::max<std::size_t>(1, config_.gate_count)) {
+        if (completed_gate_count_ < effective_gate_count()) {
           gate_search_hold_x_ = telemetry.x;
           gate_search_hold_y_ = telemetry.y;
           gate_search_hold_z_ = gate_cross_target_z_;
@@ -380,6 +444,19 @@ MissionState MissionController::state() const
 const std::string & MissionController::reason() const
 {
   return reason_;
+}
+
+GateShape MissionController::expected_gate_shape() const
+{
+  if (config_.task_sequence.empty() || completed_gate_count_ >= config_.task_sequence.size()) {
+    return GateShape::Unknown;
+  }
+  return config_.task_sequence[completed_gate_count_];
+}
+
+std::size_t MissionController::target_epoch() const
+{
+  return completed_gate_count_;
 }
 
 const char * MissionController::state_name(const MissionState state)
@@ -542,12 +619,22 @@ bool MissionController::flight_boundary_exceeded(const Telemetry & telemetry) co
 
 bool MissionController::gate_guidance_is_fresh(const Telemetry & telemetry) const
 {
-  return telemetry.gate_guidance_valid && telemetry.gate_guidance_age_s >= 0.0 &&
+  const GateShape expected_shape = expected_gate_shape();
+  const bool shape_matches = expected_shape == GateShape::Unknown ||
+    telemetry.gate_shape == expected_shape;
+  return shape_matches && telemetry.gate_guidance_valid &&
+         telemetry.gate_guidance_age_s >= 0.0 &&
          telemetry.gate_guidance_age_s <= config_.gate_guidance_timeout_s &&
          std::isfinite(telemetry.gate_horizontal_error_m) &&
          std::isfinite(telemetry.gate_vertical_error_m) &&
          std::isfinite(telemetry.gate_forward_distance_m) &&
          telemetry.gate_forward_distance_m >= 0.0;
+}
+
+std::size_t MissionController::effective_gate_count() const
+{
+  return config_.task_sequence.empty() ?
+         std::max<std::size_t>(1, config_.gate_count) : config_.task_sequence.size();
 }
 
 bool MissionController::phase_timed_out(const double now_s) const

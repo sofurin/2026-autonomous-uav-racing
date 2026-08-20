@@ -61,6 +61,8 @@ def _start_bag(context):
         "/perception/square_gate/guidance_valid",
         "/perception/square_gate/centered",
         "/offboard_mission/state",
+        "/offboard_mission/expected_gate_shape",
+        "/offboard_mission/target_epoch",
         "/camera/realsense2_camera/depth/camera_info",
         "/camera/realsense2_camera/depth/image_rect_raw/compressedDepth",
         "/camera/realsense2_camera/infra1/image_rect_raw/compressed",
@@ -110,6 +112,7 @@ def generate_launch_description():
     enable_gate_crossing = LaunchConfiguration("enable_gate_crossing")
     enable_circle_detection = LaunchConfiguration("enable_circle_detection")
     gate_count = LaunchConfiguration("gate_count")
+    task_sequence = LaunchConfiguration("task_sequence")
     expected_circle_opening_diameter_m = LaunchConfiguration(
         "expected_circle_opening_diameter_m"
     )
@@ -147,6 +150,7 @@ def generate_launch_description():
             DeclareLaunchArgument("start_rviz", default_value="false"),
             DeclareLaunchArgument("enable_gate_crossing", default_value="true"),
             DeclareLaunchArgument("gate_count", default_value="1"),
+            DeclareLaunchArgument("task_sequence", default_value=""),
             DeclareLaunchArgument(
                 "enable_circle_detection", default_value="false"
             ),
@@ -191,6 +195,7 @@ def generate_launch_description():
                     "enable_gate_alignment": "true",
                     "enable_gate_crossing": enable_gate_crossing,
                     "gate_count": gate_count,
+                    "task_sequence": task_sequence,
                     "inter_gate_settle_s": "0.5",
                     "gate_search_hold_mode": "true",
                     "gate_search_min_altitude_m": "0.30",

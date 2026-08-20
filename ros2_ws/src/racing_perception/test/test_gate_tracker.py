@@ -62,6 +62,23 @@ def test_tracker_restarts_after_timeout() -> None:
     assert restarted.confirmations == 1
 
 
+def test_tracker_explicit_reset_releases_completed_target_immediately(
+) -> None:
+    tracker = GateCenterTracker(
+        TrackerConfig(min_confirmations=2, timeout_s=5.0)
+    )
+    tracker.update(np.array([0.0, 0.0, 0.4]), stamp_s=0.0)
+    assert tracker.update(
+        np.array([0.0, 0.0, 0.4]), stamp_s=0.2
+    ).confirmed
+
+    tracker.reset()
+    next_target = tracker.update(np.array([0.0, 0.0, 1.4]), stamp_s=0.3)
+
+    assert not next_target.confirmed
+    assert next_target.confirmations == 1
+
+
 def test_confirmed_square_lock_ignores_higher_ranked_lateral_distractor() -> None:
     target_lock = GateTargetLock(
         TargetLockConfig(

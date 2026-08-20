@@ -138,6 +138,12 @@ class GateCenterTracker:
         self._last_observation_s = float(stamp_s)
         return self._state()
 
+    def reset(self) -> None:
+        """Forget the retired target before acquiring the next task target."""
+        self._center = None
+        self._confirmations = 0
+        self._last_observation_s = None
+
     def miss(self, stamp_s: float) -> None:
         if self._last_observation_s is None:
             return

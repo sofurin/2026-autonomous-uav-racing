@@ -2,9 +2,21 @@
 
 #include <cstddef>
 #include <string>
+#include <vector>
 
 namespace racing_px4_control
 {
+
+enum class GateShape
+{
+  Unknown,
+  Rectangle,
+  Circle,
+};
+
+GateShape gate_shape_from_string(const std::string & value);
+const char * gate_shape_name(GateShape shape);
+std::vector<GateShape> parse_gate_task_sequence(const std::string & value);
 
 enum class MissionState
 {
@@ -48,6 +60,7 @@ struct MissionConfig
   bool enable_gate_alignment{false};
   bool gate_search_hold_mode{false};
   std::size_t gate_count{1};
+  std::vector<GateShape> task_sequence{};
   double inter_gate_settle_s{0.5};
   double gate_search_min_altitude_m{0.30};
   double gate_search_timeout_s{8.0};
@@ -99,6 +112,7 @@ struct Telemetry
   double gate_guidance_age_s{0.0};
   double gate_horizontal_error_m{0.0};
   double gate_vertical_error_m{0.0};
+  GateShape gate_shape{GateShape::Unknown};
 };
 
 struct MissionOutput
@@ -124,6 +138,8 @@ public:
 
   MissionState state() const;
   const std::string & reason() const;
+  GateShape expected_gate_shape() const;
+  std::size_t target_epoch() const;
   static const char * state_name(MissionState state);
 
 private:
@@ -136,6 +152,7 @@ private:
   void update_gate_approach_visual_target(const Telemetry & telemetry);
   bool flight_boundary_exceeded(const Telemetry & telemetry) const;
   bool gate_guidance_is_fresh(const Telemetry & telemetry) const;
+  std::size_t effective_gate_count() const;
   bool phase_timed_out(double now_s) const;
   bool state_requires_offboard() const;
   bool gate_preflight_is_healthy(const Telemetry & telemetry) const;

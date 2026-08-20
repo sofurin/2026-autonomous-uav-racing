@@ -73,6 +73,7 @@ def generate_launch_description():
     enable_gate_alignment = LaunchConfiguration("enable_gate_alignment")
     enable_gate_crossing = LaunchConfiguration("enable_gate_crossing")
     gate_count = LaunchConfiguration("gate_count")
+    task_sequence = LaunchConfiguration("task_sequence")
     inter_gate_settle_s = LaunchConfiguration("inter_gate_settle_s")
     gate_search_hold_mode = LaunchConfiguration("gate_search_hold_mode")
     gate_search_min_altitude_m = LaunchConfiguration(
@@ -166,6 +167,7 @@ def generate_launch_description():
             "forward_distance_m": forward_distance_m,
             "enable_gate_crossing": enable_gate_crossing,
             "gate_count": gate_count,
+            "task_sequence": task_sequence,
             "inter_gate_settle_s": inter_gate_settle_s,
             "hover_duration_s": hover_duration_s,
             "phase_timeout_s": phase_timeout_s,
@@ -226,6 +228,7 @@ def generate_launch_description():
             DeclareLaunchArgument("auto_start", default_value="false"),
             DeclareLaunchArgument("enable_gate_crossing", default_value="false"),
             DeclareLaunchArgument("gate_count", default_value="1"),
+            DeclareLaunchArgument("task_sequence", default_value=""),
             DeclareLaunchArgument("inter_gate_settle_s", default_value="0.5"),
             DeclareLaunchArgument("takeoff_altitude_m", default_value="1.0"),
             DeclareLaunchArgument("forward_distance_m", default_value="1.0"),

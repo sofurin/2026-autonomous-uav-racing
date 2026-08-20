@@ -60,6 +60,12 @@ class GateAlignmentLaunchContractTest(unittest.TestCase):
             'DeclareLaunchArgument("gate_count", default_value="1")', source
         )
         self.assertIn('"gate_count": gate_count', source)
+        self.assertIn(
+            'DeclareLaunchArgument("task_sequence", default_value="")', source
+        )
+        self.assertIn('"task_sequence": task_sequence', source)
+        self.assertIn('"/offboard_mission/expected_gate_shape"', source)
+        self.assertIn('"/offboard_mission/target_epoch"', source)
         self.assertIn('"inter_gate_settle_s": "0.5"', source)
         self.assertRegex(
             source,
@@ -110,6 +116,10 @@ class GateAlignmentLaunchContractTest(unittest.TestCase):
             r'\(?\s*post_approach_guidance_dropout_grace_s',
         )
         self.assertIn('"gate_count": gate_count', source)
+        self.assertIn(
+            'DeclareLaunchArgument("task_sequence", default_value="")', source
+        )
+        self.assertIn('"task_sequence": task_sequence', source)
         self.assertIn('"inter_gate_settle_s": inter_gate_settle_s', source)
         self.assertIn('"phase_timeout_s": phase_timeout_s', source)
         self.assertRegex(

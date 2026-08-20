@@ -9,6 +9,7 @@ from launch_ros.actions import Node
 
 def generate_launch_description():
     package_share = Path(get_package_share_directory("racing_px4_control"))
+    task_sequence = LaunchConfiguration("task_sequence")
     return LaunchDescription(
         [
             DeclareLaunchArgument("allow_mission_start", default_value="false"),
@@ -21,6 +22,7 @@ def generate_launch_description():
             DeclareLaunchArgument("enable_gate_alignment", default_value="false"),
             DeclareLaunchArgument("enable_gate_crossing", default_value="false"),
             DeclareLaunchArgument("gate_count", default_value="1"),
+            DeclareLaunchArgument("task_sequence", default_value=""),
             DeclareLaunchArgument("inter_gate_settle_s", default_value="0.5"),
             DeclareLaunchArgument("gate_cross_tolerance_m", default_value="0.10"),
             DeclareLaunchArgument("gate_search_hold_mode", default_value="false"),
@@ -74,6 +76,7 @@ def generate_launch_description():
                             "enable_gate_crossing"
                         ),
                         "gate_count": LaunchConfiguration("gate_count"),
+                        "task_sequence": task_sequence,
                         "inter_gate_settle_s": LaunchConfiguration(
                             "inter_gate_settle_s"
                         ),

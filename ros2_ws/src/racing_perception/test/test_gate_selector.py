@@ -7,6 +7,7 @@ from racing_perception.gate_guidance import (
 from racing_perception.gate_observation import (
     CircularOpening,
     GateObservation,
+    GateShape,
     RectangularOpening,
 )
 from racing_perception.gate_selector import (
@@ -62,6 +63,29 @@ def test_rank_preserves_all_passable_candidates_in_nearest_first_order() -> None
     assert [candidate.observation for candidate in ranked] == [
         near_circle,
         far_rectangle,
+    ]
+
+
+def test_rank_filters_candidates_to_current_qualification_task_shape() -> None:
+    selector = GateSelector(GateSelectionConfig(min_confidence=0.5))
+    nearer_rectangle = _observation(
+        z_m=1.0,
+        opening=RectangularOpening(1.2, 0.7),
+        confidence=0.95,
+    )
+    expected_circle = _observation(
+        z_m=1.8,
+        opening=CircularOpening(1.2),
+        confidence=0.80,
+    )
+
+    ranked = selector.rank(
+        [nearer_rectangle, expected_circle],
+        expected_shape=GateShape.CIRCLE,
+    )
+
+    assert [candidate.observation for candidate in ranked] == [
+        expected_circle
     ]
 
 

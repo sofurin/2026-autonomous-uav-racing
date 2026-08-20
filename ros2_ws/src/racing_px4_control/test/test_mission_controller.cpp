@@ -9,6 +9,8 @@ namespace
 using racing_px4_control::MissionConfig;
 using racing_px4_control::MissionController;
 using racing_px4_control::MissionState;
+using racing_px4_control::GateShape;
+using racing_px4_control::parse_gate_task_sequence;
 using racing_px4_control::Telemetry;
 
 Telemetry valid_telemetry()
@@ -71,6 +73,18 @@ TEST(MissionController, DefaultsDoNotPermitArming)
   MissionController mission{MissionConfig{}};
   EXPECT_FALSE(mission.start(0.0));
   EXPECT_EQ(mission.state(), MissionState::Standby);
+}
+
+TEST(MissionController, ParsesQualificationTaskSequenceAliases)
+{
+  const auto sequence = parse_gate_task_sequence("obs1, obs2, rectangle, circle");
+
+  ASSERT_EQ(sequence.size(), 4U);
+  EXPECT_EQ(sequence[0], GateShape::Rectangle);
+  EXPECT_EQ(sequence[1], GateShape::Circle);
+  EXPECT_EQ(sequence[2], GateShape::Rectangle);
+  EXPECT_EQ(sequence[3], GateShape::Circle);
+  EXPECT_THROW(parse_gate_task_sequence("obs3"), std::invalid_argument);
 }
 
 TEST(MissionController, ManualArmingCanBeRequiredForHardwareFlight)
@@ -1446,5 +1460,50 @@ TEST(MissionController, MultiGateMissionWaitsForSettledFreshNextObservation)
   telemetry.gate_guidance_age_s = 0.0;
   mission.update(1.4, telemetry);
   EXPECT_EQ(mission.state(), MissionState::GateAlign);
+}
+
+TEST(MissionController, QualificationTaskSequenceFiltersAndAdvancesGateShape)
+{
+  MissionConfig config{};
+  config.allow_mission_start = true;
+  config.allow_arming_command = true;
+  config.warmup_duration_s = 0.0;
+  config.enable_gate_alignment = true;
+  config.enable_gate_crossing = true;
+  config.gate_search_hold_mode = true;
+  config.preflight_stable_s = 0.0;
+  config.alignment_hold_s = 0.0;
+  config.inter_gate_settle_s = 0.0;
+  config.task_sequence = {GateShape::Rectangle, GateShape::Circle};
+  MissionController mission{config};
+  auto telemetry = valid_telemetry();
+
+  advance_gate_search_to_takeoff(mission, telemetry);
+  telemetry.z = -1.0;
+  telemetry.gate_guidance_valid = true;
+  telemetry.gate_guidance_age_s = 0.0;
+  telemetry.gate_shape = GateShape::Circle;
+  mission.update(0.4, telemetry);
+  ASSERT_EQ(mission.state(), MissionState::GateSearchHold);
+  EXPECT_EQ(mission.expected_gate_shape(), GateShape::Rectangle);
+
+  mission.update(0.5, telemetry);
+  EXPECT_EQ(mission.state(), MissionState::GateSearchHold);
+
+  telemetry.gate_shape = GateShape::Rectangle;
+  mission.update(0.6, telemetry);
+  ASSERT_EQ(mission.state(), MissionState::GateAlign);
+  telemetry.gate_forward_distance_m = 0.5;
+  telemetry.gate_centered = true;
+  mission.update(0.7, telemetry);
+  mission.update(0.8, telemetry);
+  ASSERT_EQ(mission.state(), MissionState::GateCross);
+
+  telemetry.x = 1.0;
+  mission.update(0.9, telemetry);
+
+  EXPECT_EQ(mission.state(), MissionState::GateSearchHold);
+  EXPECT_EQ(mission.expected_gate_shape(), GateShape::Circle);
+  EXPECT_EQ(mission.target_epoch(), 1U);
 }
 }  // namespace
