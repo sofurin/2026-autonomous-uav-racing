@@ -68,6 +68,8 @@ public:
     config.gate_search_timeout_s = declare_parameter("gate_search_timeout_s", 8.0);
     config.gate_search_full_rotation = declare_parameter(
       "gate_search_full_rotation", false);
+    config.completed_gate_exclusion_radius_m = declare_parameter(
+      "completed_gate_exclusion_radius_m", 0.0);
     config.gate_search_yaw_amplitude_rad = declare_parameter(
       "gate_search_yaw_amplitude_rad", 1.5707963267948966);
     config.gate_search_yaw_rate_rad_s = declare_parameter(

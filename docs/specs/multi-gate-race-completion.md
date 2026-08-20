@@ -238,7 +238,13 @@ When obstacle order and position are unknown, leave `task_sequence` empty and
 set only the required `gate_count`. The qualification launch enables an in-place
 full-rotation search, so a next gate may be acquired anywhere around the current
 hold point without a stored obstacle bearing or distance. The legacy bounded
-left/right sweep remains the default outside this qualification launch.
+left/right sweep remains the default outside this qualification launch. After a
+crossing, the controller stores that gate center in VIO-world coordinates and
+rejects later detections inside the qualification profile's configurable 0.8 m
+exclusion radius. This prevents a full turn from counting the back side of an
+already-completed gate as the next obstacle. A VIO position reset can shift this
+local coordinate frame, so reset metrics must still be inspected during staged
+flight acceptance.
 
 Qualification bags also record `completed_gate_count`, `relocalization_count`,
 `reset_counters`, `boundary_ok`, and `mission_elapsed_s` under the

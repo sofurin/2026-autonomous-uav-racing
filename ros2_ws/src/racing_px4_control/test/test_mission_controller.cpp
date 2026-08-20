@@ -1654,6 +1654,68 @@ TEST(MissionController, UnknownCourseSearchCanCoverFullRotation)
   EXPECT_NEAR(std::abs(behind.target_yaw), std::acos(-1.0), 1e-6);
 }
 
+TEST(MissionController, RejectsFullRotationSearchThatTimesOutBeforeOneTurn)
+{
+  MissionConfig config{};
+  config.gate_search_full_rotation = true;
+  config.gate_search_timeout_s = 10.0;
+  config.gate_search_yaw_rate_rad_s = 0.5;
+
+  EXPECT_THROW(MissionController{config}, std::invalid_argument);
+
+  config.gate_search_timeout_s = 13.0;
+  EXPECT_NO_THROW(MissionController{config});
+}
+
+TEST(MissionController, FullRotationSearchRejectsPreviouslyCrossedGate)
+{
+  MissionConfig config{};
+  config.allow_mission_start = true;
+  config.allow_arming_command = true;
+  config.warmup_duration_s = 0.0;
+  config.enable_gate_alignment = true;
+  config.enable_gate_crossing = true;
+  config.gate_search_hold_mode = true;
+  config.preflight_stable_s = 0.0;
+  config.alignment_hold_s = 0.0;
+  config.inter_gate_settle_s = 0.0;
+  config.gate_count = 2;
+  config.enable_per_gate_heading = true;
+  config.max_gate_heading_step_rad = 1.0;
+  config.completed_gate_exclusion_radius_m = 0.05;
+  MissionController mission{config};
+  auto telemetry = valid_telemetry();
+
+  advance_gate_search_to_takeoff(mission, telemetry);
+  telemetry.z = -1.0;
+  telemetry.gate_guidance_valid = true;
+  telemetry.gate_guidance_age_s = 0.0;
+  telemetry.gate_forward_distance_m = 0.5;
+  telemetry.gate_horizontal_error_m = 0.2;
+  telemetry.gate_centered = true;
+  mission.update(0.4, telemetry);
+  mission.update(0.5, telemetry);
+  const auto crossing = mission.update(0.6, telemetry);
+  ASSERT_EQ(mission.state(), MissionState::GateCross);
+  telemetry.x = crossing.target_x;
+  telemetry.y = crossing.target_y;
+  mission.update(0.7, telemetry);
+  ASSERT_EQ(mission.state(), MissionState::GateSearchHold);
+
+  const double old_gate_dx = 0.5 - telemetry.x;
+  const double old_gate_dy = 0.2 - telemetry.y;
+  telemetry.heading = std::atan2(old_gate_dy, old_gate_dx);
+  telemetry.gate_forward_distance_m = std::hypot(old_gate_dx, old_gate_dy);
+  telemetry.gate_horizontal_error_m = 0.0;
+  mission.update(0.8, telemetry);
+  EXPECT_EQ(mission.state(), MissionState::GateSearchHold);
+
+  telemetry.heading = 0.0;
+  telemetry.gate_forward_distance_m = 1.0;
+  mission.update(0.9, telemetry);
+  EXPECT_EQ(mission.state(), MissionState::GateAlign);
+}
+
 TEST(MissionController, ConfiguredArenaPolygonReplacesRadialBoundary)
 {
   MissionConfig config{};

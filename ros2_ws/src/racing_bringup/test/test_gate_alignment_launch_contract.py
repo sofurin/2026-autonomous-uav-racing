@@ -61,6 +61,14 @@ class GateAlignmentLaunchContractTest(unittest.TestCase):
             '"gate_search_full_rotation": gate_search_full_rotation', source
         )
         self.assertIn(
+            'DeclareLaunchArgument("completed_gate_exclusion_radius_m", default_value="0.8")',
+            source,
+        )
+        self.assertIn(
+            '"completed_gate_exclusion_radius_m": completed_gate_exclusion_radius_m',
+            source,
+        )
+        self.assertIn(
             'DeclareLaunchArgument("enable_per_gate_heading", default_value="true")',
             source,
         )
@@ -149,6 +157,10 @@ class GateAlignmentLaunchContractTest(unittest.TestCase):
         )
         self.assertIn(
             '"gate_search_full_rotation": gate_search_full_rotation', source
+        )
+        self.assertIn(
+            '"completed_gate_exclusion_radius_m": completed_gate_exclusion_radius_m',
+            source,
         )
         self.assertIn(
             '"enable_per_gate_heading": enable_per_gate_heading', source

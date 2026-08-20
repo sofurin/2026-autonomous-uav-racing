@@ -173,6 +173,22 @@ std::vector<ArenaVertex> parse_arena_polygon(const std::string & coordinates)
 MissionController::MissionController(MissionConfig config)
 : config_(std::move(config))
 {
+  if (config_.gate_search_full_rotation &&
+    (!std::isfinite(config_.gate_search_timeout_s) ||
+    !std::isfinite(config_.gate_search_yaw_rate_rad_s) ||
+    config_.gate_search_timeout_s <= 0.0 ||
+    config_.gate_search_yaw_rate_rad_s <= 0.0 ||
+    config_.gate_search_timeout_s * config_.gate_search_yaw_rate_rad_s <
+    2.0 * std::acos(-1.0)))
+  {
+    throw std::invalid_argument(
+            "full-rotation gate search must cover at least one turn before timeout");
+  }
+  if (!std::isfinite(config_.completed_gate_exclusion_radius_m) ||
+    config_.completed_gate_exclusion_radius_m < 0.0)
+  {
+    throw std::invalid_argument("completed gate exclusion radius cannot be negative");
+  }
   if (!config_.arena_polygon.empty() && config_.arena_polygon.size() < 3) {
     throw std::invalid_argument("arena polygon must contain at least three vertices");
   }
@@ -204,6 +220,7 @@ bool MissionController::start(const double now_s)
   alignment_centered_ = false;
   post_approach_alignment_ = false;
   completed_gate_count_ = 0;
+  completed_gate_centers_.clear();
   inter_gate_ready_s_ = 0.0;
   gate_cross_start_x_ = 0.0;
   gate_cross_start_y_ = 0.0;
@@ -415,6 +432,14 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
               gate_cross_start_x_ = telemetry.x;
               gate_cross_start_y_ = telemetry.y;
               gate_cross_distance_m_ = cross_distance;
+              active_gate_center_.x_m =
+                telemetry.x +
+                telemetry.gate_forward_distance_m * std::cos(telemetry.heading) -
+                telemetry.gate_horizontal_error_m * std::sin(telemetry.heading);
+              active_gate_center_.y_m =
+                telemetry.y +
+                telemetry.gate_forward_distance_m * std::sin(telemetry.heading) +
+                telemetry.gate_horizontal_error_m * std::cos(telemetry.heading);
               gate_cross_target_x_ =
                 gate_cross_start_x_ + cross_distance * std::cos(active_gate_heading_);
               gate_cross_target_y_ =
@@ -480,6 +505,7 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
       }
       }
       if (gate_cross_reached(telemetry)) {
+        completed_gate_centers_.push_back(active_gate_center_);
         ++completed_gate_count_;
         if (completed_gate_count_ < effective_gate_count()) {
           gate_search_hold_x_ = telemetry.x;
@@ -825,13 +851,38 @@ bool MissionController::gate_guidance_is_fresh(const Telemetry & telemetry) cons
   const GateShape expected_shape = expected_gate_shape();
   const bool shape_matches = expected_shape == GateShape::Unknown ||
     telemetry.gate_shape == expected_shape;
-  return shape_matches && telemetry.gate_guidance_valid &&
+  return shape_matches && !guidance_matches_completed_gate(telemetry) &&
+         telemetry.gate_guidance_valid &&
          telemetry.gate_guidance_age_s >= 0.0 &&
          telemetry.gate_guidance_age_s <= config_.gate_guidance_timeout_s &&
          std::isfinite(telemetry.gate_horizontal_error_m) &&
          std::isfinite(telemetry.gate_vertical_error_m) &&
          std::isfinite(telemetry.gate_forward_distance_m) &&
          telemetry.gate_forward_distance_m >= 0.0;
+}
+
+bool MissionController::guidance_matches_completed_gate(const Telemetry & telemetry) const
+{
+  const double exclusion_radius = config_.completed_gate_exclusion_radius_m;
+  if (exclusion_radius <= 0.0 || completed_gate_centers_.empty() ||
+    !std::isfinite(telemetry.heading) ||
+    !std::isfinite(telemetry.gate_forward_distance_m) ||
+    !std::isfinite(telemetry.gate_horizontal_error_m))
+  {
+    return false;
+  }
+  const double candidate_x = telemetry.x +
+    telemetry.gate_forward_distance_m * std::cos(telemetry.heading) -
+    telemetry.gate_horizontal_error_m * std::sin(telemetry.heading);
+  const double candidate_y = telemetry.y +
+    telemetry.gate_forward_distance_m * std::sin(telemetry.heading) +
+    telemetry.gate_horizontal_error_m * std::cos(telemetry.heading);
+  return std::any_of(
+    completed_gate_centers_.begin(), completed_gate_centers_.end(),
+    [candidate_x, candidate_y, exclusion_radius](const GateWorldCenter & center) {
+      return std::hypot(candidate_x - center.x_m, candidate_y - center.y_m) <=
+             exclusion_radius;
+    });
 }
 
 std::size_t MissionController::effective_gate_count() const

@@ -69,6 +69,12 @@ struct ArenaVertex
   double right_m{0.0};
 };
 
+struct GateWorldCenter
+{
+  double x_m{0.0};
+  double y_m{0.0};
+};
+
 std::vector<ArenaVertex> parse_arena_polygon(const std::vector<double> & coordinates);
 std::vector<ArenaVertex> parse_arena_polygon(const std::string & coordinates);
 
@@ -101,6 +107,7 @@ struct MissionConfig
   double gate_search_yaw_amplitude_rad{1.5707963267948966};
   double gate_search_yaw_rate_rad_s{0.35};
   double gate_guidance_timeout_s{0.5};
+  double completed_gate_exclusion_radius_m{0.0};
   bool enable_per_gate_heading{false};
   double max_gate_heading_step_rad{0.35};
   double initial_alignment_guidance_dropout_grace_s{0.0};
@@ -198,6 +205,7 @@ private:
   double landing_target_x() const;
   double landing_target_y() const;
   bool gate_guidance_is_fresh(const Telemetry & telemetry) const;
+  bool guidance_matches_completed_gate(const Telemetry & telemetry) const;
   std::size_t effective_gate_count() const;
   bool phase_timed_out(double now_s) const;
   bool state_requires_offboard() const;
@@ -245,6 +253,8 @@ private:
   double gate_cross_start_x_{0.0};
   double gate_cross_start_y_{0.0};
   double gate_cross_distance_m_{0.0};
+  GateWorldCenter active_gate_center_{};
+  std::vector<GateWorldCenter> completed_gate_centers_{};
   double alignment_target_y_{0.0};
   double alignment_target_z_{0.0};
   bool alignment_centered_{false};

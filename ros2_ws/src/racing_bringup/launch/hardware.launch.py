@@ -81,6 +81,9 @@ def generate_launch_description():
     )
     gate_search_timeout_s = LaunchConfiguration("gate_search_timeout_s")
     gate_search_full_rotation = LaunchConfiguration("gate_search_full_rotation")
+    completed_gate_exclusion_radius_m = LaunchConfiguration(
+        "completed_gate_exclusion_radius_m"
+    )
     gate_search_yaw_amplitude_rad = LaunchConfiguration(
         "gate_search_yaw_amplitude_rad"
     )
@@ -193,6 +196,7 @@ def generate_launch_description():
             "gate_search_min_altitude_m": gate_search_min_altitude_m,
             "gate_search_timeout_s": gate_search_timeout_s,
             "gate_search_full_rotation": gate_search_full_rotation,
+            "completed_gate_exclusion_radius_m": completed_gate_exclusion_radius_m,
             "gate_search_yaw_amplitude_rad": gate_search_yaw_amplitude_rad,
             "gate_search_yaw_rate_rad_s": gate_search_yaw_rate_rad_s,
             "enable_per_gate_heading": enable_per_gate_heading,
@@ -268,6 +272,9 @@ def generate_launch_description():
             DeclareLaunchArgument("gate_search_timeout_s", default_value="8.0"),
             DeclareLaunchArgument(
                 "gate_search_full_rotation", default_value="false"
+            ),
+            DeclareLaunchArgument(
+                "completed_gate_exclusion_radius_m", default_value="0.0"
             ),
             DeclareLaunchArgument(
                 "gate_search_yaw_amplitude_rad",
