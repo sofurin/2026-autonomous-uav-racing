@@ -234,6 +234,12 @@ value retains the legacy radial boundary. The task sequence may contain only
 the obs1/obs2 obstacles currently available in the classroom; complete-course
 acceptance still uses at least three randomized tasks in simulation.
 
+When obstacle order and position are unknown, leave `task_sequence` empty and
+set only the required `gate_count`. The qualification launch enables an in-place
+full-rotation search, so a next gate may be acquired anywhere around the current
+hold point without a stored obstacle bearing or distance. The legacy bounded
+left/right sweep remains the default outside this qualification launch.
+
 Qualification bags also record `completed_gate_count`, `relocalization_count`,
 `reset_counters`, `boundary_ok`, and `mission_elapsed_s` under the
 `/offboard_mission` namespace. `reset_counters` is ordered as PX4 XY position,

@@ -767,13 +767,17 @@ void MissionController::update_active_gate_heading(const Telemetry & telemetry)
 
 void MissionController::update_search_heading(const double now_s)
 {
-  const double amplitude = std::max(0.0, config_.gate_search_yaw_amplitude_rad);
   const double rate = std::max(0.0, config_.gate_search_yaw_rate_rad_s);
+  const double elapsed_s = std::max(0.0, now_s - phase_started_s_);
+  if (config_.gate_search_full_rotation) {
+    search_heading_ = wrapped_angle(search_center_heading_ + rate * elapsed_s);
+    return;
+  }
+  const double amplitude = std::max(0.0, config_.gate_search_yaw_amplitude_rad);
   if (amplitude <= 1e-9 || rate <= 1e-9) {
     search_heading_ = search_center_heading_;
     return;
   }
-  const double elapsed_s = std::max(0.0, now_s - phase_started_s_);
   search_heading_ = wrapped_angle(
     search_center_heading_ + amplitude * std::sin(rate * elapsed_s / amplitude));
 }

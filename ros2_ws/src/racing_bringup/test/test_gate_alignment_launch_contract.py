@@ -52,6 +52,14 @@ class GateAlignmentLaunchContractTest(unittest.TestCase):
             source,
         )
         self.assertIn('"gate_search_timeout_s": gate_search_timeout_s', source)
+        self.assertRegex(
+            source,
+            r'DeclareLaunchArgument\(\s*"gate_search_full_rotation",\s*'
+            r'default_value="true"',
+        )
+        self.assertIn(
+            '"gate_search_full_rotation": gate_search_full_rotation', source
+        )
         self.assertIn(
             'DeclareLaunchArgument("enable_per_gate_heading", default_value="true")',
             source,
@@ -138,6 +146,9 @@ class GateAlignmentLaunchContractTest(unittest.TestCase):
         )
         self.assertIn(
             '"gate_search_timeout_s": gate_search_timeout_s', source
+        )
+        self.assertIn(
+            '"gate_search_full_rotation": gate_search_full_rotation', source
         )
         self.assertIn(
             '"enable_per_gate_heading": enable_per_gate_heading', source

@@ -1626,6 +1626,34 @@ TEST(MissionController, GateSearchYawSweepIsBoundedAndConfigurable)
   EXPECT_NEAR(opposite.target_yaw, -1.0, 1e-6);
 }
 
+TEST(MissionController, UnknownCourseSearchCanCoverFullRotation)
+{
+  MissionConfig config{};
+  config.allow_mission_start = true;
+  config.allow_arming_command = true;
+  config.warmup_duration_s = 0.0;
+  config.enable_gate_alignment = true;
+  config.enable_gate_crossing = true;
+  config.gate_search_hold_mode = true;
+  config.preflight_stable_s = 0.0;
+  config.gate_search_timeout_s = 20.0;
+  config.gate_search_full_rotation = true;
+  config.gate_search_yaw_rate_rad_s = 0.5;
+  MissionController mission{config};
+  auto telemetry = valid_telemetry();
+
+  advance_gate_search_to_takeoff(mission, telemetry);
+  telemetry.z = -1.0;
+  mission.update(0.4, telemetry);
+  ASSERT_EQ(mission.state(), MissionState::GateSearchHold);
+
+  const auto side = mission.update(0.4 + std::acos(-1.0), telemetry);
+  const auto behind = mission.update(0.4 + 2.0 * std::acos(-1.0), telemetry);
+
+  EXPECT_NEAR(side.target_yaw, std::acos(-1.0) / 2.0, 1e-6);
+  EXPECT_NEAR(std::abs(behind.target_yaw), std::acos(-1.0), 1e-6);
+}
+
 TEST(MissionController, ConfiguredArenaPolygonReplacesRadialBoundary)
 {
   MissionConfig config{};

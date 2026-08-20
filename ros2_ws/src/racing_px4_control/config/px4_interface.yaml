@@ -27,6 +27,7 @@ offboard_mission:
     gate_search_hold_mode: false
     gate_search_min_altitude_m: 0.30
     gate_search_timeout_s: 8.0
+    gate_search_full_rotation: false
     gate_search_yaw_amplitude_rad: 1.5707963267948966
     gate_search_yaw_rate_rad_s: 0.35
     gate_guidance_timeout_s: 0.5

@@ -97,6 +97,7 @@ struct MissionConfig
   double inter_gate_settle_s{0.5};
   double gate_search_min_altitude_m{0.30};
   double gate_search_timeout_s{8.0};
+  bool gate_search_full_rotation{false};
   double gate_search_yaw_amplitude_rad{1.5707963267948966};
   double gate_search_yaw_rate_rad_s{0.35};
   double gate_guidance_timeout_s{0.5};
