@@ -14,6 +14,8 @@ using racing_px4_control::ArenaVertex;
 using racing_px4_control::parse_gate_task_sequence;
 using racing_px4_control::parse_arena_polygon;
 using racing_px4_control::Telemetry;
+using racing_px4_control::EstimatorResetCounters;
+using racing_px4_control::RelocalizationTracker;
 
 Telemetry valid_telemetry()
 {
@@ -132,6 +134,32 @@ TEST(MissionController, ManualArmingCanBeRequiredForHardwareFlight)
   output = mission.update(0.3, telemetry);
   EXPECT_EQ(mission.state(), MissionState::Takeoff);
   EXPECT_TRUE(output.publish_setpoint);
+}
+
+TEST(MissionController, RelocalizationTrackerCoalescesResetCountersPerSample)
+{
+  RelocalizationTracker tracker{};
+  tracker.update(EstimatorResetCounters{10, 20, 30, 40, 50}, false);
+  EXPECT_EQ(tracker.count(), 0U);
+
+  tracker.update(EstimatorResetCounters{11, 21, 31, 41, 51}, true);
+  EXPECT_EQ(tracker.count(), 1U);
+
+  tracker.update(EstimatorResetCounters{13, 22, 32, 42, 52}, true);
+  EXPECT_EQ(tracker.count(), 3U);
+
+  tracker.update(EstimatorResetCounters{15, 24, 34, 44, 54}, false);
+  tracker.update(EstimatorResetCounters{15, 24, 34, 44, 54}, true);
+  EXPECT_EQ(tracker.count(), 3U);
+  tracker.reset_count();
+  EXPECT_EQ(tracker.count(), 0U);
+  tracker.update(EstimatorResetCounters{16, 25, 35, 45, 55}, true);
+  EXPECT_EQ(tracker.count(), 1U);
+
+  RelocalizationTracker wrapping{};
+  wrapping.update(EstimatorResetCounters{255, 255, 255, 255, 255}, true);
+  wrapping.update(EstimatorResetCounters{0, 0, 0, 0, 0}, true);
+  EXPECT_EQ(wrapping.count(), 1U);
 }
 
 TEST(MissionController, CompletesNominalMissionInNed)

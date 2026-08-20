@@ -8,10 +8,13 @@
 #include <px4_msgs/msg/vehicle_status.hpp>
 #include <rclcpp/rclcpp.hpp>
 #include <std_msgs/msg/bool.hpp>
+#include <std_msgs/msg/float64.hpp>
 #include <std_msgs/msg/string.hpp>
 #include <std_msgs/msg/u_int32.hpp>
+#include <std_msgs/msg/u_int32_multi_array.hpp>
 #include <std_srvs/srv/trigger.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -150,6 +153,12 @@ public:
         std::isfinite(msg->vx) && std::isfinite(msg->vy) && std::isfinite(msg->vz);
         telemetry_.heading_good_for_control = msg->heading_good_for_control;
         telemetry_.dead_reckoning = msg->dead_reckoning;
+        reset_counters_ = EstimatorResetCounters{
+          msg->xy_reset_counter, msg->z_reset_counter,
+          msg->vxy_reset_counter, msg->vz_reset_counter,
+          msg->heading_reset_counter};
+        relocalization_tracker_.update(
+          reset_counters_, telemetry_.armed && !telemetry_.landed);
         last_position_rx_ = now();
         position_received_ = true;
       });
@@ -232,12 +241,25 @@ public:
       expected_gate_shape_topic, rclcpp::QoS(1).reliable().transient_local());
     target_epoch_pub_ = create_publisher<std_msgs::msg::UInt32>(
       target_epoch_topic, rclcpp::QoS(1).reliable().transient_local());
+    completed_gate_count_pub_ = create_publisher<std_msgs::msg::UInt32>(
+      "~/completed_gate_count", rclcpp::QoS(1).reliable().transient_local());
+    relocalization_count_pub_ = create_publisher<std_msgs::msg::UInt32>(
+      "~/relocalization_count", rclcpp::QoS(1).reliable().transient_local());
+    reset_counters_pub_ = create_publisher<std_msgs::msg::UInt32MultiArray>(
+      "~/reset_counters", rclcpp::QoS(1).reliable().transient_local());
+    boundary_ok_pub_ = create_publisher<std_msgs::msg::Bool>(
+      "~/boundary_ok", rclcpp::QoS(1).reliable().transient_local());
+    mission_elapsed_pub_ = create_publisher<std_msgs::msg::Float64>(
+      "~/mission_elapsed_s", rclcpp::QoS(1).reliable().transient_local());
 
     start_service_ = create_service<std_srvs::srv::Trigger>(
       "~/start",
       [this](const std_srvs::srv::Trigger::Request::SharedPtr,
       std_srvs::srv::Trigger::Response::SharedPtr response) {
         response->success = mission_->start(seconds_now());
+        if (response->success) {
+          begin_mission_metrics();
+        }
         response->message = response->success ?
         "Offboard mission started; waiting for valid PX4 local position" :
         "Mission start rejected (mission start disabled or mission already active)";
@@ -286,6 +308,8 @@ private:
       auto_start_attempted_ = true;
       if (!mission_->start(seconds_now())) {
         RCLCPP_ERROR(get_logger(), "auto_start was rejected; check allow_mission_start");
+      } else {
+        begin_mission_metrics();
       }
     }
 
@@ -406,6 +430,36 @@ private:
     std_msgs::msg::UInt32 epoch{};
     epoch.data = static_cast<uint32_t>(mission_->target_epoch());
     target_epoch_pub_->publish(epoch);
+
+    std_msgs::msg::UInt32 completed{};
+    completed.data = static_cast<std::uint32_t>(mission_->target_epoch());
+    completed_gate_count_pub_->publish(completed);
+
+    std_msgs::msg::UInt32 relocalizations{};
+    relocalizations.data = relocalization_tracker_.count();
+    relocalization_count_pub_->publish(relocalizations);
+
+    std_msgs::msg::UInt32MultiArray counters{};
+    counters.data = {
+      reset_counters_.xy, reset_counters_.z, reset_counters_.vxy,
+      reset_counters_.vz, reset_counters_.heading};
+    reset_counters_pub_->publish(counters);
+
+    std_msgs::msg::Bool boundary_ok{};
+    boundary_ok.data = mission_->within_flight_boundary(telemetry_);
+    boundary_ok_pub_->publish(boundary_ok);
+
+    std_msgs::msg::Float64 elapsed{};
+    elapsed.data = mission_metrics_started_ ?
+      std::max(0.0, seconds_now() - mission_started_s_) : 0.0;
+    mission_elapsed_pub_->publish(elapsed);
+  }
+
+  void begin_mission_metrics()
+  {
+    mission_started_s_ = seconds_now();
+    mission_metrics_started_ = true;
+    relocalization_tracker_.reset_count();
   }
 
   std::unique_ptr<MissionController> mission_;
@@ -417,9 +471,13 @@ private:
   bool estimator_status_received_{false};
   bool vio_sanity_received_{false};
   bool gate_guidance_received_{false};
+  bool mission_metrics_started_{false};
   double command_retry_s_{1.0};
   double health_timeout_s_{1.5};
   double last_command_s_{-std::numeric_limits<double>::infinity()};
+  double mission_started_s_{0.0};
+  EstimatorResetCounters reset_counters_{};
+  RelocalizationTracker relocalization_tracker_{};
   rclcpp::Time last_position_rx_{0, 0, RCL_ROS_TIME};
   rclcpp::Time last_vehicle_status_rx_{0, 0, RCL_ROS_TIME};
   rclcpp::Time last_estimator_status_rx_{0, 0, RCL_ROS_TIME};
@@ -441,6 +499,11 @@ private:
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr state_pub_;
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr expected_gate_shape_pub_;
   rclcpp::Publisher<std_msgs::msg::UInt32>::SharedPtr target_epoch_pub_;
+  rclcpp::Publisher<std_msgs::msg::UInt32>::SharedPtr completed_gate_count_pub_;
+  rclcpp::Publisher<std_msgs::msg::UInt32>::SharedPtr relocalization_count_pub_;
+  rclcpp::Publisher<std_msgs::msg::UInt32MultiArray>::SharedPtr reset_counters_pub_;
+  rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr boundary_ok_pub_;
+  rclcpp::Publisher<std_msgs::msg::Float64>::SharedPtr mission_elapsed_pub_;
   rclcpp::Service<std_srvs::srv::Trigger>::SharedPtr start_service_;
   rclcpp::Service<std_srvs::srv::Trigger>::SharedPtr abort_service_;
   rclcpp::TimerBase::SharedPtr timer_;

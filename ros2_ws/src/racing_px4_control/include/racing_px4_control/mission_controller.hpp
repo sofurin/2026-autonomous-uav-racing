@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -17,6 +18,28 @@ enum class GateShape
 GateShape gate_shape_from_string(const std::string & value);
 const char * gate_shape_name(GateShape shape);
 std::vector<GateShape> parse_gate_task_sequence(const std::string & value);
+
+struct EstimatorResetCounters
+{
+  std::uint8_t xy{0};
+  std::uint8_t z{0};
+  std::uint8_t vxy{0};
+  std::uint8_t vz{0};
+  std::uint8_t heading{0};
+};
+
+class RelocalizationTracker
+{
+public:
+  void update(const EstimatorResetCounters & counters, bool in_flight);
+  void reset_count();
+  std::uint32_t count() const;
+
+private:
+  bool initialized_{false};
+  EstimatorResetCounters previous_{};
+  std::uint32_t count_{0};
+};
 
 enum class MissionState
 {
@@ -157,6 +180,7 @@ public:
   const std::string & reason() const;
   GateShape expected_gate_shape() const;
   std::size_t target_epoch() const;
+  bool within_flight_boundary(const Telemetry & telemetry) const;
   static const char * state_name(MissionState state);
 
 private:

@@ -52,7 +52,39 @@ bool point_is_inside_polygon(
   return inside;
 }
 
+std::uint8_t reset_counter_delta(
+  const std::uint8_t current, const std::uint8_t previous)
+{
+  return static_cast<std::uint8_t>(current - previous);
+}
+
 }  // namespace
+
+void RelocalizationTracker::update(
+  const EstimatorResetCounters & counters, const bool in_flight)
+{
+  if (initialized_ && in_flight) {
+    const auto events = std::max({
+      reset_counter_delta(counters.xy, previous_.xy),
+      reset_counter_delta(counters.z, previous_.z),
+      reset_counter_delta(counters.vxy, previous_.vxy),
+      reset_counter_delta(counters.vz, previous_.vz),
+      reset_counter_delta(counters.heading, previous_.heading)});
+    count_ += events;
+  }
+  previous_ = counters;
+  initialized_ = true;
+}
+
+std::uint32_t RelocalizationTracker::count() const
+{
+  return count_;
+}
+
+void RelocalizationTracker::reset_count()
+{
+  count_ = 0;
+}
 
 GateShape gate_shape_from_string(const std::string & value)
 {
@@ -561,6 +593,11 @@ GateShape MissionController::expected_gate_shape() const
 std::size_t MissionController::target_epoch() const
 {
   return completed_gate_count_;
+}
+
+bool MissionController::within_flight_boundary(const Telemetry & telemetry) const
+{
+  return !flight_boundary_exceeded(telemetry);
 }
 
 const char * MissionController::state_name(const MissionState state)

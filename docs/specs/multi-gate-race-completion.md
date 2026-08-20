@@ -185,7 +185,7 @@ Publish and record:
     altitude limit; final completion flies to and lands at the configured zone.
   - Verify: boundary/landing unit tests and launch-contract tests.
   - Files: mission controller header/source/tests and bringup launch/config tests.
-- [ ] Task 4: Publish and record task decisions and PX4 relocalization metrics.
+- [x] Task 4: Publish and record task decisions and PX4 relocalization metrics.
   - Acceptance: bags contain task index/type, target lifecycle, boundary state,
     reset counters, and coalesced in-flight relocalization count.
   - Verify: node/launch contract tests and a synthetic bag inspection.
@@ -230,6 +230,14 @@ deliberately supplied at launch time rather than embedded in code. An empty
 value retains the legacy radial boundary. The task sequence may contain only
 the obs1/obs2 obstacles currently available in the classroom; complete-course
 acceptance still uses at least three randomized tasks in simulation.
+
+Qualification bags also record `completed_gate_count`, `relocalization_count`,
+`reset_counters`, `boundary_ok`, and `mission_elapsed_s` under the
+`/offboard_mission` namespace. `reset_counters` is ordered as PX4 XY position,
+Z position, XY velocity, Z velocity, and heading. Counter changes received in
+the same local-position sample are coalesced into one relocalization event; a
+counter jump larger than one contributes the largest modular jump observed in
+that sample.
 
 ## Project Structure
 
