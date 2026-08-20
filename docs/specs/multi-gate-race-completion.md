@@ -1,37 +1,65 @@
-# Spec: Unknown-Course Multi-Gate Race Completion
+# Spec: 2026 Autonomous UAV Racing Course Completion
 
 ## Objective
 
 Upgrade the proven single/two-gate flight path into a race-level mission that can
-discover, identify, approach, cross, and retire at least four sequential gates,
-then land without operator intervention. Gates may be rectangular or circular,
-may have lateral and vertical offsets, and may require a substantial heading
-change between legs.
+complete the 2026 Autonomous UAV Racing obstacle course and land without operator
+intervention. The official rules define five obstacle tasks: straight square-gate
+crossing (obs1), straight circular-gate crossing (obs2), adjacent double-gate
+out-and-back crossing (obs3), lower-frame entry plus vertical somersault around a
+crossbar and lower-frame exit (obs4), and a 360-degree orbit around a designated
+colored knife flag (obs5).
 
-The system must not depend on hard-coded gate coordinates or a fixed shape order.
-It must preserve conservative safety limits and retain enough telemetry to prove
-which gate was selected, crossed, rejected, or lost.
+Obstacle positions, heights, colors, dimensions, and appearance may change for
+each event. The system must not depend on hard-coded obstacle coordinates. It may
+accept the committee-published task sequence and late supplementary dimensions as
+configuration, then must localize and execute each task autonomously. It must
+preserve conservative safety limits and retain enough telemetry to prove which
+obstacle was selected, completed, rejected, or lost.
+
+## Rules-Derived Constraints
+
+- The arena is 10 m by 10 m with a 4 m height limit. Obstacles are placed between
+  1 m and 3 m high. Exact dimensions and colors are published separately before
+  the event.
+- Qualification uses obs1 and obs2. Finals use obs1 through obs5. Placement is
+  randomized before the run and the aircraft must traverse tasks in the required
+  order.
+- After the remote takeoff command, the mission must be autonomous. Remote
+  takeover is for emergency termination, not normal guidance.
+- A run receives time points only after at least three obstacles are completed and
+  the aircraft lands in the designated zone. A run is capped at 300 seconds; 60
+  seconds or less receives the maximum 960 time points.
+- Each round permits three attempts and keeps the best score. Collision after a
+  successful traversal halves that obstacle's points; failure to traverse scores
+  zero for that obstacle.
+- obs1, obs2, obs3, and each knife-flag orbit are worth 100 points; obs4 is worth
+  300 points. Takeoff and landing are worth 50 points each.
 
 ## Assumptions
 
-1. The course is unknown before takeoff; no gate coordinates or shape sequence are
-   supplied to the vehicle.
-2. At least one valid next gate becomes observable from a bounded search near the
-   previous crossing point.
+1. Obstacle coordinates are unknown before takeoff. A committee-published task
+   sequence and supplementary obstacle dimensions/colors may be supplied as
+   configuration when the official rules make them available.
+2. At least one candidate matching the current task becomes observable from a
+   bounded search near the previous task's completion point.
 3. The forward-facing D435, OpenVINS, PX4 local position, and vehicle attitude are
    the only navigation inputs.
-4. A gate is physically unique by its estimated local-frame center and plane
-   orientation, not merely by shape.
-5. Completion means crossing `gate_count` distinct gates in traversal order and
-   reaching the automatic landing terminal state.
+4. An obstacle is physically unique by its estimated local-frame geometry and
+   color/shape identity, not merely by a detector label.
+5. Completion means satisfying every configured task-specific completion
+   predicate in sequence and reaching the designated automatic landing state.
 6. Flight testing remains staged; software tests and bag replay do not authorize
-   an immediate four-gate real flight.
+   an immediate full-course real flight, especially not an obs4 somersault.
 
 ## Architecture
 
-### Perception: candidates and persistent identities
+### Perception: candidates, task types, and persistent identities
 
 - Keep shape-specific detection and clearance evaluation in `racing_perception`.
+- Add task-level classification for single rectangle, circle, adjacent double
+  rectangle, stacked rectangle/crossbar, and colored knife flag. obs5 requires
+  RGB color processing; depth-only classification is insufficient.
 - Transform every accepted candidate from the camera frame into the PX4 local
   mission frame using time-aligned vehicle pose and calibrated camera extrinsics.
 - Maintain short-lived spatial tracks with a monotonically increasing track ID,
@@ -40,23 +68,30 @@ which gate was selected, crossed, rejected, or lost.
   the existing single-pose topic with implicit selection semantics.
 - Accept an explicit `target_completed`/`target_rejected` control event so the
   detector releases the old lock immediately instead of waiting for timeout.
-- Keep a completed-gate exclusion region in mission-frame coordinates so a
-  crossed gate cannot be selected again after yawing or repositioning.
+- Keep a completed-obstacle exclusion region in mission-frame coordinates so a
+  retired obstacle cannot be selected again after yawing or repositioning. obs3
+  deliberately reuses two openings on one obstacle, so exclusion applies only
+  after its complete out-and-back maneuver.
 
-### Mission: target lifecycle and course progression
+### Mission: task lifecycle and course progression
 
-- Add an explicit target lifecycle: `search -> acquire -> align -> approach ->
-  cross -> confirm_crossing -> retire`.
-- Store the active target ID, gate center, gate normal, acquisition timestamp, and
-  completed target IDs.
-- Select the next candidate by passability, observation stability, exclusion from
-  completed gates, reachable turn angle, and forward progress from the last
-  completed gate. Shape alone never determines order.
-- Confirm crossing from local-frame plane-side transition plus clearance/progress,
-  rather than distance travelled along the original takeoff heading.
-- Count a gate only once and only after confirmed plane crossing.
+- Add an explicit task lifecycle: `search -> acquire -> align -> execute ->
+  confirm -> retire` with task-specific execution plugins.
+- Store the active target ID, obstacle type, geometry, acquisition timestamp, task
+  subphase, and completed target IDs.
+- Select the next candidate by expected task type, passability, observation
+  stability, exclusion from completed obstacles, reachable turn angle, and
+  progress from the last completed task. Shape alone never determines order.
+- Confirm obs1/obs2 crossings from local-frame plane-side transition plus
+  clearance/progress, rather than distance travelled along takeoff heading.
+- Confirm obs3 only after entry through one opening, a safe turnaround, and return
+  through the adjacent opening in the required direction.
+- Confirm obs5 from a continuous unwrapped bearing change of at least 360 degrees
+  around the correctly colored flag while respecting orbit radius and altitude.
+- Confirm obs4 only from the complete lower-entry/somersault/upper-crossing/lower-
+  exit sequence; it requires a separately gated attitude/rate-control maneuver.
 
-### Guidance: turns and bounded search
+### Guidance: turns, task maneuvers, and bounded search
 
 - Derive each leg heading from the locked gate center/normal; do not reuse
   `home_heading` for every leg.
@@ -66,15 +101,23 @@ which gate was selected, crossed, rejected, or lost.
   leg heading. Widen the search in stages and retain a timeout/abort path.
 - Approach and cross along the active gate normal while continuing bounded visual
   servo correction up to the configured minimum distance.
+- Implement obs3 as a geometric multi-segment maneuver around one double-gate
+  track and obs5 as a closed orbit around a flag axis.
+- Treat obs4 as a separate high-dynamic controller using attitude/rate and thrust
+  setpoints with entry-state gates, abort criteria, and post-maneuver recovery.
+  The existing position-setpoint controller must not attempt to approximate the
+  somersault.
 - Reject targets requiring a turn or displacement outside configured vehicle and
   course limits; do not silently command an unreachable maneuver.
 
-### Safety: course-aware boundaries
+### Safety: arena-aware boundaries
 
-- Replace the launch-file-only `4.2 m` assumption with named course parameters:
-  `max_course_radius_m`, `max_leg_length_m`, `max_altitude_m`, and
-  `dynamic_corridor_margin_m`.
-- The global hard radius remains mandatory and configurable for the actual venue.
+- Replace the launch-file-only `4.2 m` radial assumption with an arena-frame
+  polygon geofence, calibrated arena yaw/origin, `max_leg_length_m`, a hard
+  `max_altitude_m`, and `dynamic_corridor_margin_m`.
+- The default rules profile is a 10 m by 10 m rectangle with a 4 m ceiling. Flight
+  margins reduce, never enlarge, those official limits. A start-centered circle
+  is not an adequate arena boundary.
 - The active local corridor is the union of a safety bubble around the current
   vehicle hold point and a bounded corridor to the confirmed target plane.
 - A detected object cannot expand the corridor until it is stable, passable, and
@@ -87,12 +130,59 @@ which gate was selected, crossed, rejected, or lost.
 
 Publish and record:
 
-- mission gate index and completed count;
+- mission task index and completed count;
 - active target ID, shape, center, normal, confidence, and age;
 - target acquisition, rejection, crossing, and retirement events;
 - search center yaw, commanded yaw, and search phase;
 - boundary type, current allowance, and violation reason;
+- current task type/subphase and task-specific proof state;
 - PX4 position reset counters and coalesced in-flight relocalization count.
+
+## Delivery Phases
+
+1. **Qualification baseline:** unknown-position obs1/obs2 selection, ordered
+   multi-obstacle navigation, arena polygon geofence, designated landing, and
+   three-or-more-obstacle completion under the 300-second cap.
+2. **Finals navigation:** task sequence configuration, robust mixed-type tracking,
+   obs3 adjacent-frame out-and-back, and obs5 color-targeted 360-degree orbit.
+3. **High-dynamic finals maneuver:** obs4 detection, maneuver simulator, attitude/
+   rate controller, recovery and abort logic, then restrained/tethered validation
+   before any free-flight attempt.
+4. **Time optimization:** only after completion reliability; target a total time
+   below 60 seconds without weakening clearance, estimator, or geofence gates.
+
+## Qualification Implementation Tasks
+
+- [ ] Task 1: Add a configurable obs1/obs2 task sequence and perception target-
+  release protocol.
+  - Acceptance: only candidates matching the current task shape can lock; crossing
+    advances exactly once and releases the old perception lock.
+  - Verify: perception unit tests, mission-controller unit tests, launch-contract
+    tests, and package builds.
+  - Files: perception tracker/node/tests and mission node/controller/tests.
+- [ ] Task 2: Replace home-heading-only crossing with per-leg heading and bounded
+  yaw search.
+  - Acceptance: a synthetic course with at least one 60-degree turn reacquires,
+    aligns, crosses, and advances without target hopping.
+  - Verify: deterministic mission-controller state and yaw-slew tests.
+  - Files: mission controller header/source/tests and ROS wrapper parameters.
+- [ ] Task 3: Add the official rectangular arena geofence and configured landing
+  zone while retaining safe legacy defaults.
+  - Acceptance: targets cannot expand beyond the 10 m by 10 m arena or altitude
+    limit; final completion flies to and lands at the configured zone.
+  - Verify: boundary/landing unit tests and launch-contract tests.
+  - Files: mission controller header/source/tests and bringup launch/config tests.
+- [ ] Task 4: Publish and record task decisions and PX4 relocalization metrics.
+  - Acceptance: bags contain task index/type, target lifecycle, boundary state,
+    reset counters, and coalesced in-flight relocalization count.
+  - Verify: node/launch contract tests and a synthetic bag inspection.
+  - Files: mission node, bag launch, and their contract tests.
+- [ ] Task 5: Run regression, replay, and synthetic qualification acceptance.
+  - Acceptance: existing single/two-gate evidence remains valid and a randomized
+    three-or-more-obstacle obs1/obs2 scenario lands under 300 simulated seconds.
+  - Verify: full repository tests, ROS build/test, retained replay report, and
+    simulated mission report.
+  - Files: test/replay tooling and acceptance documentation only.
 
 ## Commands
 
@@ -109,12 +199,14 @@ colcon test --base-paths ros2_ws/src --packages-select \
 colcon test-result --verbose
 ```
 
-The eventual four-gate launch interface is expected to remain compatible with:
+The qualification launch interface remains compatible with gate-count testing,
+while the competition interface adds a task sequence and arena profile:
 
 ```bash
 ros2 launch racing_bringup gate_alignment.launch.py \
   gate_count:=4 enable_circle_detection:=true \
-  max_course_radius_m:=<venue-approved-radius>
+  task_sequence:='[obs1,obs2,obs1,obs2]' \
+  arena_width_m:=10.0 arena_length_m:=10.0 max_altitude_m:=<safe-below-4m>
 ```
 
 ## Project Structure
@@ -136,9 +228,9 @@ translate messages into validated domain types; pure classes own association,
 selection, and mission transitions.
 
 ```cpp
-if (crossing_confirmed(telemetry, active_gate_)) {
-  completed_gate_ids_.insert(active_gate_.id);
-  transition(MissionState::GateSearchHold, now_s);
+if (task_completion_confirmed(telemetry, active_task_)) {
+  completed_target_ids_.insert(active_task_.target_id);
+  transition(MissionState::TaskSearchHold, now_s);
 }
 ```
 
@@ -149,14 +241,15 @@ inputs at module boundaries.
 
 1. Unit tests first for spatial association, completed-gate exclusion, candidate
    ranking, turn-angle bounds, plane crossing, yaw slew, and dynamic corridors.
-2. Mission integration tests for four distinct mixed-shape gates with lateral,
-   vertical, and heading offsets; duplicate detections must not increment count.
+2. Mission integration tests for ordered mixed tasks with lateral, vertical, and
+   heading offsets; duplicate detections must not increment count.
 3. Recorded-bag replay tests using the successful one/two-gate bags before new
    hardware flights; existing successful behavior must remain valid.
-4. Simulation or deterministic synthetic replay for four gates, including one
-   large turn, transient target loss, and simultaneous candidate visibility.
-5. Staged real flights: one gate regression, two gates, three gates, then five
-   consecutive four-gate completions with retained bags and no intervention.
+4. Simulation or deterministic synthetic replay for qualification and finals task
+   sequences, including large turns, transient loss, simultaneous candidates,
+   obs3 out-and-back, obs5 orbit, and obs4 high-dynamic recovery.
+5. Staged real flights: single-gate regression; three-or-more obs1/obs2 tasks and
+   designated landing; obs3; obs5; and only then restrained obs4 validation.
 
 ## Boundaries
 
@@ -166,33 +259,39 @@ inputs at module boundaries.
 - Ask first: change venue safety dimensions, camera extrinsics, PX4 estimator
   parameters, or proceed to armed real-flight validation.
 - Never: remove estimator/Offboard failsafes, let one detection enlarge the flight
-  boundary, count a gate only from elapsed distance, or claim real-flight success
+  boundary, count a task only from elapsed distance, or claim real-flight success
   from unit tests/simulation.
 
 ## Success Criteria
 
-1. A deterministic four-gate scenario containing rectangle and circle gates,
-   lateral/vertical offsets, and at least one heading change of 60 degrees or more
-   completes and lands.
-2. Four distinct IDs are retired exactly once; duplicate and previously completed
-   detections never increment the completed count.
+1. A deterministic qualification scenario with at least three randomized obs1/
+   obs2 obstacles, lateral/vertical offsets, and a heading change of 60 degrees or
+   more completes and lands in the designated zone under 300 seconds.
+2. Distinct IDs are retired exactly once; duplicate and previously completed
+   detections never increment the completed count, except obs3's explicitly
+   modeled paired-opening subphases.
 3. Simultaneously visible gates do not cause target hopping after acquisition.
 4. Crossing follows the active gate plane/normal, not the takeoff heading.
 5. A stable target may extend only the dynamic local corridor; the vehicle never
-   exceeds the configured global radius, altitude, or per-leg limit.
+   exits the configured 10 m by 10 m arena polygon, altitude ceiling, or per-leg
+   limit.
 6. Target loss produces bounded search and reacquisition; timeout produces a
    controlled landing with an explicit reason.
 7. Existing single-gate and two-gate regression tests and bag replays still pass.
-8. Final hardware acceptance is five consecutive four-gate completions with full
-   bags, no collision, no operator takeover, no severe VIO reset, and automatic
-   terminal shutdown after landing.
+8. obs3 and obs5 have independent task-proof tests and staged flight evidence;
+   obs4 has simulator, restraint, entry-gate, abort, and recovery evidence before
+   free flight.
+9. Final hardware acceptance is five consecutive full configured-course
+   completions with full bags, no collision, no operator takeover, no severe VIO
+   reset, designated-zone landing, and automatic terminal shutdown.
 
 ## Open Questions Requiring Venue Confirmation
 
-1. Maximum start-to-farthest-gate radius and maximum altitude.
-2. Maximum expected turn angle and whether a next gate can be behind the aircraft.
-3. Minimum/maximum gate spacing and whether multiple valid gates can be visible at
-   the same time.
-4. Whether course order is purely spatial or marked by color/number not currently
-   available to the depth-only detector.
-5. Exact gate shapes/opening sizes and the official rule for proving a crossing.
+1. Supplementary obstacle dimensions, colors, and the safe operational altitude
+   below the official 4 m ceiling.
+2. The committee-published task order and how it is communicated before a run.
+3. Minimum/maximum obstacle spacing and whether multiple current/future tasks can
+   be visible at the same time.
+4. Required obs4 somersault direction, minimum clearance, judging tolerance, and
+   whether a safer trajectory variant is accepted.
+5. Arena-frame calibration procedure and exact takeoff/landing-zone dimensions.
