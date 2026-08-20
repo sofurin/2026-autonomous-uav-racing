@@ -1506,4 +1506,74 @@ TEST(MissionController, QualificationTaskSequenceFiltersAndAdvancesGateShape)
   EXPECT_EQ(mission.expected_gate_shape(), GateShape::Circle);
   EXPECT_EQ(mission.target_epoch(), 1U);
 }
+
+TEST(MissionController, QualificationGateUsesPerLegHeadingForCrossing)
+{
+  MissionConfig config{};
+  config.allow_mission_start = true;
+  config.allow_arming_command = true;
+  config.warmup_duration_s = 0.0;
+  config.enable_gate_alignment = true;
+  config.enable_gate_crossing = true;
+  config.gate_search_hold_mode = true;
+  config.preflight_stable_s = 0.0;
+  config.alignment_hold_s = 0.0;
+  config.enable_per_gate_heading = true;
+  config.max_gate_heading_step_rad = 1.0;
+  config.task_sequence = {GateShape::Rectangle};
+  MissionController mission{config};
+  auto telemetry = valid_telemetry();
+
+  advance_gate_search_to_takeoff(mission, telemetry);
+  telemetry.z = -1.0;
+  telemetry.gate_guidance_valid = true;
+  telemetry.gate_guidance_age_s = 0.0;
+  telemetry.gate_shape = GateShape::Rectangle;
+  telemetry.gate_forward_distance_m = 1.0;
+  telemetry.gate_horizontal_error_m = 1.0;
+  auto alignment = mission.update(0.4, telemetry);
+
+  ASSERT_EQ(mission.state(), MissionState::GateAlign);
+  EXPECT_NEAR(alignment.target_yaw, std::acos(-1.0) / 4.0, 1e-6);
+
+  telemetry.heading = std::acos(-1.0) / 4.0;
+  telemetry.gate_horizontal_error_m = 0.0;
+  telemetry.gate_forward_distance_m = 0.5;
+  telemetry.gate_centered = true;
+  mission.update(0.5, telemetry);
+  const auto crossing = mission.update(0.6, telemetry);
+
+  ASSERT_EQ(mission.state(), MissionState::GateCross);
+  EXPECT_NEAR(crossing.target_yaw, std::acos(-1.0) / 4.0, 1e-6);
+  EXPECT_NEAR(crossing.target_x, crossing.target_y, 1e-6);
+  EXPECT_GT(crossing.target_x, 0.0);
+}
+
+TEST(MissionController, GateSearchYawSweepIsBoundedAndConfigurable)
+{
+  MissionConfig config{};
+  config.allow_mission_start = true;
+  config.allow_arming_command = true;
+  config.warmup_duration_s = 0.0;
+  config.enable_gate_alignment = true;
+  config.enable_gate_crossing = true;
+  config.gate_search_hold_mode = true;
+  config.preflight_stable_s = 0.0;
+  config.gate_search_timeout_s = 20.0;
+  config.gate_search_yaw_amplitude_rad = 1.0;
+  config.gate_search_yaw_rate_rad_s = 0.5;
+  MissionController mission{config};
+  auto telemetry = valid_telemetry();
+
+  advance_gate_search_to_takeoff(mission, telemetry);
+  telemetry.z = -1.0;
+  mission.update(0.4, telemetry);
+  ASSERT_EQ(mission.state(), MissionState::GateSearchHold);
+
+  const auto peak = mission.update(0.4 + std::acos(-1.0), telemetry);
+  const auto opposite = mission.update(0.4 + 3.0 * std::acos(-1.0), telemetry);
+
+  EXPECT_NEAR(peak.target_yaw, 1.0, 1e-6);
+  EXPECT_NEAR(opposite.target_yaw, -1.0, 1e-6);
+}
 }  // namespace

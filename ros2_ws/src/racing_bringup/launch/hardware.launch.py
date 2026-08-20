@@ -80,6 +80,14 @@ def generate_launch_description():
         "gate_search_min_altitude_m"
     )
     gate_search_timeout_s = LaunchConfiguration("gate_search_timeout_s")
+    gate_search_yaw_amplitude_rad = LaunchConfiguration(
+        "gate_search_yaw_amplitude_rad"
+    )
+    gate_search_yaw_rate_rad_s = LaunchConfiguration(
+        "gate_search_yaw_rate_rad_s"
+    )
+    enable_per_gate_heading = LaunchConfiguration("enable_per_gate_heading")
+    max_gate_heading_step_rad = LaunchConfiguration("max_gate_heading_step_rad")
     gate_approach_standoff_m = LaunchConfiguration("gate_approach_standoff_m")
     initial_alignment_guidance_dropout_grace_s = LaunchConfiguration(
         "initial_alignment_guidance_dropout_grace_s"
@@ -177,6 +185,10 @@ def generate_launch_description():
             "gate_search_hold_mode": gate_search_hold_mode,
             "gate_search_min_altitude_m": gate_search_min_altitude_m,
             "gate_search_timeout_s": gate_search_timeout_s,
+            "gate_search_yaw_amplitude_rad": gate_search_yaw_amplitude_rad,
+            "gate_search_yaw_rate_rad_s": gate_search_yaw_rate_rad_s,
+            "enable_per_gate_heading": enable_per_gate_heading,
+            "max_gate_heading_step_rad": max_gate_heading_step_rad,
             "gate_approach_standoff_m": gate_approach_standoff_m,
             "initial_alignment_guidance_dropout_grace_s": (
                 initial_alignment_guidance_dropout_grace_s
@@ -242,6 +254,17 @@ def generate_launch_description():
                 "gate_search_min_altitude_m", default_value="0.30"
             ),
             DeclareLaunchArgument("gate_search_timeout_s", default_value="8.0"),
+            DeclareLaunchArgument(
+                "gate_search_yaw_amplitude_rad",
+                default_value="1.5707963267948966",
+            ),
+            DeclareLaunchArgument(
+                "gate_search_yaw_rate_rad_s", default_value="0.35"
+            ),
+            DeclareLaunchArgument("enable_per_gate_heading", default_value="false"),
+            DeclareLaunchArgument(
+                "max_gate_heading_step_rad", default_value="0.35"
+            ),
             DeclareLaunchArgument(
                 "gate_approach_standoff_m", default_value="1.0"
             ),

@@ -64,7 +64,11 @@ struct MissionConfig
   double inter_gate_settle_s{0.5};
   double gate_search_min_altitude_m{0.30};
   double gate_search_timeout_s{8.0};
+  double gate_search_yaw_amplitude_rad{1.5707963267948966};
+  double gate_search_yaw_rate_rad_s{0.35};
   double gate_guidance_timeout_s{0.5};
+  bool enable_per_gate_heading{false};
+  double max_gate_heading_step_rad{0.35};
   double initial_alignment_guidance_dropout_grace_s{0.0};
   double post_approach_guidance_dropout_grace_s{0.5};
   double alignment_gain{0.7};
@@ -150,6 +154,8 @@ private:
   bool gate_cross_is_ready(const Telemetry & telemetry) const;
   void update_gate_cross_visual_target(const Telemetry & telemetry);
   void update_gate_approach_visual_target(const Telemetry & telemetry);
+  void update_active_gate_heading(const Telemetry & telemetry);
+  void update_search_heading(double now_s);
   bool flight_boundary_exceeded(const Telemetry & telemetry) const;
   bool gate_guidance_is_fresh(const Telemetry & telemetry) const;
   std::size_t effective_gate_count() const;
@@ -175,6 +181,9 @@ private:
   double home_y_{0.0};
   double home_z_{0.0};
   double home_heading_{0.0};
+  double active_gate_heading_{0.0};
+  double search_center_heading_{0.0};
+  double search_heading_{0.0};
   bool preflight_stability_started_{false};
   double preflight_stable_since_s_{0.0};
   double preflight_anchor_x_{0.0};

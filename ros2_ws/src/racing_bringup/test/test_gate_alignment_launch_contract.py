@@ -47,7 +47,26 @@ class GateAlignmentLaunchContractTest(unittest.TestCase):
         self.assertIn('"forward_distance_m": "0.0"', source)
         self.assertIn('"gate_search_hold_mode": "true"', source)
         self.assertIn('"gate_search_min_altitude_m": "0.30"', source)
-        self.assertIn('"gate_search_timeout_s": "8.0"', source)
+        self.assertIn(
+            'DeclareLaunchArgument("gate_search_timeout_s", default_value="24.0")',
+            source,
+        )
+        self.assertIn('"gate_search_timeout_s": gate_search_timeout_s', source)
+        self.assertIn(
+            'DeclareLaunchArgument("enable_per_gate_heading", default_value="true")',
+            source,
+        )
+        self.assertIn('"enable_per_gate_heading": enable_per_gate_heading', source)
+        self.assertIn(
+            '"gate_search_yaw_amplitude_rad": gate_search_yaw_amplitude_rad',
+            source,
+        )
+        self.assertIn(
+            '"gate_search_yaw_rate_rad_s": gate_search_yaw_rate_rad_s', source
+        )
+        self.assertIn(
+            '"max_gate_heading_step_rad": max_gate_heading_step_rad', source
+        )
         self.assertIn('"takeoff_altitude_m": "1.5"', source)
         self.assertIn('"gate_approach_standoff_m": "1.3"', source)
         self.assertIn(
@@ -101,6 +120,19 @@ class GateAlignmentLaunchContractTest(unittest.TestCase):
         )
         self.assertIn(
             '"gate_search_timeout_s": gate_search_timeout_s', source
+        )
+        self.assertIn(
+            '"enable_per_gate_heading": enable_per_gate_heading', source
+        )
+        self.assertIn(
+            '"gate_search_yaw_amplitude_rad": gate_search_yaw_amplitude_rad',
+            source,
+        )
+        self.assertIn(
+            '"gate_search_yaw_rate_rad_s": gate_search_yaw_rate_rad_s', source
+        )
+        self.assertIn(
+            '"max_gate_heading_step_rad": max_gate_heading_step_rad', source
         )
         self.assertIn(
             '"gate_approach_standoff_m": gate_approach_standoff_m', source

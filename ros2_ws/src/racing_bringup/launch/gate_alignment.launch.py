@@ -113,6 +113,15 @@ def generate_launch_description():
     enable_circle_detection = LaunchConfiguration("enable_circle_detection")
     gate_count = LaunchConfiguration("gate_count")
     task_sequence = LaunchConfiguration("task_sequence")
+    gate_search_timeout_s = LaunchConfiguration("gate_search_timeout_s")
+    enable_per_gate_heading = LaunchConfiguration("enable_per_gate_heading")
+    gate_search_yaw_amplitude_rad = LaunchConfiguration(
+        "gate_search_yaw_amplitude_rad"
+    )
+    gate_search_yaw_rate_rad_s = LaunchConfiguration(
+        "gate_search_yaw_rate_rad_s"
+    )
+    max_gate_heading_step_rad = LaunchConfiguration("max_gate_heading_step_rad")
     expected_circle_opening_diameter_m = LaunchConfiguration(
         "expected_circle_opening_diameter_m"
     )
@@ -151,6 +160,17 @@ def generate_launch_description():
             DeclareLaunchArgument("enable_gate_crossing", default_value="true"),
             DeclareLaunchArgument("gate_count", default_value="1"),
             DeclareLaunchArgument("task_sequence", default_value=""),
+            DeclareLaunchArgument("gate_search_timeout_s", default_value="24.0"),
+            DeclareLaunchArgument("enable_per_gate_heading", default_value="true"),
+            DeclareLaunchArgument(
+                "gate_search_yaw_amplitude_rad", default_value="1.57"
+            ),
+            DeclareLaunchArgument(
+                "gate_search_yaw_rate_rad_s", default_value="0.35"
+            ),
+            DeclareLaunchArgument(
+                "max_gate_heading_step_rad", default_value="0.35"
+            ),
             DeclareLaunchArgument(
                 "enable_circle_detection", default_value="false"
             ),
@@ -199,7 +219,11 @@ def generate_launch_description():
                     "inter_gate_settle_s": "0.5",
                     "gate_search_hold_mode": "true",
                     "gate_search_min_altitude_m": "0.30",
-                    "gate_search_timeout_s": "8.0",
+                    "gate_search_timeout_s": gate_search_timeout_s,
+                    "gate_search_yaw_amplitude_rad": gate_search_yaw_amplitude_rad,
+                    "gate_search_yaw_rate_rad_s": gate_search_yaw_rate_rad_s,
+                    "enable_per_gate_heading": enable_per_gate_heading,
+                    "max_gate_heading_step_rad": max_gate_heading_step_rad,
                     "gate_approach_standoff_m": "1.3",
                     "initial_alignment_guidance_dropout_grace_s": "1.5",
                     "post_approach_guidance_dropout_grace_s": "1.0",

@@ -24,7 +24,13 @@ offboard_mission:
     gate_search_hold_mode: false
     gate_search_min_altitude_m: 0.30
     gate_search_timeout_s: 8.0
+    gate_search_yaw_amplitude_rad: 1.5707963267948966
+    gate_search_yaw_rate_rad_s: 0.35
     gate_guidance_timeout_s: 0.5
+    # Preserve the flight-proven straight single-gate behavior unless a course
+    # profile explicitly opts into re-estimating the heading for every gate.
+    enable_per_gate_heading: false
+    max_gate_heading_step_rad: 0.35
     alignment_gain: 0.7
     # Detect and align from farther away, then stop about 1 m in front of the
     # gate for a second alignment check before committing to the crossing.

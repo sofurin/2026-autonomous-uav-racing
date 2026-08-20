@@ -61,7 +61,14 @@ public:
     config.gate_search_min_altitude_m = declare_parameter(
       "gate_search_min_altitude_m", 0.30);
     config.gate_search_timeout_s = declare_parameter("gate_search_timeout_s", 8.0);
+    config.gate_search_yaw_amplitude_rad = declare_parameter(
+      "gate_search_yaw_amplitude_rad", 1.5707963267948966);
+    config.gate_search_yaw_rate_rad_s = declare_parameter(
+      "gate_search_yaw_rate_rad_s", 0.35);
     config.gate_guidance_timeout_s = declare_parameter("gate_guidance_timeout_s", 0.5);
+    config.enable_per_gate_heading = declare_parameter("enable_per_gate_heading", false);
+    config.max_gate_heading_step_rad = declare_parameter(
+      "max_gate_heading_step_rad", 0.35);
     config.initial_alignment_guidance_dropout_grace_s = declare_parameter(
       "initial_alignment_guidance_dropout_grace_s", 0.0);
     config.post_approach_guidance_dropout_grace_s = declare_parameter(
