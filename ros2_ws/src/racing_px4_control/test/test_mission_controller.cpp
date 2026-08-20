@@ -10,7 +10,9 @@ using racing_px4_control::MissionConfig;
 using racing_px4_control::MissionController;
 using racing_px4_control::MissionState;
 using racing_px4_control::GateShape;
+using racing_px4_control::ArenaVertex;
 using racing_px4_control::parse_gate_task_sequence;
+using racing_px4_control::parse_arena_polygon;
 using racing_px4_control::Telemetry;
 
 Telemetry valid_telemetry()
@@ -85,6 +87,24 @@ TEST(MissionController, ParsesQualificationTaskSequenceAliases)
   EXPECT_EQ(sequence[2], GateShape::Rectangle);
   EXPECT_EQ(sequence[3], GateShape::Circle);
   EXPECT_THROW(parse_gate_task_sequence("obs3"), std::invalid_argument);
+
+  const auto polygon = parse_arena_polygon(
+    std::vector<double>{-1.0, -2.0, 3.0, -2.0, 3.0, 2.0});
+  ASSERT_EQ(polygon.size(), 3U);
+  EXPECT_DOUBLE_EQ(polygon[1].forward_m, 3.0);
+  EXPECT_DOUBLE_EQ(polygon[1].right_m, -2.0);
+  EXPECT_THROW(
+    parse_arena_polygon(std::vector<double>{0.0, 0.0, 1.0, 1.0}),
+    std::invalid_argument);
+  EXPECT_THROW(
+    parse_arena_polygon(std::vector<double>{0.0, 0.0, 1.0, 0.0, 1.0}),
+    std::invalid_argument);
+  EXPECT_EQ(parse_arena_polygon(std::string{"[]"}).size(), 0U);
+  EXPECT_EQ(
+    parse_arena_polygon(std::string{"[-1,-2, 3,-2, 3,2]"}).size(), 3U);
+  EXPECT_THROW(
+    parse_arena_polygon(std::string{"[0,0, invalid,0, 1,1]"}),
+    std::invalid_argument);
 }
 
 TEST(MissionController, ManualArmingCanBeRequiredForHardwareFlight)
@@ -1519,7 +1539,7 @@ TEST(MissionController, QualificationGateUsesPerLegHeadingForCrossing)
   config.preflight_stable_s = 0.0;
   config.alignment_hold_s = 0.0;
   config.enable_per_gate_heading = true;
-  config.max_gate_heading_step_rad = 1.0;
+  config.max_gate_heading_step_rad = 1.2;
   config.task_sequence = {GateShape::Rectangle};
   MissionController mission{config};
   auto telemetry = valid_telemetry();
@@ -1530,13 +1550,13 @@ TEST(MissionController, QualificationGateUsesPerLegHeadingForCrossing)
   telemetry.gate_guidance_age_s = 0.0;
   telemetry.gate_shape = GateShape::Rectangle;
   telemetry.gate_forward_distance_m = 1.0;
-  telemetry.gate_horizontal_error_m = 1.0;
+  telemetry.gate_horizontal_error_m = std::sqrt(3.0);
   auto alignment = mission.update(0.4, telemetry);
 
   ASSERT_EQ(mission.state(), MissionState::GateAlign);
-  EXPECT_NEAR(alignment.target_yaw, std::acos(-1.0) / 4.0, 1e-6);
+  EXPECT_NEAR(alignment.target_yaw, std::acos(-1.0) / 3.0, 1e-6);
 
-  telemetry.heading = std::acos(-1.0) / 4.0;
+  telemetry.heading = std::acos(-1.0) / 3.0;
   telemetry.gate_horizontal_error_m = 0.0;
   telemetry.gate_forward_distance_m = 0.5;
   telemetry.gate_centered = true;
@@ -1544,8 +1564,8 @@ TEST(MissionController, QualificationGateUsesPerLegHeadingForCrossing)
   const auto crossing = mission.update(0.6, telemetry);
 
   ASSERT_EQ(mission.state(), MissionState::GateCross);
-  EXPECT_NEAR(crossing.target_yaw, std::acos(-1.0) / 4.0, 1e-6);
-  EXPECT_NEAR(crossing.target_x, crossing.target_y, 1e-6);
+  EXPECT_NEAR(crossing.target_yaw, std::acos(-1.0) / 3.0, 1e-6);
+  EXPECT_NEAR(crossing.target_y, std::sqrt(3.0) * crossing.target_x, 1e-6);
   EXPECT_GT(crossing.target_x, 0.0);
 }
 
@@ -1575,5 +1595,93 @@ TEST(MissionController, GateSearchYawSweepIsBoundedAndConfigurable)
 
   EXPECT_NEAR(peak.target_yaw, 1.0, 1e-6);
   EXPECT_NEAR(opposite.target_yaw, -1.0, 1e-6);
+}
+
+TEST(MissionController, ConfiguredArenaPolygonReplacesRadialBoundary)
+{
+  MissionConfig config{};
+  config.allow_mission_start = true;
+  config.allow_arming_command = true;
+  config.warmup_duration_s = 0.0;
+  config.max_horizontal_distance_m = 0.5;
+  config.arena_polygon = {
+    ArenaVertex{-1.0, -1.0}, ArenaVertex{1.0, -1.0},
+    ArenaVertex{1.0, 1.0}, ArenaVertex{-1.0, 1.0}};
+  MissionController mission{config};
+  auto telemetry = valid_telemetry();
+
+  ASSERT_TRUE(mission.start(0.0));
+  mission.update(0.0, telemetry);
+  mission.update(0.1, telemetry);
+  telemetry.offboard = true;
+  mission.update(0.2, telemetry);
+  telemetry.armed = true;
+  telemetry.landed = false;
+  mission.update(0.3, telemetry);
+
+  telemetry.x = 0.75;
+  mission.update(0.4, telemetry);
+  EXPECT_NE(mission.state(), MissionState::AbortLanding);
+
+  telemetry.x = 1.01;
+  const auto output = mission.update(0.5, telemetry);
+  EXPECT_EQ(mission.state(), MissionState::AbortLanding);
+  EXPECT_TRUE(output.request_land);
+}
+
+TEST(MissionController, RejectsArenaThatExcludesHomeOrLandingTarget)
+{
+  MissionConfig excludes_home{};
+  excludes_home.arena_polygon = {
+    ArenaVertex{1.0, 1.0}, ArenaVertex{2.0, 1.0},
+    ArenaVertex{2.0, 2.0}, ArenaVertex{1.0, 2.0}};
+  EXPECT_THROW(MissionController{excludes_home}, std::invalid_argument);
+
+  MissionConfig excludes_landing{};
+  excludes_landing.arena_polygon = {
+    ArenaVertex{-1.0, -1.0}, ArenaVertex{1.0, -1.0},
+    ArenaVertex{1.0, 1.0}, ArenaVertex{-1.0, 1.0}};
+  excludes_landing.use_landing_target = true;
+  excludes_landing.landing_forward_offset_m = 1.5;
+  EXPECT_THROW(MissionController{excludes_landing}, std::invalid_argument);
+}
+
+TEST(MissionController, QualificationReturnsToConfiguredLandingTarget)
+{
+  MissionConfig config{};
+  config.allow_mission_start = true;
+  config.allow_arming_command = true;
+  config.warmup_duration_s = 0.0;
+  config.hover_duration_s = 0.0;
+  config.enable_gate_alignment = true;
+  config.enable_gate_crossing = true;
+  config.preflight_stable_s = 0.0;
+  config.alignment_hold_s = 0.0;
+  config.use_landing_target = true;
+  config.landing_forward_offset_m = 0.5;
+  config.landing_right_offset_m = 0.25;
+  MissionController mission{config};
+  auto telemetry = valid_telemetry();
+
+  advance_gate_alignment_to_align(mission, telemetry);
+  telemetry.gate_guidance_valid = true;
+  telemetry.gate_guidance_age_s = 0.0;
+  telemetry.gate_forward_distance_m = 0.5;
+  telemetry.gate_centered = true;
+  mission.update(0.6, telemetry);
+  mission.update(0.7, telemetry);
+  telemetry.x = 1.0;
+  const auto returning = mission.update(0.8, telemetry);
+
+  ASSERT_EQ(mission.state(), MissionState::Return);
+  EXPECT_NEAR(returning.target_x, 0.5, 1e-6);
+  EXPECT_NEAR(returning.target_y, 0.25, 1e-6);
+
+  telemetry.x = 0.5;
+  telemetry.y = 0.25;
+  const auto descending = mission.update(0.9, telemetry);
+  EXPECT_EQ(mission.state(), MissionState::SoftDescent);
+  EXPECT_NEAR(descending.target_x, 0.5, 1e-6);
+  EXPECT_NEAR(descending.target_y, 0.25, 1e-6);
 }
 }  // namespace

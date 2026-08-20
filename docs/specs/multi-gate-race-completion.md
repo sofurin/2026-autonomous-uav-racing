@@ -166,20 +166,20 @@ Publish and record:
 
 ## Qualification Implementation Tasks
 
-- [ ] Task 1: Add a configurable obs1/obs2 task sequence and perception target-
+- [x] Task 1: Add a configurable obs1/obs2 task sequence and perception target-
   release protocol.
   - Acceptance: only candidates matching the current task shape can lock; crossing
     advances exactly once and releases the old perception lock.
   - Verify: perception unit tests, mission-controller unit tests, launch-contract
     tests, and package builds.
   - Files: perception tracker/node/tests and mission node/controller/tests.
-- [ ] Task 2: Replace home-heading-only crossing with per-leg heading and bounded
+- [x] Task 2: Replace home-heading-only crossing with per-leg heading and bounded
   yaw search.
   - Acceptance: a synthetic course with at least one 60-degree turn reacquires,
     aligns, crosses, and advances without target hopping.
   - Verify: deterministic mission-controller state and yaw-slew tests.
   - Files: mission controller header/source/tests and ROS wrapper parameters.
-- [ ] Task 3: Add the official rectangular arena geofence and configured landing
+- [x] Task 3: Add a configurable arena geofence and configured landing
   zone while retaining safe legacy defaults.
   - Acceptance: targets cannot expand beyond the explicitly configured arena or
     altitude limit; final completion flies to and lands at the configured zone.
@@ -217,10 +217,19 @@ while the competition interface adds a task sequence and arena profile:
 
 ```bash
 ros2 launch racing_bringup gate_alignment.launch.py \
-  gate_count:=4 enable_circle_detection:=true \
-  task_sequence:='[obs1,obs2,obs1,obs2]' \
-  venue_profile:=<classroom-or-competition-yaml>
+  enable_circle_detection:=true \
+  task_sequence:=obs1,obs2 \
+  arena_polygon_forward_right_m:="$ARENA_POLYGON" \
+  landing_forward_offset_m:="$LANDING_FORWARD_M" \
+  landing_right_offset_m:="$LANDING_RIGHT_M"
 ```
+
+`ARENA_POLYGON` is a measured list of forward/right coordinate pairs relative
+to the takeoff heading, for example a four-corner classroom boundary. It is
+deliberately supplied at launch time rather than embedded in code. An empty
+value retains the legacy radial boundary. The task sequence may contain only
+the obs1/obs2 obstacles currently available in the classroom; complete-course
+acceptance still uses at least three randomized tasks in simulation.
 
 ## Project Structure
 

@@ -5,6 +5,7 @@ from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
+from launch_ros.parameter_descriptions import ParameterValue
 
 
 def generate_launch_description():
@@ -54,6 +55,16 @@ def generate_launch_description():
             DeclareLaunchArgument("max_altitude_m", default_value="2.0"),
             DeclareLaunchArgument(
                 "max_horizontal_distance_m", default_value="3.0"
+            ),
+            DeclareLaunchArgument(
+                "arena_polygon_forward_right_m", default_value="[]"
+            ),
+            DeclareLaunchArgument("use_landing_target", default_value="false"),
+            DeclareLaunchArgument(
+                "landing_forward_offset_m", default_value="0.0"
+            ),
+            DeclareLaunchArgument(
+                "landing_right_offset_m", default_value="0.0"
             ),
             DeclareLaunchArgument(
                 "max_alignment_horizontal_step_m", default_value="0.25"
@@ -147,6 +158,19 @@ def generate_launch_description():
                         ),
                         "max_horizontal_distance_m": LaunchConfiguration(
                             "max_horizontal_distance_m"
+                        ),
+                        "arena_polygon_forward_right_m": ParameterValue(
+                            LaunchConfiguration("arena_polygon_forward_right_m"),
+                            value_type=str,
+                        ),
+                        "use_landing_target": LaunchConfiguration(
+                            "use_landing_target"
+                        ),
+                        "landing_forward_offset_m": LaunchConfiguration(
+                            "landing_forward_offset_m"
+                        ),
+                        "landing_right_offset_m": LaunchConfiguration(
+                            "landing_right_offset_m"
                         ),
                         "max_alignment_horizontal_step_m": LaunchConfiguration(
                             "max_alignment_horizontal_step_m"

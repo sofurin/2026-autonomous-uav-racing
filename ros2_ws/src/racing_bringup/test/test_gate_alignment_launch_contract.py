@@ -102,8 +102,21 @@ class GateAlignmentLaunchContractTest(unittest.TestCase):
         self.assertIn('"phase_timeout_s": "30.0"', source)
         self.assertIn('"max_alignment_horizontal_step_m": "0.60"', source)
         self.assertIn('"max_alignment_vertical_step_m": "0.60"', source)
-        self.assertIn('"max_altitude_m": "1.9"', source)
-        self.assertIn('"max_horizontal_distance_m": "4.2"', source)
+        self.assertIn('"max_altitude_m": max_altitude_m', source)
+        self.assertIn(
+            '"max_horizontal_distance_m": max_horizontal_distance_m', source
+        )
+        self.assertIn(
+            '"arena_polygon_forward_right_m": arena_polygon_forward_right_m',
+            source,
+        )
+        self.assertIn('"use_landing_target": use_landing_target', source)
+        self.assertIn(
+            '"landing_forward_offset_m": landing_forward_offset_m', source
+        )
+        self.assertIn(
+            '"landing_right_offset_m": landing_right_offset_m', source
+        )
         self.assertIn("crosses the configured", source)
         self.assertIn("gate count, then lands", source)
 
@@ -163,6 +176,30 @@ class GateAlignmentLaunchContractTest(unittest.TestCase):
             '"max_alignment_vertical_step_m": '
             "max_alignment_vertical_step_m",
             source,
+        )
+        self.assertIn(
+            '"arena_polygon_forward_right_m": arena_polygon_forward_right_m',
+            source,
+        )
+        self.assertIn('"use_landing_target": use_landing_target', source)
+        self.assertIn(
+            '"landing_forward_offset_m": landing_forward_offset_m', source
+        )
+        self.assertIn(
+            '"landing_right_offset_m": landing_right_offset_m', source
+        )
+
+        controller_launch = (
+            SRC_DIR
+            / "racing_px4_control"
+            / "launch"
+            / "offboard_mission.launch.py"
+        ).read_text(encoding="utf-8")
+        self.assertRegex(
+            controller_launch,
+            r'"arena_polygon_forward_right_m": ParameterValue\(\s*'
+            r'LaunchConfiguration\("arena_polygon_forward_right_m"\),\s*'
+            r'value_type=str',
         )
 
     def test_gate_crossing_uses_stable_centered_entry_and_bounded_visual_servo(

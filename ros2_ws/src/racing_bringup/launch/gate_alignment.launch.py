@@ -122,6 +122,14 @@ def generate_launch_description():
         "gate_search_yaw_rate_rad_s"
     )
     max_gate_heading_step_rad = LaunchConfiguration("max_gate_heading_step_rad")
+    max_altitude_m = LaunchConfiguration("max_altitude_m")
+    max_horizontal_distance_m = LaunchConfiguration("max_horizontal_distance_m")
+    arena_polygon_forward_right_m = LaunchConfiguration(
+        "arena_polygon_forward_right_m"
+    )
+    use_landing_target = LaunchConfiguration("use_landing_target")
+    landing_forward_offset_m = LaunchConfiguration("landing_forward_offset_m")
+    landing_right_offset_m = LaunchConfiguration("landing_right_offset_m")
     expected_circle_opening_diameter_m = LaunchConfiguration(
         "expected_circle_opening_diameter_m"
     )
@@ -170,6 +178,20 @@ def generate_launch_description():
             ),
             DeclareLaunchArgument(
                 "max_gate_heading_step_rad", default_value="0.35"
+            ),
+            DeclareLaunchArgument("max_altitude_m", default_value="1.9"),
+            DeclareLaunchArgument(
+                "max_horizontal_distance_m", default_value="4.2"
+            ),
+            DeclareLaunchArgument(
+                "arena_polygon_forward_right_m", default_value="[]"
+            ),
+            DeclareLaunchArgument("use_landing_target", default_value="true"),
+            DeclareLaunchArgument(
+                "landing_forward_offset_m", default_value="0.0"
+            ),
+            DeclareLaunchArgument(
+                "landing_right_offset_m", default_value="0.0"
             ),
             DeclareLaunchArgument(
                 "enable_circle_detection", default_value="false"
@@ -230,12 +252,16 @@ def generate_launch_description():
                     # Flight 010808 saw the second circle continuously but its
                     # center required about 0.21 m climb from a 1.55 m hold.
                     # Keep the course below 1.9 m while allowing that correction.
-                    "max_altitude_m": "1.9",
+                    "max_altitude_m": max_altitude_m,
                     # Flight 020341 selected a 3.846 m home-relative target for
                     # the second crossing, but the former 2.5 m course boundary
                     # aborted at 2.508 m before the circle plane.  Retain a
                     # bounded 0.35 m margin beyond the measured target.
-                    "max_horizontal_distance_m": "4.2",
+                    "max_horizontal_distance_m": max_horizontal_distance_m,
+                    "arena_polygon_forward_right_m": arena_polygon_forward_right_m,
+                    "use_landing_target": use_landing_target,
+                    "landing_forward_offset_m": landing_forward_offset_m,
+                    "landing_right_offset_m": landing_right_offset_m,
                     # Re-anchor after every crossing and follow the next gate's
                     # measured offset instead of assuming collinear gates.
                     "max_alignment_horizontal_step_m": "0.60",

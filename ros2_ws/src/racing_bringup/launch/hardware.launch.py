@@ -99,6 +99,12 @@ def generate_launch_description():
     max_horizontal_distance_m = LaunchConfiguration(
         "max_horizontal_distance_m"
     )
+    arena_polygon_forward_right_m = LaunchConfiguration(
+        "arena_polygon_forward_right_m"
+    )
+    use_landing_target = LaunchConfiguration("use_landing_target")
+    landing_forward_offset_m = LaunchConfiguration("landing_forward_offset_m")
+    landing_right_offset_m = LaunchConfiguration("landing_right_offset_m")
     max_alignment_horizontal_step_m = LaunchConfiguration(
         "max_alignment_horizontal_step_m"
     )
@@ -198,6 +204,10 @@ def generate_launch_description():
             ),
             "max_altitude_m": max_altitude_m,
             "max_horizontal_distance_m": max_horizontal_distance_m,
+            "arena_polygon_forward_right_m": arena_polygon_forward_right_m,
+            "use_landing_target": use_landing_target,
+            "landing_forward_offset_m": landing_forward_offset_m,
+            "landing_right_offset_m": landing_right_offset_m,
             "max_alignment_horizontal_step_m": (
                 max_alignment_horizontal_step_m
             ),
@@ -279,6 +289,16 @@ def generate_launch_description():
             DeclareLaunchArgument("max_altitude_m", default_value="2.0"),
             DeclareLaunchArgument(
                 "max_horizontal_distance_m", default_value="3.0"
+            ),
+            DeclareLaunchArgument(
+                "arena_polygon_forward_right_m", default_value="[]"
+            ),
+            DeclareLaunchArgument("use_landing_target", default_value="false"),
+            DeclareLaunchArgument(
+                "landing_forward_offset_m", default_value="0.0"
+            ),
+            DeclareLaunchArgument(
+                "landing_right_offset_m", default_value="0.0"
             ),
             DeclareLaunchArgument(
                 "max_alignment_horizontal_step_m", default_value="0.25"

@@ -47,6 +47,8 @@ public:
     config.max_altitude_m = declare_parameter("max_altitude_m", 2.0);
     config.max_horizontal_distance_m =
       declare_parameter("max_horizontal_distance_m", 3.0);
+    config.arena_polygon = parse_arena_polygon(
+      declare_parameter("arena_polygon_forward_right_m", std::string{}));
     config.enable_gate_alignment = declare_parameter("enable_gate_alignment", false);
     config.enable_gate_crossing = declare_parameter("enable_gate_crossing", false);
     config.gate_search_hold_mode = declare_parameter("gate_search_hold_mode", false);
@@ -98,6 +100,11 @@ public:
     config.alignment_hold_s = declare_parameter("alignment_hold_s", 2.0);
     config.planned_descent_rate_m_s = declare_parameter("planned_descent_rate_m_s", 0.15);
     config.land_handoff_height_m = declare_parameter("land_handoff_height_m", 0.10);
+    config.use_landing_target = declare_parameter("use_landing_target", false);
+    config.landing_forward_offset_m = declare_parameter(
+      "landing_forward_offset_m", 0.0);
+    config.landing_right_offset_m = declare_parameter(
+      "landing_right_offset_m", 0.0);
     auto_start_ = declare_parameter("auto_start", false);
     command_retry_s_ = declare_parameter("command_retry_s", 1.0);
     health_timeout_s_ = declare_parameter("health_timeout_s", 1.5);

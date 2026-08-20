@@ -31,6 +31,27 @@ double wrapped_angle(const double angle)
   return std::atan2(std::sin(angle), std::cos(angle));
 }
 
+bool point_is_inside_polygon(
+  const double forward_m, const double right_m,
+  const std::vector<ArenaVertex> & polygon)
+{
+  bool inside = false;
+  for (std::size_t i = 0, j = polygon.size() - 1; i < polygon.size(); j = i++) {
+    const auto & a = polygon[i];
+    const auto & b = polygon[j];
+    const bool crosses = (a.right_m > right_m) != (b.right_m > right_m);
+    if (crosses) {
+      const double edge_forward =
+        (b.forward_m - a.forward_m) * (right_m - a.right_m) /
+        (b.right_m - a.right_m) + a.forward_m;
+      if (forward_m < edge_forward) {
+        inside = !inside;
+      }
+    }
+  }
+  return inside;
+}
+
 }  // namespace
 
 GateShape gate_shape_from_string(const std::string & value)
@@ -76,9 +97,65 @@ std::vector<GateShape> parse_gate_task_sequence(const std::string & value)
   return sequence;
 }
 
+std::vector<ArenaVertex> parse_arena_polygon(const std::vector<double> & coordinates)
+{
+  if (coordinates.empty()) {
+    return {};
+  }
+  if (coordinates.size() < 6 || coordinates.size() % 2 != 0) {
+    throw std::invalid_argument(
+            "arena_polygon_forward_right_m must contain at least three forward/right pairs");
+  }
+  std::vector<ArenaVertex> polygon;
+  polygon.reserve(coordinates.size() / 2);
+  for (std::size_t i = 0; i < coordinates.size(); i += 2) {
+    if (!std::isfinite(coordinates[i]) || !std::isfinite(coordinates[i + 1])) {
+      throw std::invalid_argument("arena polygon coordinates must be finite");
+    }
+    polygon.push_back(ArenaVertex{coordinates[i], coordinates[i + 1]});
+  }
+  return polygon;
+}
+
+std::vector<ArenaVertex> parse_arena_polygon(const std::string & coordinates)
+{
+  std::string normalized = coordinates;
+  for (char & character : normalized) {
+    if (character == '[' || character == ']' || character == ',') {
+      character = ' ';
+    }
+  }
+  std::istringstream stream{normalized};
+  std::vector<double> values;
+  double value = 0.0;
+  while (stream >> value) {
+    values.push_back(value);
+  }
+  stream >> std::ws;
+  if (!stream.eof()) {
+    throw std::invalid_argument("arena polygon contains a non-numeric coordinate");
+  }
+  return parse_arena_polygon(values);
+}
+
 MissionController::MissionController(MissionConfig config)
 : config_(std::move(config))
 {
+  if (!config_.arena_polygon.empty() && config_.arena_polygon.size() < 3) {
+    throw std::invalid_argument("arena polygon must contain at least three vertices");
+  }
+  if (config_.arena_polygon.size() >= 3 &&
+    !point_is_inside_polygon(0.0, 0.0, config_.arena_polygon))
+  {
+    throw std::invalid_argument("arena polygon must contain the takeoff origin");
+  }
+  if (config_.use_landing_target && config_.arena_polygon.size() >= 3 &&
+    !point_is_inside_polygon(
+      config_.landing_forward_offset_m, config_.landing_right_offset_m,
+      config_.arena_polygon))
+  {
+    throw std::invalid_argument("landing target must be inside the arena polygon");
+  }
 }
 
 bool MissionController::start(const double now_s)
@@ -383,13 +460,17 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
           search_heading_ = search_center_heading_;
           transition(MissionState::GateSearchHold, now_s);
         } else {
-          soft_descent_x_ = gate_cross_target_x_;
-          soft_descent_y_ = gate_cross_target_y_;
-          soft_descent_start_z_ = gate_cross_target_z_;
-          soft_descent_target_z_ = soft_descent_start_z_;
-          soft_descent_handoff_z_ =
-            home_z_ - std::max(0.0, config_.land_handoff_height_m);
-          transition(MissionState::SoftDescent, now_s);
+          if (config_.use_landing_target) {
+            transition(MissionState::Return, now_s);
+          } else {
+            soft_descent_x_ = gate_cross_target_x_;
+            soft_descent_y_ = gate_cross_target_y_;
+            soft_descent_start_z_ = gate_cross_target_z_;
+            soft_descent_target_z_ = soft_descent_start_z_;
+            soft_descent_handoff_z_ =
+              home_z_ - std::max(0.0, config_.land_handoff_height_m);
+            transition(MissionState::SoftDescent, now_s);
+          }
         }
       }
       break;
@@ -415,8 +496,21 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
       }
       break;
     case MissionState::Return:
-      if (target_reached(telemetry, home_x_, home_y_, home_z_ - config_.takeoff_altitude_m)) {
-        transition(MissionState::Landing, now_s);
+      if (target_reached(
+          telemetry, landing_target_x(), landing_target_y(),
+          home_z_ - config_.takeoff_altitude_m))
+      {
+        if (config_.use_landing_target) {
+          soft_descent_x_ = landing_target_x();
+          soft_descent_y_ = landing_target_y();
+          soft_descent_start_z_ = telemetry.z;
+          soft_descent_target_z_ = soft_descent_start_z_;
+          soft_descent_handoff_z_ =
+            home_z_ - std::max(0.0, config_.land_handoff_height_m);
+          transition(MissionState::SoftDescent, now_s);
+        } else {
+          transition(MissionState::Landing, now_s);
+        }
       }
       break;
     case MissionState::Landing:
@@ -655,9 +749,34 @@ bool MissionController::flight_boundary_exceeded(const Telemetry & telemetry) co
   const double dx = telemetry.x - home_x_;
   const double dy = telemetry.y - home_y_;
   const double horizontal_distance = std::hypot(dx, dy);
+  const double forward_m = dx * std::cos(home_heading_) + dy * std::sin(home_heading_);
+  const double right_m = -dx * std::sin(home_heading_) + dy * std::cos(home_heading_);
+  const bool horizontal_boundary_exceeded = config_.arena_polygon.size() >= 3 ?
+    !point_is_inside_polygon(forward_m, right_m, config_.arena_polygon) :
+    horizontal_distance > config_.max_horizontal_distance_m;
   const double altitude = home_z_ - telemetry.z;
-  return horizontal_distance > config_.max_horizontal_distance_m ||
+  return horizontal_boundary_exceeded ||
          altitude > config_.max_altitude_m || altitude < -0.5;
+}
+
+double MissionController::landing_target_x() const
+{
+  if (!config_.use_landing_target) {
+    return home_x_;
+  }
+  return home_x_ +
+         config_.landing_forward_offset_m * std::cos(home_heading_) -
+         config_.landing_right_offset_m * std::sin(home_heading_);
+}
+
+double MissionController::landing_target_y() const
+{
+  if (!config_.use_landing_target) {
+    return home_y_;
+  }
+  return home_y_ +
+         config_.landing_forward_offset_m * std::sin(home_heading_) +
+         config_.landing_right_offset_m * std::cos(home_heading_);
 }
 
 bool MissionController::gate_guidance_is_fresh(const Telemetry & telemetry) const
@@ -784,6 +903,8 @@ MissionOutput MissionController::output_for_state() const
     case MissionState::Hover:
     case MissionState::Return:
       output.publish_setpoint = true;
+      output.target_x = landing_target_x();
+      output.target_y = landing_target_y();
       output.target_z = flight_z;
       break;
     case MissionState::GateSearchHold:

@@ -18,6 +18,9 @@ offboard_mission:
     target_tolerance_m: 0.25
     max_altitude_m: 2.0
     max_horizontal_distance_m: 3.0
+    # Empty keeps the legacy circular boundary.  A course profile can provide
+    # [forward_1, right_1, ...] vertices relative to the takeoff heading.
+    arena_polygon_forward_right_m: ""
     # Gate crossing is a separate opt-in so hover/square missions are unchanged.
     enable_gate_alignment: false
     enable_gate_crossing: false
@@ -64,6 +67,9 @@ offboard_mission:
     # then hand over to PX4 LAND close to the floor.
     planned_descent_rate_m_s: 0.15
     land_handoff_height_m: 0.10
+    use_landing_target: false
+    landing_forward_offset_m: 0.0
+    landing_right_offset_m: 0.0
     gate_guidance_topic: /perception/square_gate/guidance_error
     gate_guidance_valid_topic: /perception/square_gate/guidance_valid
     gate_centered_topic: /perception/square_gate/centered

@@ -40,6 +40,15 @@ enum class MissionState
   Aborted,
 };
 
+struct ArenaVertex
+{
+  double forward_m{0.0};
+  double right_m{0.0};
+};
+
+std::vector<ArenaVertex> parse_arena_polygon(const std::vector<double> & coordinates);
+std::vector<ArenaVertex> parse_arena_polygon(const std::string & coordinates);
+
 struct MissionConfig
 {
   bool allow_mission_start{false};
@@ -56,6 +65,7 @@ struct MissionConfig
   double target_tolerance_m{0.25};
   double max_altitude_m{2.0};
   double max_horizontal_distance_m{3.0};
+  std::vector<ArenaVertex> arena_polygon{};
   bool enable_gate_crossing{false};
   bool enable_gate_alignment{false};
   bool gate_search_hold_mode{false};
@@ -87,6 +97,9 @@ struct MissionConfig
   double alignment_hold_s{2.0};
   double planned_descent_rate_m_s{0.15};
   double land_handoff_height_m{0.10};
+  bool use_landing_target{false};
+  double landing_forward_offset_m{0.0};
+  double landing_right_offset_m{0.0};
 };
 
 struct Telemetry
@@ -157,6 +170,8 @@ private:
   void update_active_gate_heading(const Telemetry & telemetry);
   void update_search_heading(double now_s);
   bool flight_boundary_exceeded(const Telemetry & telemetry) const;
+  double landing_target_x() const;
+  double landing_target_y() const;
   bool gate_guidance_is_fresh(const Telemetry & telemetry) const;
   std::size_t effective_gate_count() const;
   bool phase_timed_out(double now_s) const;
