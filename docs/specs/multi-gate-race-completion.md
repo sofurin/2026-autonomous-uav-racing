@@ -115,9 +115,11 @@ obstacle was selected, completed, rejected, or lost.
 - Replace the launch-file-only `4.2 m` radial assumption with an arena-frame
   polygon geofence, calibrated arena yaw/origin, `max_leg_length_m`, a hard
   `max_altitude_m`, and `dynamic_corridor_margin_m`.
-- The default rules profile is a 10 m by 10 m rectangle with a 4 m ceiling. Flight
-  margins reduce, never enlarge, those official limits. A start-centered circle
-  is not an adequate arena boundary.
+- The official competition profile is a 10 m by 10 m rectangle with a 4 m
+  ceiling, but these values are never compiled into control logic or used as the
+  classroom default. Every run loads an explicit venue profile. Flight margins
+  reduce, never enlarge, that profile. A start-centered circle is not an adequate
+  arena boundary for the competition profile.
 - The active local corridor is the union of a safety bubble around the current
   vehicle hold point and a bounded corridor to the confirmed target plane.
 - A detected object cannot expand the corridor until it is stable, passable, and
@@ -151,6 +153,17 @@ Publish and record:
 4. **Time optimization:** only after completion reliability; target a total time
    below 60 seconds without weakening clearance, estimator, or geofence gates.
 
+### Classroom and simulation profiles
+
+- `classroom`: explicit measured length, width, ceiling, takeoff pose, landing
+  pose, and safety margins; supports one or more available obs1/obs2 obstacles.
+- `qualification_sim`: official-size or scaled synthetic course with at least
+  three obs1/obs2 tasks, randomized placement, and designated landing.
+- `competition`: venue-measured arena transform and dimensions, official task
+  sequence, and supplementary obstacle parameters.
+- A one/two-obstacle classroom run validates only the exercised capabilities. It
+  is not evidence of complete qualification-course success.
+
 ## Qualification Implementation Tasks
 
 - [ ] Task 1: Add a configurable obs1/obs2 task sequence and perception target-
@@ -168,8 +181,8 @@ Publish and record:
   - Files: mission controller header/source/tests and ROS wrapper parameters.
 - [ ] Task 3: Add the official rectangular arena geofence and configured landing
   zone while retaining safe legacy defaults.
-  - Acceptance: targets cannot expand beyond the 10 m by 10 m arena or altitude
-    limit; final completion flies to and lands at the configured zone.
+  - Acceptance: targets cannot expand beyond the explicitly configured arena or
+    altitude limit; final completion flies to and lands at the configured zone.
   - Verify: boundary/landing unit tests and launch-contract tests.
   - Files: mission controller header/source/tests and bringup launch/config tests.
 - [ ] Task 4: Publish and record task decisions and PX4 relocalization metrics.
@@ -206,7 +219,7 @@ while the competition interface adds a task sequence and arena profile:
 ros2 launch racing_bringup gate_alignment.launch.py \
   gate_count:=4 enable_circle_detection:=true \
   task_sequence:='[obs1,obs2,obs1,obs2]' \
-  arena_width_m:=10.0 arena_length_m:=10.0 max_altitude_m:=<safe-below-4m>
+  venue_profile:=<classroom-or-competition-yaml>
 ```
 
 ## Project Structure
@@ -273,7 +286,7 @@ inputs at module boundaries.
 3. Simultaneously visible gates do not cause target hopping after acquisition.
 4. Crossing follows the active gate plane/normal, not the takeoff heading.
 5. A stable target may extend only the dynamic local corridor; the vehicle never
-   exits the configured 10 m by 10 m arena polygon, altitude ceiling, or per-leg
+   exits the active venue profile's arena polygon, altitude ceiling, or per-leg
    limit.
 6. Target loss produces bounded search and reacquisition; timeout produces a
    controlled landing with an explicit reason.
