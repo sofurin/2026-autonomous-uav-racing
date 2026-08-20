@@ -196,6 +196,9 @@ Publish and record:
   - Verify: full repository tests, ROS build/test, retained replay report, and
     simulated mission report.
   - Files: test/replay tooling and acceptance documentation only.
+  - Status: local regression, metric-bag inspection, and seeded five-gate
+    synthetic completion pass. Historical NUC bag replay remains pending because
+    the recorded NUC address was unreachable on 2026-08-21.
 
 ## Commands
 

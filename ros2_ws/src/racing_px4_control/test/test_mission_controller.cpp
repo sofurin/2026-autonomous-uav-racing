@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <cmath>
+#include <random>
 
 #include "racing_px4_control/mission_controller.hpp"
 
@@ -1711,5 +1712,95 @@ TEST(MissionController, QualificationReturnsToConfiguredLandingTarget)
   EXPECT_EQ(mission.state(), MissionState::SoftDescent);
   EXPECT_NEAR(descending.target_x, 0.5, 1e-6);
   EXPECT_NEAR(descending.target_y, 0.25, 1e-6);
+}
+
+TEST(MissionController, SeededRandomizedQualificationCompletesAndLands)
+{
+  MissionConfig config{};
+  config.allow_mission_start = true;
+  config.allow_arming_command = true;
+  config.warmup_duration_s = 0.0;
+  config.enable_gate_alignment = true;
+  config.enable_gate_crossing = true;
+  config.gate_search_hold_mode = true;
+  config.preflight_stable_s = 0.0;
+  config.alignment_hold_s = 0.0;
+  config.inter_gate_settle_s = 0.0;
+  config.enable_per_gate_heading = true;
+  config.max_gate_heading_step_rad = 0.8;
+  config.task_sequence = {
+    GateShape::Rectangle, GateShape::Circle, GateShape::Rectangle,
+    GateShape::Circle, GateShape::Rectangle};
+  config.use_landing_target = true;
+  config.planned_descent_rate_m_s = 2.0;
+  config.arena_polygon = {
+    ArenaVertex{-5.0, -5.0}, ArenaVertex{5.0, -5.0},
+    ArenaVertex{5.0, 5.0}, ArenaVertex{-5.0, 5.0}};
+  MissionController mission{config};
+  auto telemetry = valid_telemetry();
+  advance_gate_search_to_takeoff(mission, telemetry);
+  telemetry.z = -1.0;
+
+  std::mt19937 generator{2026U};
+  std::uniform_real_distribution<double> turn_distribution{-0.65, 0.65};
+  double now_s = 0.4;
+  double heading = 0.0;
+  for (std::size_t gate = 0; gate < config.task_sequence.size(); ++gate) {
+    const double turn = turn_distribution(generator);
+    const double desired_heading = heading + turn;
+    telemetry.heading = heading;
+    telemetry.gate_shape = config.task_sequence[gate];
+    telemetry.gate_guidance_valid = true;
+    telemetry.gate_guidance_age_s = 0.0;
+    telemetry.gate_forward_distance_m = 0.5;
+    telemetry.gate_horizontal_error_m = 0.5 * std::tan(turn);
+    telemetry.gate_vertical_error_m = 0.0;
+    telemetry.gate_centered = false;
+
+    const auto aligning = mission.update(now_s, telemetry);
+    now_s += 0.1;
+    ASSERT_EQ(mission.state(), MissionState::GateAlign);
+    EXPECT_NEAR(aligning.target_yaw, desired_heading, 1e-6);
+
+    heading = desired_heading;
+    telemetry.heading = heading;
+    telemetry.gate_horizontal_error_m = 0.0;
+    telemetry.gate_centered = true;
+    mission.update(now_s, telemetry);
+    now_s += 0.1;
+    const auto crossing = mission.update(now_s, telemetry);
+    now_s += 0.1;
+    ASSERT_EQ(mission.state(), MissionState::GateCross);
+
+    telemetry.x = crossing.target_x;
+    telemetry.y = crossing.target_y;
+    telemetry.z = crossing.target_z;
+    const auto after_crossing = mission.update(now_s, telemetry);
+    now_s += 0.1;
+    EXPECT_EQ(mission.target_epoch(), gate + 1U);
+    if (gate + 1U < config.task_sequence.size()) {
+      EXPECT_EQ(mission.state(), MissionState::GateSearchHold);
+    } else {
+      EXPECT_EQ(mission.state(), MissionState::Return);
+      EXPECT_NEAR(after_crossing.target_x, 0.0, 1e-6);
+      EXPECT_NEAR(after_crossing.target_y, 0.0, 1e-6);
+    }
+  }
+
+  telemetry.x = 0.0;
+  telemetry.y = 0.0;
+  mission.update(now_s, telemetry);
+  now_s += 1.0;
+  ASSERT_EQ(mission.state(), MissionState::SoftDescent);
+  telemetry.z = -config.land_handoff_height_m;
+  mission.update(now_s, telemetry);
+  now_s += 0.1;
+  ASSERT_EQ(mission.state(), MissionState::Landing);
+  telemetry.landed = true;
+  telemetry.armed = false;
+  mission.update(now_s, telemetry);
+
+  EXPECT_EQ(mission.state(), MissionState::Complete);
+  EXPECT_LT(now_s, 300.0);
 }
 }  // namespace
