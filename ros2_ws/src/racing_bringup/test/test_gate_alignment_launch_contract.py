@@ -124,6 +124,11 @@ class GateAlignmentLaunchContractTest(unittest.TestCase):
         self.assertIn('"max_alignment_horizontal_step_m": "0.60"', source)
         self.assertIn('"max_alignment_vertical_step_m": "0.60"', source)
         self.assertIn('"max_altitude_m": max_altitude_m', source)
+        self.assertRegex(
+            source,
+            r'DeclareLaunchArgument\(\s*"max_horizontal_distance_m",\s*'
+            r'default_value="0\.0"',
+        )
         self.assertIn(
             '"max_horizontal_distance_m": max_horizontal_distance_m', source
         )

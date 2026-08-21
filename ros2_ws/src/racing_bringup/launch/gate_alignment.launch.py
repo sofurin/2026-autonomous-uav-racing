@@ -196,7 +196,7 @@ def generate_launch_description():
             ),
             DeclareLaunchArgument("max_altitude_m", default_value="1.9"),
             DeclareLaunchArgument(
-                "max_horizontal_distance_m", default_value="4.2"
+                "max_horizontal_distance_m", default_value="0.0"
             ),
             DeclareLaunchArgument(
                 "arena_polygon_forward_right_m", default_value="[]"
@@ -271,10 +271,9 @@ def generate_launch_description():
                     # center required about 0.21 m climb from a 1.55 m hold.
                     # Keep the course below 1.9 m while allowing that correction.
                     "max_altitude_m": max_altitude_m,
-                    # Flight 020341 selected a 3.846 m home-relative target for
-                    # the second crossing, but the former 2.5 m course boundary
-                    # aborted at 2.508 m before the circle plane.  Retain a
-                    # bounded 0.35 m margin beyond the measured target.
+                    # A non-positive value disables the legacy radial boundary.
+                    # A measured arena polygon, when supplied, still takes
+                    # precedence and altitude limits always remain active.
                     "max_horizontal_distance_m": max_horizontal_distance_m,
                     "arena_polygon_forward_right_m": arena_polygon_forward_right_m,
                     "use_landing_target": use_landing_target,

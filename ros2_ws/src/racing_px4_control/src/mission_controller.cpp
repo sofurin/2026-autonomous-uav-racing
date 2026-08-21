@@ -820,6 +820,7 @@ bool MissionController::flight_boundary_exceeded(const Telemetry & telemetry) co
   const double right_m = -dx * std::sin(home_heading_) + dy * std::cos(home_heading_);
   const bool horizontal_boundary_exceeded = config_.arena_polygon.size() >= 3 ?
     !point_is_inside_polygon(forward_m, right_m, config_.arena_polygon) :
+    config_.max_horizontal_distance_m > 0.0 &&
     horizontal_distance > config_.max_horizontal_distance_m;
   const double altitude = home_z_ - telemetry.z;
   return horizontal_boundary_exceeded ||
