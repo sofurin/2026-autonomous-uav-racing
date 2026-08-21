@@ -260,6 +260,7 @@ def generate_launch_description():
                     "gate_search_timeout_s": gate_search_timeout_s,
                     "gate_search_full_rotation": gate_search_full_rotation,
                     "completed_gate_exclusion_radius_m": completed_gate_exclusion_radius_m,
+                    "active_gate_lock_radius_m": "0.8",
                     "gate_search_yaw_amplitude_rad": gate_search_yaw_amplitude_rad,
                     "gate_search_yaw_rate_rad_s": gate_search_yaw_rate_rad_s,
                     "enable_per_gate_heading": enable_per_gate_heading,
@@ -267,6 +268,7 @@ def generate_launch_description():
                     "gate_approach_standoff_m": "1.3",
                     "initial_alignment_guidance_dropout_grace_s": "1.5",
                     "post_approach_guidance_dropout_grace_s": "1.0",
+                    "alignment_centered_dropout_grace_s": "0.2",
                     # Flight 010808 saw the second circle continuously but its
                     # center required about 0.21 m climb from a 1.55 m hold.
                     # Keep the course below 1.9 m while allowing that correction.

@@ -68,6 +68,7 @@ class GateAlignmentLaunchContractTest(unittest.TestCase):
             '"completed_gate_exclusion_radius_m": completed_gate_exclusion_radius_m',
             source,
         )
+        self.assertIn('"active_gate_lock_radius_m": "0.8"', source)
         self.assertIn(
             'DeclareLaunchArgument("enable_per_gate_heading", default_value="true")',
             source,
@@ -90,6 +91,9 @@ class GateAlignmentLaunchContractTest(unittest.TestCase):
         )
         self.assertIn(
             '"post_approach_guidance_dropout_grace_s": "1.0"', source
+        )
+        self.assertIn(
+            '"alignment_centered_dropout_grace_s": "0.2"', source
         )
         self.assertIn(
             'DeclareLaunchArgument("gate_count", default_value="1")', source
@@ -168,6 +172,14 @@ class GateAlignmentLaunchContractTest(unittest.TestCase):
             source,
         )
         self.assertIn(
+            'DeclareLaunchArgument(\n'
+            '                "active_gate_lock_radius_m", default_value="0.8"',
+            source,
+        )
+        self.assertIn(
+            '"active_gate_lock_radius_m": active_gate_lock_radius_m', source
+        )
+        self.assertIn(
             '"enable_per_gate_heading": enable_per_gate_heading', source
         )
         self.assertIn(
@@ -192,6 +204,16 @@ class GateAlignmentLaunchContractTest(unittest.TestCase):
             source,
             r'"post_approach_guidance_dropout_grace_s":\s+'
             r'\(?\s*post_approach_guidance_dropout_grace_s',
+        )
+        self.assertIn(
+            'DeclareLaunchArgument(\n'
+            '                "alignment_centered_dropout_grace_s", default_value="0.2"',
+            source,
+        )
+        self.assertRegex(
+            source,
+            r'"alignment_centered_dropout_grace_s":\s+'
+            r'\(?\s*alignment_centered_dropout_grace_s',
         )
         self.assertIn('"gate_count": gate_count', source)
         self.assertIn(
@@ -228,6 +250,14 @@ class GateAlignmentLaunchContractTest(unittest.TestCase):
             / "launch"
             / "offboard_mission.launch.py"
         ).read_text(encoding="utf-8")
+        self.assertIn(
+            '"alignment_centered_dropout_grace_s": LaunchConfiguration(',
+            controller_launch,
+        )
+        self.assertIn(
+            '"active_gate_lock_radius_m": LaunchConfiguration(',
+            controller_launch,
+        )
         self.assertRegex(
             controller_launch,
             r'"arena_polygon_forward_right_m": ParameterValue\(\s*'

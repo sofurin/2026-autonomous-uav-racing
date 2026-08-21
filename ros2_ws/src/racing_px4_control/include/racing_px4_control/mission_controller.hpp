@@ -108,6 +108,7 @@ struct MissionConfig
   double gate_search_yaw_rate_rad_s{0.35};
   double gate_guidance_timeout_s{0.5};
   double completed_gate_exclusion_radius_m{0.0};
+  double active_gate_lock_radius_m{0.8};
   bool enable_per_gate_heading{false};
   double max_gate_heading_step_rad{0.35};
   double initial_alignment_guidance_dropout_grace_s{0.0};
@@ -126,6 +127,7 @@ struct MissionConfig
   double max_alignment_horizontal_step_m{0.25};
   double max_alignment_vertical_step_m{0.35};
   double alignment_hold_s{2.0};
+  double alignment_centered_dropout_grace_s{0.2};
   double planned_descent_rate_m_s{0.15};
   double land_handoff_height_m{0.10};
   bool use_landing_target{false};
@@ -204,7 +206,10 @@ private:
   bool flight_boundary_exceeded(const Telemetry & telemetry) const;
   double landing_target_x() const;
   double landing_target_y() const;
-  bool gate_guidance_is_fresh(const Telemetry & telemetry) const;
+  bool gate_guidance_is_fresh(const Telemetry & telemetry);
+  bool guidance_world_center(
+    const Telemetry & telemetry, GateWorldCenter & center) const;
+  bool guidance_matches_active_gate(const Telemetry & telemetry) const;
   bool guidance_matches_completed_gate(const Telemetry & telemetry) const;
   std::size_t effective_gate_count() const;
   bool phase_timed_out(double now_s) const;
@@ -254,12 +259,16 @@ private:
   double gate_cross_start_y_{0.0};
   double gate_cross_distance_m_{0.0};
   GateWorldCenter active_gate_center_{};
+  GateWorldCenter active_gate_lock_center_{};
+  bool active_gate_lock_valid_{false};
   std::vector<GateWorldCenter> completed_gate_centers_{};
   double alignment_target_y_{0.0};
   double alignment_target_z_{0.0};
   bool alignment_centered_{false};
+  bool alignment_centered_dropout_active_{false};
   bool post_approach_alignment_{false};
   double alignment_centered_since_s_{0.0};
+  double alignment_centered_dropout_since_s_{0.0};
   std::size_t completed_gate_count_{0};
   double inter_gate_ready_s_{0.0};
   double gate_search_hold_x_{0.0};

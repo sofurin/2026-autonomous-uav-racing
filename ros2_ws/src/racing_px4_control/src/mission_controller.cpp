@@ -218,8 +218,10 @@ bool MissionController::start(const double now_s)
   reason_.clear();
   home_captured_ = false;
   alignment_centered_ = false;
+  alignment_centered_dropout_active_ = false;
   post_approach_alignment_ = false;
   completed_gate_count_ = 0;
+  active_gate_lock_valid_ = false;
   completed_gate_centers_.clear();
   inter_gate_ready_s_ = 0.0;
   gate_cross_start_x_ = 0.0;
@@ -366,6 +368,7 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
           alignment_target_y_ = alignment_anchor_y_;
           alignment_target_z_ = alignment_anchor_z_;
           alignment_centered_ = false;
+          alignment_centered_dropout_active_ = false;
           transition(MissionState::GateAlign, now_s);
         } else {
           transition(MissionState::Forward, now_s);
@@ -401,6 +404,18 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
         const bool centered_for_phase = telemetry.gate_centered &&
           (!config_.enable_gate_crossing || gate_cross_is_ready(telemetry));
         if (centered_for_phase) {
+          if (alignment_centered_dropout_active_) {
+            const double centered_dropout_duration_s =
+              now_s - alignment_centered_dropout_since_s_;
+            if (centered_dropout_duration_s <=
+              std::max(0.0, config_.alignment_centered_dropout_grace_s))
+            {
+              alignment_centered_since_s_ += centered_dropout_duration_s;
+            } else {
+              alignment_centered_ = false;
+            }
+            alignment_centered_dropout_active_ = false;
+          }
           if (!alignment_centered_) {
             alignment_centered_ = true;
             alignment_centered_since_s_ = now_s;
@@ -457,7 +472,25 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
             }
           }
         } else {
-          alignment_centered_ = false;
+          const double centered_dropout_grace_s =
+            std::max(0.0, config_.alignment_centered_dropout_grace_s);
+          const bool safe_centered_dropout = config_.enable_gate_crossing &&
+            alignment_centered_ && centered_dropout_grace_s > 0.0 &&
+            gate_cross_is_ready(telemetry);
+          if (safe_centered_dropout) {
+            if (!alignment_centered_dropout_active_) {
+              alignment_centered_dropout_active_ = true;
+              alignment_centered_dropout_since_s_ = now_s;
+            } else if (
+              now_s - alignment_centered_dropout_since_s_ > centered_dropout_grace_s)
+            {
+              alignment_centered_ = false;
+              alignment_centered_dropout_active_ = false;
+            }
+          } else {
+            alignment_centered_ = false;
+            alignment_centered_dropout_active_ = false;
+          }
         }
       } else {
         const double configured_dropout_grace_s = post_approach_alignment_ ?
@@ -474,6 +507,7 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
           telemetry.gate_guidance_age_s > dropout_grace_s;
         if (dropout_expired) {
           alignment_centered_ = false;
+          alignment_centered_dropout_active_ = false;
         }
       }
       break;
@@ -513,7 +547,9 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
           gate_search_hold_z_ = gate_cross_target_z_;
           inter_gate_ready_s_ = now_s + std::max(0.0, config_.inter_gate_settle_s);
           alignment_centered_ = false;
+          alignment_centered_dropout_active_ = false;
           post_approach_alignment_ = false;
+          active_gate_lock_valid_ = false;
           search_center_heading_ = active_gate_heading_;
           search_heading_ = search_center_heading_;
           transition(MissionState::GateSearchHold, now_s);
@@ -847,41 +883,78 @@ double MissionController::landing_target_y() const
          config_.landing_right_offset_m * std::cos(home_heading_);
 }
 
-bool MissionController::gate_guidance_is_fresh(const Telemetry & telemetry) const
+bool MissionController::gate_guidance_is_fresh(const Telemetry & telemetry)
 {
   const GateShape expected_shape = expected_gate_shape();
   const bool shape_matches = expected_shape == GateShape::Unknown ||
     telemetry.gate_shape == expected_shape;
-  return shape_matches && !guidance_matches_completed_gate(telemetry) &&
-         telemetry.gate_guidance_valid &&
-         telemetry.gate_guidance_age_s >= 0.0 &&
-         telemetry.gate_guidance_age_s <= config_.gate_guidance_timeout_s &&
-         std::isfinite(telemetry.gate_horizontal_error_m) &&
-         std::isfinite(telemetry.gate_vertical_error_m) &&
-         std::isfinite(telemetry.gate_forward_distance_m) &&
-         telemetry.gate_forward_distance_m >= 0.0;
+  const bool basic_guidance_is_fresh = shape_matches &&
+    telemetry.gate_guidance_valid && telemetry.gate_guidance_age_s >= 0.0 &&
+    telemetry.gate_guidance_age_s <= config_.gate_guidance_timeout_s &&
+    std::isfinite(telemetry.gate_horizontal_error_m) &&
+    std::isfinite(telemetry.gate_vertical_error_m) &&
+    std::isfinite(telemetry.gate_forward_distance_m) &&
+    telemetry.gate_forward_distance_m >= 0.0;
+  if (!basic_guidance_is_fresh || guidance_matches_completed_gate(telemetry)) {
+    return false;
+  }
+  if (!active_gate_lock_valid_ && config_.active_gate_lock_radius_m > 0.0) {
+    active_gate_lock_valid_ = guidance_world_center(
+      telemetry, active_gate_lock_center_);
+    if (!active_gate_lock_valid_) {
+      return false;
+    }
+  }
+  return guidance_matches_active_gate(telemetry);
 }
 
-bool MissionController::guidance_matches_completed_gate(const Telemetry & telemetry) const
+bool MissionController::guidance_world_center(
+  const Telemetry & telemetry, GateWorldCenter & center) const
 {
-  const double exclusion_radius = config_.completed_gate_exclusion_radius_m;
-  if (exclusion_radius <= 0.0 || completed_gate_centers_.empty() ||
+  if (!std::isfinite(telemetry.x) || !std::isfinite(telemetry.y) ||
     !std::isfinite(telemetry.heading) ||
     !std::isfinite(telemetry.gate_forward_distance_m) ||
     !std::isfinite(telemetry.gate_horizontal_error_m))
   {
     return false;
   }
-  const double candidate_x = telemetry.x +
+  center.x_m = telemetry.x +
     telemetry.gate_forward_distance_m * std::cos(telemetry.heading) -
     telemetry.gate_horizontal_error_m * std::sin(telemetry.heading);
-  const double candidate_y = telemetry.y +
+  center.y_m = telemetry.y +
     telemetry.gate_forward_distance_m * std::sin(telemetry.heading) +
     telemetry.gate_horizontal_error_m * std::cos(telemetry.heading);
+  return std::isfinite(center.x_m) && std::isfinite(center.y_m);
+}
+
+bool MissionController::guidance_matches_active_gate(const Telemetry & telemetry) const
+{
+  const double lock_radius = config_.active_gate_lock_radius_m;
+  if (!active_gate_lock_valid_ || lock_radius <= 0.0) {
+    return true;
+  }
+  GateWorldCenter candidate{};
+  return guidance_world_center(telemetry, candidate) &&
+         std::hypot(
+           candidate.x_m - active_gate_lock_center_.x_m,
+           candidate.y_m - active_gate_lock_center_.y_m) <= lock_radius;
+}
+
+bool MissionController::guidance_matches_completed_gate(const Telemetry & telemetry) const
+{
+  const double exclusion_radius = config_.completed_gate_exclusion_radius_m;
+  if (exclusion_radius <= 0.0 || completed_gate_centers_.empty())
+  {
+    return false;
+  }
+  GateWorldCenter candidate{};
+  if (!guidance_world_center(telemetry, candidate)) {
+    return false;
+  }
   return std::any_of(
     completed_gate_centers_.begin(), completed_gate_centers_.end(),
-    [candidate_x, candidate_y, exclusion_radius](const GateWorldCenter & center) {
-      return std::hypot(candidate_x - center.x_m, candidate_y - center.y_m) <=
+    [candidate, exclusion_radius](const GateWorldCenter & center) {
+      return std::hypot(candidate.x_m - center.x_m, candidate.y_m - center.y_m) <=
              exclusion_radius;
     });
 }
@@ -939,6 +1012,10 @@ bool MissionController::gate_preflight_drift_is_stable(const Telemetry & telemet
 void MissionController::begin_gate_alignment(
   const Telemetry & telemetry, const double now_s, const bool post_approach)
 {
+  if (!post_approach) {
+    active_gate_lock_valid_ = guidance_world_center(
+      telemetry, active_gate_lock_center_);
+  }
   update_active_gate_heading(telemetry);
   alignment_anchor_x_ = telemetry.x;
   alignment_anchor_y_ = telemetry.y;
@@ -947,6 +1024,7 @@ void MissionController::begin_gate_alignment(
   alignment_target_y_ = alignment_anchor_y_;
   alignment_target_z_ = alignment_anchor_z_;
   alignment_centered_ = false;
+  alignment_centered_dropout_active_ = false;
   post_approach_alignment_ = post_approach;
   transition(MissionState::GateAlign, now_s);
 }

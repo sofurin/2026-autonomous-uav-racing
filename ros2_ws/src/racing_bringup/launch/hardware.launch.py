@@ -84,6 +84,7 @@ def generate_launch_description():
     completed_gate_exclusion_radius_m = LaunchConfiguration(
         "completed_gate_exclusion_radius_m"
     )
+    active_gate_lock_radius_m = LaunchConfiguration("active_gate_lock_radius_m")
     gate_search_yaw_amplitude_rad = LaunchConfiguration(
         "gate_search_yaw_amplitude_rad"
     )
@@ -98,6 +99,9 @@ def generate_launch_description():
     )
     post_approach_guidance_dropout_grace_s = LaunchConfiguration(
         "post_approach_guidance_dropout_grace_s"
+    )
+    alignment_centered_dropout_grace_s = LaunchConfiguration(
+        "alignment_centered_dropout_grace_s"
     )
     max_altitude_m = LaunchConfiguration("max_altitude_m")
     max_horizontal_distance_m = LaunchConfiguration(
@@ -197,6 +201,7 @@ def generate_launch_description():
             "gate_search_timeout_s": gate_search_timeout_s,
             "gate_search_full_rotation": gate_search_full_rotation,
             "completed_gate_exclusion_radius_m": completed_gate_exclusion_radius_m,
+            "active_gate_lock_radius_m": active_gate_lock_radius_m,
             "gate_search_yaw_amplitude_rad": gate_search_yaw_amplitude_rad,
             "gate_search_yaw_rate_rad_s": gate_search_yaw_rate_rad_s,
             "enable_per_gate_heading": enable_per_gate_heading,
@@ -207,6 +212,9 @@ def generate_launch_description():
             ),
             "post_approach_guidance_dropout_grace_s": (
                 post_approach_guidance_dropout_grace_s
+            ),
+            "alignment_centered_dropout_grace_s": (
+                alignment_centered_dropout_grace_s
             ),
             "max_altitude_m": max_altitude_m,
             "max_horizontal_distance_m": max_horizontal_distance_m,
@@ -277,6 +285,9 @@ def generate_launch_description():
                 "completed_gate_exclusion_radius_m", default_value="0.0"
             ),
             DeclareLaunchArgument(
+                "active_gate_lock_radius_m", default_value="0.8"
+            ),
+            DeclareLaunchArgument(
                 "gate_search_yaw_amplitude_rad",
                 default_value="1.5707963267948966",
             ),
@@ -297,6 +308,9 @@ def generate_launch_description():
             DeclareLaunchArgument(
                 "post_approach_guidance_dropout_grace_s",
                 default_value="0.5",
+            ),
+            DeclareLaunchArgument(
+                "alignment_centered_dropout_grace_s", default_value="0.2"
             ),
             DeclareLaunchArgument("max_altitude_m", default_value="2.0"),
             DeclareLaunchArgument(

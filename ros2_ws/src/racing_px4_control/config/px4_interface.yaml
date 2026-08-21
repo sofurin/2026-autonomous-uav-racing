@@ -53,6 +53,9 @@ offboard_mission:
     # before the phase timeout. Require 1.5 s while retaining the full
     # geometric safety window.
     alignment_hold_s: 1.5
+    # Ignore one 10 Hz centered-boundary flicker only while the measured
+    # alignment error and vehicle speed remain inside crossing limits.
+    alignment_centered_dropout_grace_s: 0.2
     # The last flight measured the gate plane at 1.51-1.61 m. Continue 0.50 m
     # beyond that plane, with a hard cap on the commanded crossing distance.
     gate_cross_clearance_m: 0.50
@@ -67,6 +70,9 @@ offboard_mission:
     # Keep visual corrections while approaching, then freeze the final centerline
     # before the frame grows beyond the D435 field of view.
     gate_cross_visual_servo_min_distance_m: 0.65
+    # Reconstruct the selected gate in the VIO world frame and reject guidance
+    # that jumps to another obstacle while the current target is active.
+    active_gate_lock_radius_m: 0.8
     # Proven landing profile: hold horizontal position, descend at 0.15 m/s,
     # then hand over to PX4 LAND close to the floor.
     planned_descent_rate_m_s: 0.15

@@ -38,6 +38,9 @@ def generate_launch_description():
                 "completed_gate_exclusion_radius_m", default_value="0.0"
             ),
             DeclareLaunchArgument(
+                "active_gate_lock_radius_m", default_value="0.8"
+            ),
+            DeclareLaunchArgument(
                 "gate_search_yaw_amplitude_rad", default_value="1.5707963267948966"
             ),
             DeclareLaunchArgument(
@@ -55,6 +58,9 @@ def generate_launch_description():
             DeclareLaunchArgument(
                 "post_approach_guidance_dropout_grace_s",
                 default_value="0.5",
+            ),
+            DeclareLaunchArgument(
+                "alignment_centered_dropout_grace_s", default_value="0.2"
             ),
             DeclareLaunchArgument("planned_descent_rate_m_s", default_value="0.15"),
             DeclareLaunchArgument("land_handoff_height_m", default_value="0.10"),
@@ -134,6 +140,9 @@ def generate_launch_description():
                         "completed_gate_exclusion_radius_m": LaunchConfiguration(
                             "completed_gate_exclusion_radius_m"
                         ),
+                        "active_gate_lock_radius_m": LaunchConfiguration(
+                            "active_gate_lock_radius_m"
+                        ),
                         "gate_search_yaw_amplitude_rad": LaunchConfiguration(
                             "gate_search_yaw_amplitude_rad"
                         ),
@@ -158,6 +167,9 @@ def generate_launch_description():
                             LaunchConfiguration(
                                 "post_approach_guidance_dropout_grace_s"
                             )
+                        ),
+                        "alignment_centered_dropout_grace_s": LaunchConfiguration(
+                            "alignment_centered_dropout_grace_s"
                         ),
                         "planned_descent_rate_m_s": LaunchConfiguration(
                             "planned_descent_rate_m_s"

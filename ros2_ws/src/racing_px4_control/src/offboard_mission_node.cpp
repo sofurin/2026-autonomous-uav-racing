@@ -70,6 +70,8 @@ public:
       "gate_search_full_rotation", false);
     config.completed_gate_exclusion_radius_m = declare_parameter(
       "completed_gate_exclusion_radius_m", 0.0);
+    config.active_gate_lock_radius_m = declare_parameter(
+      "active_gate_lock_radius_m", 0.8);
     config.gate_search_yaw_amplitude_rad = declare_parameter(
       "gate_search_yaw_amplitude_rad", 1.5707963267948966);
     config.gate_search_yaw_rate_rad_s = declare_parameter(
@@ -82,6 +84,8 @@ public:
       "initial_alignment_guidance_dropout_grace_s", 0.0);
     config.post_approach_guidance_dropout_grace_s = declare_parameter(
       "post_approach_guidance_dropout_grace_s", 0.5);
+    config.alignment_centered_dropout_grace_s = declare_parameter(
+      "alignment_centered_dropout_grace_s", 0.2);
     config.alignment_gain = declare_parameter("alignment_gain", 0.7);
     config.gate_approach_standoff_m = declare_parameter(
       "gate_approach_standoff_m", 1.0);
