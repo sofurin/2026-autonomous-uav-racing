@@ -355,7 +355,7 @@ class GateAlignmentLaunchContractTest(unittest.TestCase):
 
         self.assertIn('DeclareLaunchArgument("record_bag", default_value="true")', source)
         self.assertIn(
-            'default_value="/root/docker_ws/flight_bags"', source
+            'default_value="/root/docker_ws/flight_data/rosbags"', source
         )
         self.assertIn('"/ov_msckf/odomimu"', source)
         self.assertIn('"/fmu/out/vehicle_local_position_v1"', source)
@@ -364,6 +364,8 @@ class GateAlignmentLaunchContractTest(unittest.TestCase):
         self.assertIn(
             'strftime("gate_alignment_%Y%m%d_%H%M%S_%f")', source
         )
+        self.assertIn('strftime("%Y-%m-%d")', source)
+        self.assertIn("output_dir / date_directory / bag_name", source)
 
     def test_gate_alignment_stops_bag_after_terminal_mission_state(self) -> None:
         source = (LAUNCH_DIR / "gate_alignment.launch.py").read_text(encoding="utf-8")
