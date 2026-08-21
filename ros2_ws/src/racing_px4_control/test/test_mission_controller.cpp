@@ -827,6 +827,39 @@ TEST(MissionController, GateAlignmentDoesNotAccumulateRepeatedGuidanceFromCurren
   EXPECT_NEAR(repeated.target_z, first.target_z, 1e-6);
 }
 
+TEST(MissionController, GateAlignmentRateLimitsAlternatingTargets)
+{
+  MissionConfig config{};
+  config.allow_mission_start = true;
+  config.allow_arming_command = true;
+  config.warmup_duration_s = 0.0;
+  config.hover_duration_s = 0.0;
+  config.enable_gate_alignment = true;
+  config.preflight_stable_s = 0.0;
+  config.active_gate_lock_radius_m = 0.0;
+  config.max_alignment_horizontal_target_speed_m_s = 0.15;
+  config.max_alignment_vertical_target_speed_m_s = 0.10;
+  MissionController mission{config};
+  auto telemetry = valid_telemetry();
+
+  advance_gate_alignment_to_align(mission, telemetry);
+  telemetry.gate_guidance_valid = true;
+  telemetry.gate_guidance_age_s = 0.0;
+  telemetry.gate_horizontal_error_m = 1.0;
+  telemetry.gate_vertical_error_m = 0.5;
+  const auto positive = mission.update(0.6, telemetry);
+
+  EXPECT_NEAR(positive.target_y, 0.015, 1e-6);
+  EXPECT_NEAR(positive.target_z, -0.99, 1e-6);
+
+  telemetry.gate_horizontal_error_m = -1.0;
+  telemetry.gate_vertical_error_m = -0.5;
+  const auto reversed = mission.update(0.7, telemetry);
+
+  EXPECT_NEAR(reversed.target_y, 0.0, 1e-6);
+  EXPECT_NEAR(reversed.target_z, -1.0, 1e-6);
+}
+
 TEST(MissionController, GateAlignmentHoldsLastTargetWhenGuidanceIsInvalid)
 {
   MissionConfig config{};

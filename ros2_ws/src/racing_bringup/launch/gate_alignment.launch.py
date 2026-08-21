@@ -266,6 +266,8 @@ def generate_launch_description():
                     "enable_per_gate_heading": enable_per_gate_heading,
                     "max_gate_heading_step_rad": max_gate_heading_step_rad,
                     "gate_approach_standoff_m": "1.3",
+                    "max_alignment_horizontal_target_speed_m_s": "0.15",
+                    "max_alignment_vertical_target_speed_m_s": "0.10",
                     "initial_alignment_guidance_dropout_grace_s": "1.5",
                     "post_approach_guidance_dropout_grace_s": "1.0",
                     "alignment_centered_dropout_grace_s": "0.2",

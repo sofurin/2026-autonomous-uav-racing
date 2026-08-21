@@ -93,6 +93,10 @@ public:
       "gate_approach_tolerance_m", 0.10);
     config.max_alignment_horizontal_step_m = declare_parameter(
       "max_alignment_horizontal_step_m", 0.25);
+    config.max_alignment_horizontal_target_speed_m_s = declare_parameter(
+      "max_alignment_horizontal_target_speed_m_s", 0.15);
+    config.max_alignment_vertical_target_speed_m_s = declare_parameter(
+      "max_alignment_vertical_target_speed_m_s", 0.10);
     config.gate_cross_clearance_m = declare_parameter("gate_cross_clearance_m", 0.50);
     config.gate_cross_max_distance_m = declare_parameter("gate_cross_max_distance_m", 2.20);
     config.gate_cross_tolerance_m = declare_parameter("gate_cross_tolerance_m", 0.10);

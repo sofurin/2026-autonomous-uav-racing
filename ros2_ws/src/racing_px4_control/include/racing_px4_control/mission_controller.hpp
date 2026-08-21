@@ -126,6 +126,8 @@ struct MissionConfig
   double gate_cross_visual_servo_min_distance_m{0.65};
   double max_alignment_horizontal_step_m{0.25};
   double max_alignment_vertical_step_m{0.35};
+  double max_alignment_horizontal_target_speed_m_s{0.0};
+  double max_alignment_vertical_target_speed_m_s{0.0};
   double alignment_hold_s{2.0};
   double alignment_centered_dropout_grace_s{0.2};
   double planned_descent_rate_m_s{0.15};
@@ -264,6 +266,7 @@ private:
   std::vector<GateWorldCenter> completed_gate_centers_{};
   double alignment_target_y_{0.0};
   double alignment_target_z_{0.0};
+  double alignment_target_updated_s_{0.0};
   bool alignment_centered_{false};
   bool alignment_centered_dropout_active_{false};
   bool post_approach_alignment_{false};

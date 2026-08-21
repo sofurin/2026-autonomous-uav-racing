@@ -31,6 +31,12 @@ double wrapped_angle(const double angle)
   return std::atan2(std::sin(angle), std::cos(angle));
 }
 
+double moved_towards(
+  const double current, const double target, const double maximum_delta)
+{
+  return current + std::clamp(target - current, -maximum_delta, maximum_delta);
+}
+
 bool point_is_inside_polygon(
   const double forward_m, const double right_m,
   const std::vector<ArenaVertex> & polygon)
@@ -367,6 +373,7 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
           alignment_target_x_ = alignment_anchor_x_;
           alignment_target_y_ = alignment_anchor_y_;
           alignment_target_z_ = alignment_anchor_z_;
+          alignment_target_updated_s_ = now_s;
           alignment_centered_ = false;
           alignment_centered_dropout_active_ = false;
           transition(MissionState::GateAlign, now_s);
@@ -375,7 +382,10 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
         }
       }
       break;
-    case MissionState::GateAlign:
+    case MissionState::GateAlign: {
+      const double alignment_target_dt_s =
+        std::max(0.0, now_s - alignment_target_updated_s_);
+      alignment_target_updated_s_ = now_s;
       if (gate_guidance_is_fresh(telemetry)) {
         update_active_gate_heading(telemetry);
         const double right_x = -std::sin(active_gate_heading_);
@@ -394,12 +404,35 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
           config_.alignment_gain * telemetry.gate_vertical_error_m,
           -config_.max_alignment_vertical_step_m,
           config_.max_alignment_vertical_step_m);
-        alignment_target_x_ = alignment_anchor_x_ + right_x * horizontal_offset;
-        alignment_target_y_ = alignment_anchor_y_ + right_y * horizontal_offset;
-        alignment_target_z_ = std::clamp(
+        const double desired_target_x =
+          alignment_anchor_x_ + right_x * horizontal_offset;
+        const double desired_target_y =
+          alignment_anchor_y_ + right_y * horizontal_offset;
+        const double desired_target_z = std::clamp(
           alignment_anchor_z_ + vertical_offset,
           home_z_ - config_.max_altitude_m,
           home_z_ + 0.5);
+        const double horizontal_target_speed =
+          std::max(0.0, config_.max_alignment_horizontal_target_speed_m_s);
+        if (horizontal_target_speed > 0.0) {
+          const double dx = desired_target_x - alignment_target_x_;
+          const double dy = desired_target_y - alignment_target_y_;
+          const double distance = std::hypot(dx, dy);
+          const double maximum_delta = horizontal_target_speed * alignment_target_dt_s;
+          const double scale = distance > maximum_delta && distance > 1e-9 ?
+            maximum_delta / distance : 1.0;
+          alignment_target_x_ += dx * scale;
+          alignment_target_y_ += dy * scale;
+        } else {
+          alignment_target_x_ = desired_target_x;
+          alignment_target_y_ = desired_target_y;
+        }
+        const double vertical_target_speed =
+          std::max(0.0, config_.max_alignment_vertical_target_speed_m_s);
+        alignment_target_z_ = vertical_target_speed > 0.0 ?
+          moved_towards(
+            alignment_target_z_, desired_target_z,
+            vertical_target_speed * alignment_target_dt_s) : desired_target_z;
 
         const bool centered_for_phase = telemetry.gate_centered &&
           (!config_.enable_gate_crossing || gate_cross_is_ready(telemetry));
@@ -511,6 +544,7 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
         }
       }
       break;
+    }
     case MissionState::GateApproach:
       if (gate_guidance_is_fresh(telemetry) &&
         telemetry.gate_forward_distance_m >
@@ -1023,6 +1057,7 @@ void MissionController::begin_gate_alignment(
   alignment_target_x_ = alignment_anchor_x_;
   alignment_target_y_ = alignment_anchor_y_;
   alignment_target_z_ = alignment_anchor_z_;
+  alignment_target_updated_s_ = now_s;
   alignment_centered_ = false;
   alignment_centered_dropout_active_ = false;
   post_approach_alignment_ = post_approach;

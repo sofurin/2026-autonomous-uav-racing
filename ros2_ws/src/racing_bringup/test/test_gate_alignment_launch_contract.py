@@ -87,6 +87,12 @@ class GateAlignmentLaunchContractTest(unittest.TestCase):
         self.assertIn('"takeoff_altitude_m": "1.5"', source)
         self.assertIn('"gate_approach_standoff_m": "1.3"', source)
         self.assertIn(
+            '"max_alignment_horizontal_target_speed_m_s": "0.15"', source
+        )
+        self.assertIn(
+            '"max_alignment_vertical_target_speed_m_s": "0.10"', source
+        )
+        self.assertIn(
             '"initial_alignment_guidance_dropout_grace_s": "1.5"', source
         )
         self.assertIn(
@@ -227,6 +233,16 @@ class GateAlignmentLaunchContractTest(unittest.TestCase):
             r'"max_alignment_horizontal_step_m":\s+'
             r'\(?\s*max_alignment_horizontal_step_m',
         )
+        self.assertRegex(
+            source,
+            r'"max_alignment_horizontal_target_speed_m_s":\s+'
+            r'\(?\s*max_alignment_horizontal_target_speed_m_s',
+        )
+        self.assertRegex(
+            source,
+            r'"max_alignment_vertical_target_speed_m_s":\s+'
+            r'\(?\s*max_alignment_vertical_target_speed_m_s',
+        )
         self.assertIn(
             '"max_alignment_vertical_step_m": '
             "max_alignment_vertical_step_m",
@@ -256,6 +272,14 @@ class GateAlignmentLaunchContractTest(unittest.TestCase):
         )
         self.assertIn(
             '"active_gate_lock_radius_m": LaunchConfiguration(',
+            controller_launch,
+        )
+        self.assertIn(
+            '"max_alignment_horizontal_target_speed_m_s": (',
+            controller_launch,
+        )
+        self.assertIn(
+            '"max_alignment_vertical_target_speed_m_s": (',
             controller_launch,
         )
         self.assertRegex(

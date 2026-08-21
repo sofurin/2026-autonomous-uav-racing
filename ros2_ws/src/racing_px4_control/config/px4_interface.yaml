@@ -49,6 +49,10 @@ offboard_mission:
     # Allow the target to reach the measured 1.5 m gate center.
     # The mission-wide max_altitude_m limit still bounds the target altitude.
     max_alignment_vertical_step_m: 0.60
+    # Prevent noisy detections from reversing the position target faster than
+    # the vehicle can settle inside the crossing-speed envelope.
+    max_alignment_horizontal_target_speed_m_s: 0.15
+    max_alignment_vertical_target_speed_m_s: 0.10
     # The 2026-08-11 flight sustained seven in-window detections for 1.757 s
     # before the phase timeout. Require 1.5 s while retaining the full
     # geometric safety window.

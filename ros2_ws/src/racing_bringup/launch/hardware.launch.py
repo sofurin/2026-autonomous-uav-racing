@@ -116,6 +116,12 @@ def generate_launch_description():
     max_alignment_horizontal_step_m = LaunchConfiguration(
         "max_alignment_horizontal_step_m"
     )
+    max_alignment_horizontal_target_speed_m_s = LaunchConfiguration(
+        "max_alignment_horizontal_target_speed_m_s"
+    )
+    max_alignment_vertical_target_speed_m_s = LaunchConfiguration(
+        "max_alignment_vertical_target_speed_m_s"
+    )
     max_alignment_vertical_step_m = LaunchConfiguration(
         "max_alignment_vertical_step_m"
     )
@@ -225,6 +231,12 @@ def generate_launch_description():
             "max_alignment_horizontal_step_m": (
                 max_alignment_horizontal_step_m
             ),
+            "max_alignment_horizontal_target_speed_m_s": (
+                max_alignment_horizontal_target_speed_m_s
+            ),
+            "max_alignment_vertical_target_speed_m_s": (
+                max_alignment_vertical_target_speed_m_s
+            ),
             "max_alignment_vertical_step_m": max_alignment_vertical_step_m,
         }.items(),
     )
@@ -328,6 +340,14 @@ def generate_launch_description():
             ),
             DeclareLaunchArgument(
                 "max_alignment_horizontal_step_m", default_value="0.25"
+            ),
+            DeclareLaunchArgument(
+                "max_alignment_horizontal_target_speed_m_s",
+                default_value="0.15",
+            ),
+            DeclareLaunchArgument(
+                "max_alignment_vertical_target_speed_m_s",
+                default_value="0.10",
             ),
             DeclareLaunchArgument(
                 "max_alignment_vertical_step_m", default_value="0.60"
