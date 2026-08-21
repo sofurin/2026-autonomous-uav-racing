@@ -297,6 +297,36 @@ TEST(MissionController, GeofenceViolationWhileArmedRequestsLanding)
   EXPECT_TRUE(output.request_land);
 }
 
+TEST(MissionController, AbortLandingPreservesTheFirstFailureReason)
+{
+  MissionConfig config{};
+  config.allow_mission_start = true;
+  config.allow_arming_command = true;
+  config.warmup_duration_s = 0.0;
+  MissionController mission{config};
+  auto telemetry = valid_telemetry();
+
+  ASSERT_TRUE(mission.start(0.0));
+  mission.update(0.0, telemetry);
+  mission.update(0.1, telemetry);
+  telemetry.offboard = true;
+  mission.update(0.2, telemetry);
+  telemetry.armed = true;
+  telemetry.landed = false;
+  mission.update(0.3, telemetry);
+
+  telemetry.x = config.max_horizontal_distance_m + 0.1;
+  mission.update(0.4, telemetry);
+  ASSERT_EQ(mission.state(), MissionState::AbortLanding);
+  ASSERT_EQ(mission.reason(), "mission safety boundary exceeded");
+
+  telemetry.vio_sanity_ok = false;
+  const auto output = mission.update(0.5, telemetry);
+  EXPECT_EQ(mission.state(), MissionState::AbortLanding);
+  EXPECT_EQ(mission.reason(), "mission safety boundary exceeded");
+  EXPECT_TRUE(output.request_land);
+}
+
 TEST(MissionController, NonPositiveRadialLimitDisablesOnlyHorizontalBoundary)
 {
   MissionConfig config{};

@@ -1057,7 +1057,9 @@ MissionOutput MissionController::output_for_state() const
 MissionOutput MissionController::fail(
   const double now_s, const Telemetry & telemetry, const std::string & reason)
 {
-  reason_ = reason;
+  if (reason_.empty()) {
+    reason_ = reason;
+  }
   transition(telemetry.armed ? MissionState::AbortLanding : MissionState::Aborted, now_s);
   return output_for_state();
 }
