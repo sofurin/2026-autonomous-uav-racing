@@ -354,12 +354,16 @@ class GateAlignmentLaunchContractTest(unittest.TestCase):
         source = (LAUNCH_DIR / "gate_alignment.launch.py").read_text(encoding="utf-8")
 
         self.assertIn('DeclareLaunchArgument("record_bag", default_value="true")', source)
-        self.assertIn('default_value="/root/docker_ws/uav/bags"', source)
+        self.assertIn(
+            'default_value="/root/docker_ws/flight_bags"', source
+        )
         self.assertIn('"/ov_msckf/odomimu"', source)
         self.assertIn('"/fmu/out/vehicle_local_position_v1"', source)
         self.assertIn('"/perception/square_gate/guidance_error"', source)
         self.assertIn('"/offboard_mission/state"', source)
-        self.assertIn('strftime("gate_alignment_%Y%m%d_%H%M%S")', source)
+        self.assertIn(
+            'strftime("gate_alignment_%Y%m%d_%H%M%S_%f")', source
+        )
 
     def test_gate_alignment_stops_bag_after_terminal_mission_state(self) -> None:
         source = (LAUNCH_DIR / "gate_alignment.launch.py").read_text(encoding="utf-8")

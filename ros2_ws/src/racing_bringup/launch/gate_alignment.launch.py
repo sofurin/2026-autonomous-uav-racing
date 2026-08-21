@@ -30,7 +30,7 @@ def _start_bag(context):
 
     output_dir = Path(LaunchConfiguration("bag_output_dir").perform(context))
     output_dir.mkdir(parents=True, exist_ok=True)
-    bag_name = datetime.now().strftime("gate_alignment_%Y%m%d_%H%M%S")
+    bag_name = datetime.now().strftime("gate_alignment_%Y%m%d_%H%M%S_%f")
     topics = [
         "/px4/imu",
         "/ov_msckf/odomimu",
@@ -216,7 +216,7 @@ def generate_launch_description():
             DeclareLaunchArgument("record_bag", default_value="true"),
             DeclareLaunchArgument("bag_stop_delay_s", default_value="5.0"),
             DeclareLaunchArgument(
-                "bag_output_dir", default_value="/root/docker_ws/uav/bags"
+                "bag_output_dir", default_value="/root/docker_ws/flight_bags"
             ),
             OpaqueFunction(function=_start_bag),
             IncludeLaunchDescription(
