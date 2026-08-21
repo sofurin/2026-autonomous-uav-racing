@@ -1,4 +1,3 @@
-import signal
 import subprocess
 import time
 from pathlib import Path
@@ -9,7 +8,12 @@ from rclpy.node import Node
 from rclpy.parameter import Parameter
 from std_msgs.msg import String
 
-from racing_bringup.bag_recording import BagStopPolicy
+from racing_bringup.bag_recording import (
+    BagStopPolicy,
+    stop_process_group,
+    validate_bag_artifact,
+    write_bag_session_manifest,
+)
 
 
 class MissionBagRecorder(Node):
@@ -25,21 +29,31 @@ class MissionBagRecorder(Node):
                 "output_path and at least one topic are required"
             )
 
-        output_path = Path(output_path_value)
-        output_path.parent.mkdir(parents=True, exist_ok=True)
+        self._output_path = Path(output_path_value)
+        self._output_path.parent.mkdir(parents=True, exist_ok=True)
         self._policy = BagStopPolicy(float(stop_delay_s))
         self._terminal_state: Optional[str] = None
         self._finished = False
+        self._finalized = False
         self._stopping = False
         self._process = subprocess.Popen(
-            ["ros2", "bag", "record", "--output", str(output_path), *topics],
+            [
+                "ros2",
+                "bag",
+                "record",
+                "--output",
+                str(self._output_path),
+                *topics,
+            ],
             start_new_session=True,
         )
         self.create_subscription(
             String, "/offboard_mission/state", self._on_state, 10
         )
         self.create_timer(0.1, self._tick)
-        self.get_logger().info(f"Recording mission bag to {output_path}")
+        self.get_logger().info(
+            f"Recording mission bag to {self._output_path}"
+        )
 
     @property
     def finished(self) -> bool:
@@ -71,20 +85,37 @@ class MissionBagRecorder(Node):
             self.close()
 
     def close(self) -> None:
-        if self._finished:
+        if self._finalized:
             return
         self._stopping = True
-        if self._process.poll() is None:
-            self._process.send_signal(signal.SIGINT)
-            try:
-                self._process.wait(timeout=30.0)
-            except subprocess.TimeoutExpired:
+        try:
+            stop_result = stop_process_group(self._process)
+            if stop_result.forced_termination:
                 self.get_logger().error(
-                    "rosbag did not stop in 30 s; terminating it"
+                    "rosbag required forced termination; attempting recovery"
                 )
-                self._process.terminate()
-                self._process.wait(timeout=5.0)
-        self._finished = True
+            validation = validate_bag_artifact(self._output_path)
+            manifest_path = write_bag_session_manifest(
+                output_path=self._output_path,
+                terminal_state=self._terminal_state,
+                recorder_exit_code=stop_result.exit_code,
+                forced_termination=stop_result.forced_termination,
+                validation=validation,
+            )
+            if validation.valid:
+                self.get_logger().info(
+                    f"Validated mission bag; session manifest: {manifest_path}"
+                )
+            else:
+                self.get_logger().error(
+                    "Mission bag validation failed; recovery evidence saved "
+                    f"to {manifest_path}: {validation.detail}"
+                )
+        except Exception as error:
+            self.get_logger().error(f"Failed to finalize mission bag: {error}")
+        finally:
+            self._finished = True
+            self._finalized = True
 
 
 def main(args=None) -> None:
