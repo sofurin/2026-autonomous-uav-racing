@@ -1,5 +1,13 @@
+# Resolve the current NUC Wi-Fi address instead of hardcoding DHCP state.
+MAVLINK_GCS_INTERFACE=wlo1
+
 # UDP port exposed to QGroundControl on the NUC Wi-Fi address.
 MAVLINK_GCS_PORT=14550
+
+# Stable local endpoint on the dedicated PX4 Ethernet link. PX4 learns this
+# endpoint once, so it must remain unchanged when the relay restarts.
+PX4_MAVLINK_BIND_ADDRESS=10.41.10.1
+PX4_MAVLINK_LOCAL_PORT=40560
 
 # PX4 Ethernet address and its GCS MAVLink UDP port.
 PX4_MAVLINK_ADDRESS=10.41.10.2

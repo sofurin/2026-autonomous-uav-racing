@@ -12,7 +12,7 @@ repository_root="$(
 )"
 
 install -m 0755 \
-  "$repository_root/scripts/racing_mavlink_proxy_service.sh" \
+  "$repository_root/scripts/racing_mavlink_proxy.py" \
   /usr/local/sbin/racing-mavlink-proxy
 install -m 0644 \
   "$repository_root/systemd/racing-mavlink-proxy.service" \
