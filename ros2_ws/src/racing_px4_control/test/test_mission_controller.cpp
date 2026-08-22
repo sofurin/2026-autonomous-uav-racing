@@ -166,30 +166,30 @@ TEST(MissionController, RelocalizationTrackerCoalescesResetCountersPerSample)
 
 TEST(RcLandingSwitch, RequiresSafePositionAndOnlyTriggersOncePerToggle)
 {
-  RcLandingSwitch landing_switch{1300U, 1700U};
+  RcLandingSwitch landing_switch{-0.5, 0.5};
 
   // Starting the process with the switch already down must never initiate landing.
-  EXPECT_FALSE(landing_switch.update(1000U, true, false));
-  EXPECT_FALSE(landing_switch.update(1000U, true, true));
+  EXPECT_FALSE(landing_switch.update(-1.0, true, false));
+  EXPECT_FALSE(landing_switch.update(-1.0, true, true));
 
   // A down selection made on the ground must remain latched through takeoff.
-  EXPECT_FALSE(landing_switch.update(1900U, true, false));
-  EXPECT_FALSE(landing_switch.update(1000U, true, false));
-  EXPECT_FALSE(landing_switch.update(1000U, true, true));
+  EXPECT_FALSE(landing_switch.update(1.0, true, false));
+  EXPECT_FALSE(landing_switch.update(-1.0, true, false));
+  EXPECT_FALSE(landing_switch.update(-1.0, true, true));
 
   // Return up to safe, then a fresh in-flight down toggle triggers once.
-  EXPECT_FALSE(landing_switch.update(1900U, true, true));
-  EXPECT_TRUE(landing_switch.update(1000U, true, true));
-  EXPECT_FALSE(landing_switch.update(1000U, true, true));
+  EXPECT_FALSE(landing_switch.update(1.0, true, true));
+  EXPECT_TRUE(landing_switch.update(-1.0, true, true));
+  EXPECT_FALSE(landing_switch.update(-1.0, true, true));
 }
 
 TEST(RcLandingSwitch, IgnoresInvalidRcFrames)
 {
-  RcLandingSwitch landing_switch{1300U, 1700U};
+  RcLandingSwitch landing_switch{-0.5, 0.5};
 
-  EXPECT_FALSE(landing_switch.update(1900U, true, true));
-  EXPECT_FALSE(landing_switch.update(1000U, false, true));
-  EXPECT_TRUE(landing_switch.update(1000U, true, true));
+  EXPECT_FALSE(landing_switch.update(1.0, true, true));
+  EXPECT_FALSE(landing_switch.update(-1.0, false, true));
+  EXPECT_TRUE(landing_switch.update(-1.0, true, true));
 }
 
 TEST(MissionController, OperatorLandingUsesExistingSoftDescentProfile)

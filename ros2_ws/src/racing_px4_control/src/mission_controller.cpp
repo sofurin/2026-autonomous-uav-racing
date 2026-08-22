@@ -93,26 +93,28 @@ void RelocalizationTracker::reset_count()
 }
 
 RcLandingSwitch::RcLandingSwitch(
-  const std::uint16_t trigger_below_pwm, const std::uint16_t reset_above_pwm)
-: trigger_below_pwm_(trigger_below_pwm), reset_above_pwm_(reset_above_pwm)
+  const double trigger_below, const double reset_above)
+: trigger_below_(trigger_below), reset_above_(reset_above)
 {
-  if (trigger_below_pwm_ >= reset_above_pwm_) {
-    throw std::invalid_argument("RC landing trigger PWM must be below reset PWM");
+  if (!std::isfinite(trigger_below_) || !std::isfinite(reset_above_) ||
+    trigger_below_ >= reset_above_)
+  {
+    throw std::invalid_argument("RC landing trigger value must be below reset value");
   }
 }
 
 bool RcLandingSwitch::update(
-  const std::uint16_t pwm, const bool signal_valid, const bool in_flight)
+  const double value, const bool signal_valid, const bool in_flight)
 {
-  if (!signal_valid) {
+  if (!signal_valid || !std::isfinite(value)) {
     return false;
   }
-  if (pwm >= reset_above_pwm_) {
+  if (value >= reset_above_) {
     safe_position_seen_ = true;
     low_latched_ = false;
     return false;
   }
-  if (pwm > trigger_below_pwm_) {
+  if (value > trigger_below_) {
     return false;
   }
 

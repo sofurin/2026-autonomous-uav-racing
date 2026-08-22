@@ -1,6 +1,6 @@
 #include <geometry_msgs/msg/vector3_stamped.hpp>
 #include <px4_msgs/msg/estimator_status_flags.hpp>
-#include <px4_msgs/msg/input_rc.hpp>
+#include <px4_msgs/msg/manual_control_setpoint.hpp>
 #include <px4_msgs/msg/offboard_control_mode.hpp>
 #include <px4_msgs/msg/trajectory_setpoint.hpp>
 #include <px4_msgs/msg/vehicle_command.hpp>
@@ -124,27 +124,19 @@ public:
     auto_start_ = declare_parameter("auto_start", false);
     command_retry_s_ = declare_parameter("command_retry_s", 1.0);
     health_timeout_s_ = declare_parameter("health_timeout_s", 1.5);
-    const auto operator_land_rc_channel =
-      declare_parameter<int64_t>("operator_land_rc_channel", 8);
-    const auto operator_land_trigger_below_pwm =
-      declare_parameter<int64_t>("operator_land_trigger_below_pwm", 1300);
-    const auto operator_land_reset_above_pwm =
-      declare_parameter<int64_t>("operator_land_reset_above_pwm", 1700);
-    if (operator_land_rc_channel < 1 ||
-      operator_land_rc_channel > px4_msgs::msg::InputRc::RC_INPUT_MAX_CHANNELS)
+    const auto operator_land_aux_index =
+      declare_parameter<int64_t>("operator_land_aux_index", 1);
+    const auto operator_land_trigger_below =
+      declare_parameter("operator_land_trigger_below", -0.5);
+    const auto operator_land_reset_above =
+      declare_parameter("operator_land_reset_above", 0.5);
+    if (operator_land_aux_index < 1 || operator_land_aux_index > 6)
     {
-      throw std::invalid_argument("operator_land_rc_channel must be in [1, 18]");
+      throw std::invalid_argument("operator_land_aux_index must be in [1, 6]");
     }
-    if (operator_land_trigger_below_pwm < 800 || operator_land_trigger_below_pwm > 2200 ||
-      operator_land_reset_above_pwm < 800 || operator_land_reset_above_pwm > 2200 ||
-      operator_land_trigger_below_pwm >= operator_land_reset_above_pwm)
-    {
-      throw std::invalid_argument("invalid operator landing RC PWM thresholds");
-    }
-    operator_land_rc_channel_ = static_cast<std::size_t>(operator_land_rc_channel - 1);
+    operator_land_aux_index_ = static_cast<std::size_t>(operator_land_aux_index - 1);
     operator_land_switch_ = std::make_unique<RcLandingSwitch>(
-      static_cast<std::uint16_t>(operator_land_trigger_below_pwm),
-      static_cast<std::uint16_t>(operator_land_reset_above_pwm));
+      operator_land_trigger_below, operator_land_reset_above);
     const auto local_position_topic = declare_parameter(
       "local_position_topic", std::string{"/fmu/out/vehicle_local_position_v1"});
     const auto vehicle_status_topic = declare_parameter(
@@ -155,8 +147,8 @@ public:
       "vio_sanity_topic", std::string{"/uav/vio_sanity_ok"});
     const auto land_detected_topic = declare_parameter(
       "land_detected_topic", std::string{"/fmu/out/vehicle_land_detected"});
-    const auto input_rc_topic = declare_parameter(
-      "input_rc_topic", std::string{"/fmu/out/input_rc"});
+    const auto manual_control_topic = declare_parameter(
+      "manual_control_topic", std::string{"/fmu/out/manual_control_setpoint"});
     const auto gate_guidance_topic = declare_parameter(
       "gate_guidance_topic", std::string{"/perception/square_gate/guidance_error"});
     const auto gate_guidance_valid_topic = declare_parameter(
@@ -230,23 +222,22 @@ public:
       [this](const px4_msgs::msg::VehicleLandDetected::SharedPtr msg) {
         telemetry_.landed = msg->landed;
       });
-    input_rc_sub_ = create_subscription<px4_msgs::msg::InputRc>(
-      input_rc_topic, input_qos,
-      [this](const px4_msgs::msg::InputRc::SharedPtr msg) {
-        const bool channel_available =
-          operator_land_rc_channel_ < msg->channel_count &&
-          operator_land_rc_channel_ < msg->values.size();
-        const bool signal_valid = channel_available && !msg->rc_failsafe && !msg->rc_lost;
-        const std::uint16_t pwm = channel_available ?
-          msg->values[operator_land_rc_channel_] : 0U;
+    manual_control_sub_ = create_subscription<px4_msgs::msg::ManualControlSetpoint>(
+      manual_control_topic, input_qos,
+      [this](const px4_msgs::msg::ManualControlSetpoint::SharedPtr msg) {
+        const double auxiliary_values[] = {
+          msg->aux1, msg->aux2, msg->aux3, msg->aux4, msg->aux5, msg->aux6};
+        const bool signal_valid = msg->valid &&
+          msg->data_source == px4_msgs::msg::ManualControlSetpoint::SOURCE_RC;
         if (operator_land_switch_->update(
-            pwm, signal_valid, telemetry_.armed && !telemetry_.landed))
+            auxiliary_values[operator_land_aux_index_], signal_valid,
+            telemetry_.armed && !telemetry_.landed))
         {
           operator_land_pending_ = true;
           RCLCPP_WARN(
             get_logger(),
-            "RC channel %zu requested controlled landing",
-            operator_land_rc_channel_ + 1U);
+            "RC AUX%zu requested controlled landing",
+            operator_land_aux_index_ + 1U);
         }
       });
     gate_guidance_sub_ = create_subscription<geometry_msgs::msg::Vector3Stamped>(
@@ -533,7 +524,7 @@ private:
   bool gate_guidance_received_{false};
   bool mission_metrics_started_{false};
   bool operator_land_pending_{false};
-  std::size_t operator_land_rc_channel_{7U};
+  std::size_t operator_land_aux_index_{0U};
   double command_retry_s_{1.0};
   double health_timeout_s_{1.5};
   double last_command_s_{-std::numeric_limits<double>::infinity()};
@@ -551,7 +542,7 @@ private:
   rclcpp::Subscription<px4_msgs::msg::EstimatorStatusFlags>::SharedPtr estimator_status_sub_;
   rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr vio_sanity_sub_;
   rclcpp::Subscription<px4_msgs::msg::VehicleLandDetected>::SharedPtr land_detected_sub_;
-  rclcpp::Subscription<px4_msgs::msg::InputRc>::SharedPtr input_rc_sub_;
+  rclcpp::Subscription<px4_msgs::msg::ManualControlSetpoint>::SharedPtr manual_control_sub_;
   rclcpp::Subscription<geometry_msgs::msg::Vector3Stamped>::SharedPtr gate_guidance_sub_;
   rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr gate_guidance_valid_sub_;
   rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr gate_centered_sub_;

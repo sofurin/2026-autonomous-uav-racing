@@ -44,12 +44,12 @@ private:
 class RcLandingSwitch
 {
 public:
-  RcLandingSwitch(std::uint16_t trigger_below_pwm, std::uint16_t reset_above_pwm);
-  bool update(std::uint16_t pwm, bool signal_valid, bool in_flight);
+  RcLandingSwitch(double trigger_below, double reset_above);
+  bool update(double value, bool signal_valid, bool in_flight);
 
 private:
-  std::uint16_t trigger_below_pwm_{0};
-  std::uint16_t reset_above_pwm_{0};
+  double trigger_below_{0.0};
+  double reset_above_{0.0};
   bool safe_position_seen_{false};
   bool low_latched_{false};
 };

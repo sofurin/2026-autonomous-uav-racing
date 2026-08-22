@@ -81,14 +81,13 @@ offboard_mission:
     # then hand over to PX4 LAND close to the floor.
     planned_descent_rate_m_s: 0.15
     land_handoff_height_m: 0.10
-    # Independent operator landing input. This reads actual PX4 RC channel 8
-    # inside the NUC mission process; it does not alter PX4 CH9 flight modes or
-    # the existing CH7 kill switch. The normal position is up/high; only a fresh
-    # in-flight transition down/low starts the controlled descent.
-    operator_land_rc_channel: 8
-    operator_land_trigger_below_pwm: 1300
-    operator_land_reset_above_pwm: 1700
-    input_rc_topic: /fmu/out/input_rc
+    # Independent operator landing input. PX4 RC_MAP_AUX1 maps actual channel 8
+    # to AUX1 without changing CH9 flight modes or the existing CH7 kill switch.
+    # The normal position is up/high; only a fresh in-flight down transition lands.
+    operator_land_aux_index: 1
+    operator_land_trigger_below: -0.5
+    operator_land_reset_above: 0.5
+    manual_control_topic: /fmu/out/manual_control_setpoint
     use_landing_target: false
     landing_forward_offset_m: 0.0
     landing_right_offset_m: 0.0
