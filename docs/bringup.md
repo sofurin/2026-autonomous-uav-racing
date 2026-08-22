@@ -130,6 +130,38 @@ Verify that PX4 topics appear:
 
 ## 5. Start autonomy nodes
 
+### Current competition NUC compatibility entry point
+
+Until OpenVINS and `px4_ros2_cpp` have been moved into the pinned NUC image,
+use the repository wrapper on the competition NUC instead of manually sourcing
+workspaces. It preserves the underlay used by the validated flights and refuses
+to run when `px4_msgs` and `px4_ros2_cpp` resolve to incompatible prefixes:
+
+```bash
+./scripts/nuc_race.sh build
+./scripts/nuc_race.sh start
+./scripts/nuc_race.sh status
+```
+
+`start` launches the four-gate stack in `standby`; it never calls the mission
+start service and never arms PX4. After `status` reports healthy VIO, a passing
+PX4 preflight check, no failsafe, and a valid manual-control signal, the operator
+may explicitly request the mission transition:
+
+```bash
+./scripts/nuc_race.sh trigger
+```
+
+To shut down, call:
+
+```bash
+./scripts/nuc_race.sh stop
+```
+
+`stop` requests mission abort first. If PX4 is armed or its arming state cannot
+be read, the wrapper deliberately leaves the launch alive; call `stop` again
+only after the aircraft has landed and PX4 reports disarmed.
+
 The real-aircraft control node is also opt-in. The following starts it in
 standby but does not permit a mission start or automatic arming:
 
