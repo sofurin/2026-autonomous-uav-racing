@@ -41,6 +41,19 @@ private:
   std::uint32_t count_{0};
 };
 
+class RcLandingSwitch
+{
+public:
+  RcLandingSwitch(std::uint16_t trigger_below_pwm, std::uint16_t reset_above_pwm);
+  bool update(std::uint16_t pwm, bool signal_valid, bool in_flight);
+
+private:
+  std::uint16_t trigger_below_pwm_{0};
+  std::uint16_t reset_above_pwm_{0};
+  bool safe_position_seen_{false};
+  bool low_latched_{false};
+};
+
 enum class MissionState
 {
   Standby,
@@ -187,6 +200,7 @@ public:
   bool start(double now_s);
   MissionOutput update(double now_s, const Telemetry & telemetry);
   MissionOutput abort(double now_s, const Telemetry & telemetry);
+  MissionOutput request_operator_land(double now_s, const Telemetry & telemetry);
 
   MissionState state() const;
   const std::string & reason() const;
@@ -282,6 +296,7 @@ private:
   double soft_descent_start_z_{0.0};
   double soft_descent_target_z_{0.0};
   double soft_descent_handoff_z_{0.0};
+  double soft_descent_yaw_{0.0};
 };
 
 }  // namespace racing_px4_control

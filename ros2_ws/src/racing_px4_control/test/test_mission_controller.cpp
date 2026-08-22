@@ -17,6 +17,7 @@ using racing_px4_control::parse_arena_polygon;
 using racing_px4_control::Telemetry;
 using racing_px4_control::EstimatorResetCounters;
 using racing_px4_control::RelocalizationTracker;
+using racing_px4_control::RcLandingSwitch;
 
 Telemetry valid_telemetry()
 {
@@ -161,6 +162,101 @@ TEST(MissionController, RelocalizationTrackerCoalescesResetCountersPerSample)
   wrapping.update(EstimatorResetCounters{255, 255, 255, 255, 255}, true);
   wrapping.update(EstimatorResetCounters{0, 0, 0, 0, 0}, true);
   EXPECT_EQ(wrapping.count(), 1U);
+}
+
+TEST(RcLandingSwitch, RequiresSafePositionAndOnlyTriggersOncePerToggle)
+{
+  RcLandingSwitch landing_switch{1300U, 1700U};
+
+  // Starting the process with the switch already down must never initiate landing.
+  EXPECT_FALSE(landing_switch.update(1000U, true, false));
+  EXPECT_FALSE(landing_switch.update(1000U, true, true));
+
+  // A down selection made on the ground must remain latched through takeoff.
+  EXPECT_FALSE(landing_switch.update(1900U, true, false));
+  EXPECT_FALSE(landing_switch.update(1000U, true, false));
+  EXPECT_FALSE(landing_switch.update(1000U, true, true));
+
+  // Return up to safe, then a fresh in-flight down toggle triggers once.
+  EXPECT_FALSE(landing_switch.update(1900U, true, true));
+  EXPECT_TRUE(landing_switch.update(1000U, true, true));
+  EXPECT_FALSE(landing_switch.update(1000U, true, true));
+}
+
+TEST(RcLandingSwitch, IgnoresInvalidRcFrames)
+{
+  RcLandingSwitch landing_switch{1300U, 1700U};
+
+  EXPECT_FALSE(landing_switch.update(1900U, true, true));
+  EXPECT_FALSE(landing_switch.update(1000U, false, true));
+  EXPECT_TRUE(landing_switch.update(1000U, true, true));
+}
+
+TEST(MissionController, OperatorLandingUsesExistingSoftDescentProfile)
+{
+  MissionConfig config{};
+  config.allow_mission_start = true;
+  config.gate_search_hold_mode = true;
+  config.warmup_duration_s = 0.0;
+  config.preflight_stable_s = 0.0;
+  config.planned_descent_rate_m_s = 0.15;
+  config.land_handoff_height_m = 0.10;
+  MissionController mission{config};
+  auto telemetry = valid_telemetry();
+
+  advance_gate_search_to_takeoff(mission, telemetry);
+  telemetry.x = 1.25;
+  telemetry.y = -0.40;
+  telemetry.z = -1.10;
+  telemetry.heading = 0.75;
+
+  auto output = mission.request_operator_land(1.0, telemetry);
+  ASSERT_EQ(mission.state(), MissionState::SoftDescent);
+  EXPECT_TRUE(output.publish_setpoint);
+  EXPECT_FALSE(output.request_land);
+  EXPECT_DOUBLE_EQ(output.target_x, telemetry.x);
+  EXPECT_DOUBLE_EQ(output.target_y, telemetry.y);
+  EXPECT_DOUBLE_EQ(output.target_z, telemetry.z);
+  EXPECT_DOUBLE_EQ(output.target_yaw, telemetry.heading);
+
+  output = mission.update(2.0, telemetry);
+  EXPECT_NEAR(output.target_z, -0.95, 1e-9);
+  EXPECT_DOUBLE_EQ(output.target_x, 1.25);
+  EXPECT_DOUBLE_EQ(output.target_y, -0.40);
+}
+
+TEST(MissionController, OperatorLandingIsIgnoredUntilActuallyAirborne)
+{
+  MissionConfig config{};
+  config.allow_mission_start = true;
+  MissionController mission{config};
+  auto telemetry = valid_telemetry();
+
+  ASSERT_TRUE(mission.start(0.0));
+  mission.update(0.0, telemetry);
+  const auto state_before = mission.state();
+  const auto output = mission.request_operator_land(0.1, telemetry);
+
+  EXPECT_EQ(mission.state(), state_before);
+  EXPECT_FALSE(output.request_land);
+}
+
+TEST(MissionController, OperatorLandingFallsBackToPx4LandWithoutValidPosition)
+{
+  MissionConfig config{};
+  config.allow_mission_start = true;
+  config.gate_search_hold_mode = true;
+  config.warmup_duration_s = 0.0;
+  config.preflight_stable_s = 0.0;
+  MissionController mission{config};
+  auto telemetry = valid_telemetry();
+
+  advance_gate_search_to_takeoff(mission, telemetry);
+  telemetry.position_valid = false;
+  const auto output = mission.request_operator_land(1.0, telemetry);
+
+  EXPECT_EQ(mission.state(), MissionState::AbortLanding);
+  EXPECT_TRUE(output.request_land);
 }
 
 TEST(MissionController, CompletesNominalMissionInNed)

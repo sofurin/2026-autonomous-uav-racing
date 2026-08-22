@@ -92,6 +92,35 @@ void RelocalizationTracker::reset_count()
   count_ = 0;
 }
 
+RcLandingSwitch::RcLandingSwitch(
+  const std::uint16_t trigger_below_pwm, const std::uint16_t reset_above_pwm)
+: trigger_below_pwm_(trigger_below_pwm), reset_above_pwm_(reset_above_pwm)
+{
+  if (trigger_below_pwm_ >= reset_above_pwm_) {
+    throw std::invalid_argument("RC landing trigger PWM must be below reset PWM");
+  }
+}
+
+bool RcLandingSwitch::update(
+  const std::uint16_t pwm, const bool signal_valid, const bool in_flight)
+{
+  if (!signal_valid) {
+    return false;
+  }
+  if (pwm >= reset_above_pwm_) {
+    safe_position_seen_ = true;
+    low_latched_ = false;
+    return false;
+  }
+  if (pwm > trigger_below_pwm_) {
+    return false;
+  }
+
+  const bool falling_edge = !low_latched_;
+  low_latched_ = true;
+  return safe_position_seen_ && falling_edge && in_flight;
+}
+
 GateShape gate_shape_from_string(const std::string & value)
 {
   const auto token = normalized_token(value);
@@ -501,6 +530,7 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
               soft_descent_target_z_ = soft_descent_start_z_;
               soft_descent_handoff_z_ =
                 home_z_ - std::max(0.0, config_.land_handoff_height_m);
+              soft_descent_yaw_ = home_heading_;
               transition(MissionState::SoftDescent, now_s);
             }
           }
@@ -597,6 +627,7 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
             soft_descent_target_z_ = soft_descent_start_z_;
             soft_descent_handoff_z_ =
               home_z_ - std::max(0.0, config_.land_handoff_height_m);
+            soft_descent_yaw_ = home_heading_;
             transition(MissionState::SoftDescent, now_s);
           }
         }
@@ -635,6 +666,7 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
           soft_descent_target_z_ = soft_descent_start_z_;
           soft_descent_handoff_z_ =
             home_z_ - std::max(0.0, config_.land_handoff_height_m);
+          soft_descent_yaw_ = home_heading_;
           transition(MissionState::SoftDescent, now_s);
         } else {
           transition(MissionState::Landing, now_s);
@@ -666,6 +698,42 @@ MissionOutput MissionController::abort(const double now_s, const Telemetry & tel
     return output_for_state();
   }
   return fail(now_s, telemetry, "abort requested");
+}
+
+MissionOutput MissionController::request_operator_land(
+  const double now_s, const Telemetry & telemetry)
+{
+  if (!telemetry.armed || telemetry.landed) {
+    return output_for_state();
+  }
+
+  if (state_ == MissionState::SoftDescent || state_ == MissionState::Landing ||
+    state_ == MissionState::AbortLanding)
+  {
+    return output_for_state();
+  }
+
+  const bool active_flight_state =
+    state_ == MissionState::Takeoff || state_ == MissionState::GateSearchHold ||
+    state_ == MissionState::Hover || state_ == MissionState::GateApproach ||
+    state_ == MissionState::GateCross || state_ == MissionState::GateAlign ||
+    state_ == MissionState::Forward || state_ == MissionState::Return;
+  if (!active_flight_state) {
+    return output_for_state();
+  }
+
+  if (!position_is_fresh(telemetry) || !std::isfinite(telemetry.heading)) {
+    return fail(now_s, telemetry, "operator landing requested without valid local position");
+  }
+
+  soft_descent_x_ = telemetry.x;
+  soft_descent_y_ = telemetry.y;
+  soft_descent_start_z_ = telemetry.z;
+  soft_descent_target_z_ = telemetry.z;
+  soft_descent_handoff_z_ = home_z_ - std::max(0.0, config_.land_handoff_height_m);
+  soft_descent_yaw_ = telemetry.heading;
+  transition(MissionState::SoftDescent, now_s);
+  return output_for_state();
 }
 
 MissionState MissionController::state() const
@@ -1146,6 +1214,7 @@ MissionOutput MissionController::output_for_state() const
       output.target_x = soft_descent_x_;
       output.target_y = soft_descent_y_;
       output.target_z = soft_descent_target_z_;
+      output.target_yaw = soft_descent_yaw_;
       break;
     case MissionState::Forward:
       output.publish_setpoint = true;

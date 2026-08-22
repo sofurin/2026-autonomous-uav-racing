@@ -1,5 +1,6 @@
 #include <geometry_msgs/msg/vector3_stamped.hpp>
 #include <px4_msgs/msg/estimator_status_flags.hpp>
+#include <px4_msgs/msg/input_rc.hpp>
 #include <px4_msgs/msg/offboard_control_mode.hpp>
 #include <px4_msgs/msg/trajectory_setpoint.hpp>
 #include <px4_msgs/msg/vehicle_command.hpp>
@@ -123,6 +124,27 @@ public:
     auto_start_ = declare_parameter("auto_start", false);
     command_retry_s_ = declare_parameter("command_retry_s", 1.0);
     health_timeout_s_ = declare_parameter("health_timeout_s", 1.5);
+    const auto operator_land_rc_channel =
+      declare_parameter<int64_t>("operator_land_rc_channel", 8);
+    const auto operator_land_trigger_below_pwm =
+      declare_parameter<int64_t>("operator_land_trigger_below_pwm", 1300);
+    const auto operator_land_reset_above_pwm =
+      declare_parameter<int64_t>("operator_land_reset_above_pwm", 1700);
+    if (operator_land_rc_channel < 1 ||
+      operator_land_rc_channel > px4_msgs::msg::InputRc::RC_INPUT_MAX_CHANNELS)
+    {
+      throw std::invalid_argument("operator_land_rc_channel must be in [1, 18]");
+    }
+    if (operator_land_trigger_below_pwm < 800 || operator_land_trigger_below_pwm > 2200 ||
+      operator_land_reset_above_pwm < 800 || operator_land_reset_above_pwm > 2200 ||
+      operator_land_trigger_below_pwm >= operator_land_reset_above_pwm)
+    {
+      throw std::invalid_argument("invalid operator landing RC PWM thresholds");
+    }
+    operator_land_rc_channel_ = static_cast<std::size_t>(operator_land_rc_channel - 1);
+    operator_land_switch_ = std::make_unique<RcLandingSwitch>(
+      static_cast<std::uint16_t>(operator_land_trigger_below_pwm),
+      static_cast<std::uint16_t>(operator_land_reset_above_pwm));
     const auto local_position_topic = declare_parameter(
       "local_position_topic", std::string{"/fmu/out/vehicle_local_position_v1"});
     const auto vehicle_status_topic = declare_parameter(
@@ -133,6 +155,8 @@ public:
       "vio_sanity_topic", std::string{"/uav/vio_sanity_ok"});
     const auto land_detected_topic = declare_parameter(
       "land_detected_topic", std::string{"/fmu/out/vehicle_land_detected"});
+    const auto input_rc_topic = declare_parameter(
+      "input_rc_topic", std::string{"/fmu/out/input_rc"});
     const auto gate_guidance_topic = declare_parameter(
       "gate_guidance_topic", std::string{"/perception/square_gate/guidance_error"});
     const auto gate_guidance_valid_topic = declare_parameter(
@@ -205,6 +229,25 @@ public:
       land_detected_topic, input_qos,
       [this](const px4_msgs::msg::VehicleLandDetected::SharedPtr msg) {
         telemetry_.landed = msg->landed;
+      });
+    input_rc_sub_ = create_subscription<px4_msgs::msg::InputRc>(
+      input_rc_topic, input_qos,
+      [this](const px4_msgs::msg::InputRc::SharedPtr msg) {
+        const bool channel_available =
+          operator_land_rc_channel_ < msg->channel_count &&
+          operator_land_rc_channel_ < msg->values.size();
+        const bool signal_valid = channel_available && !msg->rc_failsafe && !msg->rc_lost;
+        const std::uint16_t pwm = channel_available ?
+          msg->values[operator_land_rc_channel_] : 0U;
+        if (operator_land_switch_->update(
+            pwm, signal_valid, telemetry_.armed && !telemetry_.landed))
+        {
+          operator_land_pending_ = true;
+          RCLCPP_WARN(
+            get_logger(),
+            "RC channel %zu requested controlled landing",
+            operator_land_rc_channel_ + 1U);
+        }
       });
     gate_guidance_sub_ = create_subscription<geometry_msgs::msg::Vector3Stamped>(
       gate_guidance_topic, 10,
@@ -347,7 +390,11 @@ private:
     }
 
     const auto previous_state = mission_->state();
-    const auto output = mission_->update(seconds_now(), telemetry_);
+    const bool operator_land_requested = operator_land_pending_;
+    operator_land_pending_ = false;
+    const auto output = operator_land_requested ?
+      mission_->request_operator_land(seconds_now(), telemetry_) :
+      mission_->update(seconds_now(), telemetry_);
     handle_output(output);
     publish_task_contract();
     if (mission_->state() != previous_state) {
@@ -475,6 +522,7 @@ private:
   }
 
   std::unique_ptr<MissionController> mission_;
+  std::unique_ptr<RcLandingSwitch> operator_land_switch_;
   Telemetry telemetry_{};
   bool auto_start_{false};
   bool auto_start_attempted_{false};
@@ -484,6 +532,8 @@ private:
   bool vio_sanity_received_{false};
   bool gate_guidance_received_{false};
   bool mission_metrics_started_{false};
+  bool operator_land_pending_{false};
+  std::size_t operator_land_rc_channel_{7U};
   double command_retry_s_{1.0};
   double health_timeout_s_{1.5};
   double last_command_s_{-std::numeric_limits<double>::infinity()};
@@ -501,6 +551,7 @@ private:
   rclcpp::Subscription<px4_msgs::msg::EstimatorStatusFlags>::SharedPtr estimator_status_sub_;
   rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr vio_sanity_sub_;
   rclcpp::Subscription<px4_msgs::msg::VehicleLandDetected>::SharedPtr land_detected_sub_;
+  rclcpp::Subscription<px4_msgs::msg::InputRc>::SharedPtr input_rc_sub_;
   rclcpp::Subscription<geometry_msgs::msg::Vector3Stamped>::SharedPtr gate_guidance_sub_;
   rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr gate_guidance_valid_sub_;
   rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr gate_centered_sub_;
