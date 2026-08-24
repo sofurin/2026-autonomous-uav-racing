@@ -275,6 +275,7 @@ bool MissionController::start(const double now_s)
   post_approach_alignment_ = false;
   completed_gate_count_ = 0;
   active_gate_lock_valid_ = false;
+  target_memory_ = GateTargetMemory{};
   completed_gate_centers_.clear();
   inter_gate_ready_s_ = 0.0;
   gate_cross_start_x_ = 0.0;
@@ -387,7 +388,7 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
           altitude >= search_altitude - cap_tolerance &&
           horizontal_error <= std::max(0.0, config_.target_tolerance_m);
         if (!telemetry.landed && altitude >= config_.gate_search_min_altitude_m &&
-          gate_guidance_is_fresh(telemetry))
+          gate_guidance_is_fresh(telemetry, now_s))
         {
           begin_gate_alignment(telemetry, now_s);
         } else if (search_cap_reached) {
@@ -403,7 +404,7 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
       }
       break;
     case MissionState::PostGateAcquire:
-      if (now_s >= inter_gate_ready_s_ && gate_guidance_is_fresh(telemetry)) {
+      if (now_s >= inter_gate_ready_s_ && gate_guidance_is_fresh(telemetry, now_s)) {
         begin_gate_alignment(telemetry, now_s);
       } else if (now_s - phase_started_s_ >=
         std::max(0.0, config_.post_gate_forward_acquire_s))
@@ -412,7 +413,7 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
       }
       break;
     case MissionState::GateSearchHold:
-      if (now_s >= inter_gate_ready_s_ && gate_guidance_is_fresh(telemetry)) {
+      if (now_s >= inter_gate_ready_s_ && gate_guidance_is_fresh(telemetry, now_s)) {
         begin_gate_alignment(telemetry, now_s);
       } else if (now_s - phase_started_s_ > std::max(0.0, config_.gate_search_timeout_s)) {
         return fail(now_s, telemetry, "gate search timed out without valid guidance");
@@ -442,7 +443,7 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
       const double alignment_target_dt_s =
         std::max(0.0, now_s - alignment_target_updated_s_);
       alignment_target_updated_s_ = now_s;
-      if (gate_guidance_is_fresh(telemetry)) {
+      if (gate_guidance_is_fresh(telemetry, now_s)) {
         update_active_gate_heading(telemetry);
         const double right_x = -std::sin(active_gate_heading_);
         const double right_y = std::cos(active_gate_heading_);
@@ -603,7 +604,7 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
       break;
     }
     case MissionState::GateApproach:
-      if (gate_guidance_is_fresh(telemetry) &&
+      if (gate_guidance_is_fresh(telemetry, now_s) &&
         telemetry.gate_forward_distance_m >
         std::max(0.0, config_.gate_cross_visual_servo_min_distance_m))
       {
@@ -621,7 +622,7 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
           dx * std::cos(active_gate_heading_) + dy * std::sin(active_gate_heading_);
         const double gate_plane_progress = std::max(
           0.0, gate_cross_distance_m_ - std::max(0.0, config_.gate_cross_clearance_m));
-      if (gate_guidance_is_fresh(telemetry) &&
+      if (gate_guidance_is_fresh(telemetry, now_s) &&
         telemetry.gate_forward_distance_m >
         std::max(0.0, config_.gate_cross_visual_servo_min_distance_m) &&
         forward_progress < gate_plane_progress)
@@ -632,6 +633,8 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
       if (gate_cross_reached(telemetry)) {
         completed_gate_centers_.push_back(active_gate_center_);
         ++completed_gate_count_;
+        target_memory_ = GateTargetMemory{};
+        target_memory_.epoch = completed_gate_count_;
         if (completed_gate_count_ < effective_gate_count()) {
           gate_search_hold_x_ = telemetry.x;
           gate_search_hold_y_ = telemetry.y;
@@ -785,6 +788,11 @@ GateShape MissionController::expected_gate_shape() const
 std::size_t MissionController::target_epoch() const
 {
   return completed_gate_count_;
+}
+
+GateTargetMemory MissionController::target_memory() const
+{
+  return target_memory_;
 }
 
 bool MissionController::within_flight_boundary(const Telemetry & telemetry) const
@@ -1028,7 +1036,8 @@ double MissionController::landing_target_y() const
          config_.landing_right_offset_m * std::cos(home_heading_);
 }
 
-bool MissionController::gate_guidance_is_fresh(const Telemetry & telemetry)
+bool MissionController::gate_guidance_is_fresh(
+  const Telemetry & telemetry, const double now_s)
 {
   const GateShape expected_shape = expected_gate_shape();
   const bool shape_matches = expected_shape == GateShape::Unknown ||
@@ -1040,7 +1049,16 @@ bool MissionController::gate_guidance_is_fresh(const Telemetry & telemetry)
     std::isfinite(telemetry.gate_vertical_error_m) &&
     std::isfinite(telemetry.gate_forward_distance_m) &&
     telemetry.gate_forward_distance_m >= 0.0;
-  if (!basic_guidance_is_fresh || guidance_matches_completed_gate(telemetry)) {
+  if (!basic_guidance_is_fresh) {
+    return false;
+  }
+  target_memory_.epoch = completed_gate_count_;
+  target_memory_.observation_seen = true;
+  target_memory_.last_observation_heading_rad = telemetry.heading;
+  target_memory_.last_observation_s = now_s;
+  target_memory_.last_observation_likely_completed =
+    guidance_matches_completed_gate(telemetry);
+  if (target_memory_.last_observation_likely_completed) {
     return false;
   }
   if (!active_gate_lock_valid_ && config_.active_gate_lock_radius_m > 0.0) {
@@ -1050,7 +1068,17 @@ bool MissionController::gate_guidance_is_fresh(const Telemetry & telemetry)
       return false;
     }
   }
-  return guidance_matches_active_gate(telemetry);
+  if (!guidance_matches_active_gate(telemetry)) {
+    return false;
+  }
+  GateWorldCenter candidate{};
+  if (!guidance_world_center(telemetry, candidate)) {
+    return false;
+  }
+  target_memory_.candidate_valid = true;
+  target_memory_.candidate_center = candidate;
+  ++target_memory_.observation_count;
+  return true;
 }
 
 bool MissionController::guidance_world_center(

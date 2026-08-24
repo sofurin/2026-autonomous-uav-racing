@@ -10,6 +10,7 @@
 #include <rclcpp/rclcpp.hpp>
 #include <std_msgs/msg/bool.hpp>
 #include <std_msgs/msg/float64.hpp>
+#include <std_msgs/msg/float64_multi_array.hpp>
 #include <std_msgs/msg/string.hpp>
 #include <std_msgs/msg/u_int32.hpp>
 #include <std_msgs/msg/u_int32_multi_array.hpp>
@@ -293,6 +294,8 @@ public:
       target_epoch_topic, rclcpp::QoS(1).reliable().transient_local());
     completed_gate_count_pub_ = create_publisher<std_msgs::msg::UInt32>(
       "~/completed_gate_count", rclcpp::QoS(1).reliable().transient_local());
+    target_memory_pub_ = create_publisher<std_msgs::msg::Float64MultiArray>(
+      "~/target_memory", rclcpp::QoS(10).reliable());
     relocalization_count_pub_ = create_publisher<std_msgs::msg::UInt32>(
       "~/relocalization_count", rclcpp::QoS(1).reliable().transient_local());
     reset_counters_pub_ = create_publisher<std_msgs::msg::UInt32MultiArray>(
@@ -489,6 +492,22 @@ private:
     completed.data = static_cast<std::uint32_t>(mission_->target_epoch());
     completed_gate_count_pub_->publish(completed);
 
+    const auto memory = mission_->target_memory();
+    std_msgs::msg::Float64MultiArray target_memory{};
+    // [seen, candidate_valid, likely_completed, epoch, observations,
+    //  world_x_m, world_y_m, observation_heading_rad, observation_time_s]
+    target_memory.data = {
+      memory.observation_seen ? 1.0 : 0.0,
+      memory.candidate_valid ? 1.0 : 0.0,
+      memory.last_observation_likely_completed ? 1.0 : 0.0,
+      static_cast<double>(memory.epoch),
+      static_cast<double>(memory.observation_count),
+      memory.candidate_center.x_m,
+      memory.candidate_center.y_m,
+      memory.last_observation_heading_rad,
+      memory.last_observation_s};
+    target_memory_pub_->publish(target_memory);
+
     std_msgs::msg::UInt32 relocalizations{};
     relocalizations.data = relocalization_tracker_.count();
     relocalization_count_pub_->publish(relocalizations);
@@ -558,6 +577,7 @@ private:
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr expected_gate_shape_pub_;
   rclcpp::Publisher<std_msgs::msg::UInt32>::SharedPtr target_epoch_pub_;
   rclcpp::Publisher<std_msgs::msg::UInt32>::SharedPtr completed_gate_count_pub_;
+  rclcpp::Publisher<std_msgs::msg::Float64MultiArray>::SharedPtr target_memory_pub_;
   rclcpp::Publisher<std_msgs::msg::UInt32>::SharedPtr relocalization_count_pub_;
   rclcpp::Publisher<std_msgs::msg::UInt32MultiArray>::SharedPtr reset_counters_pub_;
   rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr boundary_ok_pub_;

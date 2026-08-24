@@ -130,6 +130,7 @@ class GateAlignmentLaunchContractTest(unittest.TestCase):
         self.assertIn('"/offboard_mission/expected_gate_shape"', source)
         self.assertIn('"/offboard_mission/target_epoch"', source)
         self.assertIn('"/offboard_mission/completed_gate_count"', source)
+        self.assertIn('"/offboard_mission/target_memory"', source)
         self.assertIn('"/offboard_mission/relocalization_count"', source)
         self.assertIn('"/offboard_mission/reset_counters"', source)
         self.assertIn('"/offboard_mission/boundary_ok"', source)

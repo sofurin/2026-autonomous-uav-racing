@@ -89,6 +89,18 @@ struct GateWorldCenter
   double y_m{0.0};
 };
 
+struct GateTargetMemory
+{
+  bool observation_seen{false};
+  bool candidate_valid{false};
+  bool last_observation_likely_completed{false};
+  GateWorldCenter candidate_center{};
+  double last_observation_heading_rad{0.0};
+  double last_observation_s{0.0};
+  std::size_t epoch{0};
+  std::size_t observation_count{0};
+};
+
 std::vector<ArenaVertex> parse_arena_polygon(const std::vector<double> & coordinates);
 std::vector<ArenaVertex> parse_arena_polygon(const std::string & coordinates);
 
@@ -209,6 +221,7 @@ public:
   const std::string & reason() const;
   GateShape expected_gate_shape() const;
   std::size_t target_epoch() const;
+  GateTargetMemory target_memory() const;
   bool within_flight_boundary(const Telemetry & telemetry) const;
   static const char * state_name(MissionState state);
 
@@ -225,7 +238,7 @@ private:
   bool flight_boundary_exceeded(const Telemetry & telemetry) const;
   double landing_target_x() const;
   double landing_target_y() const;
-  bool gate_guidance_is_fresh(const Telemetry & telemetry);
+  bool gate_guidance_is_fresh(const Telemetry & telemetry, double now_s);
   bool guidance_world_center(
     const Telemetry & telemetry, GateWorldCenter & center) const;
   bool guidance_matches_active_gate(const Telemetry & telemetry) const;
@@ -280,6 +293,7 @@ private:
   GateWorldCenter active_gate_center_{};
   GateWorldCenter active_gate_lock_center_{};
   bool active_gate_lock_valid_{false};
+  GateTargetMemory target_memory_{};
   std::vector<GateWorldCenter> completed_gate_centers_{};
   double alignment_target_y_{0.0};
   double alignment_target_z_{0.0};

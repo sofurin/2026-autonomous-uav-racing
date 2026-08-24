@@ -66,6 +66,7 @@ def _start_bag(context):
         "/offboard_mission/expected_gate_shape",
         "/offboard_mission/target_epoch",
         "/offboard_mission/completed_gate_count",
+        "/offboard_mission/target_memory",
         "/offboard_mission/relocalization_count",
         "/offboard_mission/reset_counters",
         "/offboard_mission/boundary_ok",

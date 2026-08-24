@@ -2140,10 +2140,24 @@ TEST(MissionController, FullRotationSearchRejectsPreviouslyCrossedGate)
   mission.update(0.8, telemetry);
   EXPECT_EQ(mission.state(), MissionState::PostGateAcquire);
 
+  const auto old_gate_memory = mission.target_memory();
+  EXPECT_TRUE(old_gate_memory.observation_seen);
+  EXPECT_FALSE(old_gate_memory.candidate_valid);
+  EXPECT_TRUE(old_gate_memory.last_observation_likely_completed);
+  EXPECT_EQ(old_gate_memory.epoch, 1U);
+  EXPECT_NEAR(old_gate_memory.last_observation_heading_rad, telemetry.heading, 1e-6);
+  EXPECT_NEAR(old_gate_memory.last_observation_s, 0.8, 1e-6);
+
   telemetry.heading = 0.0;
   telemetry.gate_forward_distance_m = 1.0;
   mission.update(0.9, telemetry);
   EXPECT_EQ(mission.state(), MissionState::GateAlign);
+
+  const auto next_gate_memory = mission.target_memory();
+  EXPECT_TRUE(next_gate_memory.candidate_valid);
+  EXPECT_FALSE(next_gate_memory.last_observation_likely_completed);
+  EXPECT_EQ(next_gate_memory.epoch, 1U);
+  EXPECT_EQ(next_gate_memory.observation_count, 1U);
 }
 
 TEST(MissionController, ConfiguredArenaPolygonReplacesRadialBoundary)
