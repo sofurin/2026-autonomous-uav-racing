@@ -33,6 +33,13 @@ offboard_mission:
     completed_gate_exclusion_radius_m: 0.0
     gate_search_yaw_amplitude_rad: 1.5707963267948966
     gate_search_yaw_rate_rad_s: 0.35
+    # Search altitude dynamically across the obstacle-height envelope instead
+    # of assuming the next frame is level with the takeoff hover.
+    gate_search_vertical_min_altitude_m: 1.0
+    gate_search_vertical_rate_m_s: 0.15
+    # Reject one-frame contours and reacquire when alignment loses the target.
+    gate_acquire_hold_s: 0.4
+    gate_alignment_reacquire_timeout_s: 1.0
     gate_guidance_timeout_s: 0.5
     # Preserve the flight-proven straight single-gate behavior unless a course
     # profile explicitly opts into re-estimating the heading for every gate.

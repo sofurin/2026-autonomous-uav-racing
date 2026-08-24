@@ -223,7 +223,9 @@ def generate_launch_description():
             DeclareLaunchArgument(
                 "max_gate_heading_step_rad", default_value="0.35"
             ),
-            DeclareLaunchArgument("max_altitude_m", default_value="1.9"),
+            # Qualification obstacles may place their centers anywhere from
+            # 1 m to 3 m; keep this rule boundary configurable at launch time.
+            DeclareLaunchArgument("max_altitude_m", default_value="3.0"),
             DeclareLaunchArgument(
                 "max_horizontal_distance_m", default_value="0.0"
             ),

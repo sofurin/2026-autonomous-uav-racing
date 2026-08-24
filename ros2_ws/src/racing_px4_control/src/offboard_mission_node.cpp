@@ -82,6 +82,13 @@ public:
       "gate_search_yaw_amplitude_rad", 1.5707963267948966);
     config.gate_search_yaw_rate_rad_s = declare_parameter(
       "gate_search_yaw_rate_rad_s", 0.35);
+    config.gate_search_vertical_min_altitude_m = declare_parameter(
+      "gate_search_vertical_min_altitude_m", 0.0);
+    config.gate_search_vertical_rate_m_s = declare_parameter(
+      "gate_search_vertical_rate_m_s", 0.0);
+    config.gate_acquire_hold_s = declare_parameter("gate_acquire_hold_s", 0.0);
+    config.gate_alignment_reacquire_timeout_s = declare_parameter(
+      "gate_alignment_reacquire_timeout_s", 0.0);
     config.vio_search_slowdown_ratio = declare_parameter(
       "vio_search_slowdown_ratio", 0.5);
     config.vio_search_hold_ratio = declare_parameter(

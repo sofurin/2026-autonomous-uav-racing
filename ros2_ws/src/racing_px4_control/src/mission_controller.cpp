@@ -220,6 +220,18 @@ MissionController::MissionController(MissionConfig config)
   {
     throw std::invalid_argument("post-gate local search amplitude cannot be negative");
   }
+  if (!std::isfinite(config_.gate_search_vertical_min_altitude_m) ||
+    !std::isfinite(config_.gate_search_vertical_rate_m_s) ||
+    !std::isfinite(config_.gate_acquire_hold_s) ||
+    !std::isfinite(config_.gate_alignment_reacquire_timeout_s) ||
+    config_.gate_search_vertical_min_altitude_m < 0.0 ||
+    config_.gate_search_vertical_rate_m_s < 0.0 ||
+    config_.gate_acquire_hold_s < 0.0 ||
+    config_.gate_alignment_reacquire_timeout_s < 0.0 ||
+    config_.gate_search_vertical_min_altitude_m > config_.max_altitude_m)
+  {
+    throw std::invalid_argument("vertical gate search configuration is invalid");
+  }
   if (!std::isfinite(config_.vio_search_slowdown_ratio) ||
     !std::isfinite(config_.vio_search_hold_ratio) ||
     !std::isfinite(config_.vio_prediction_error_timeout_s) ||
@@ -402,7 +414,7 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
           altitude >= search_altitude - cap_tolerance &&
           horizontal_error <= std::max(0.0, config_.target_tolerance_m);
         if (!telemetry.landed && altitude >= config_.gate_search_min_altitude_m &&
-          gate_guidance_is_fresh(telemetry, now_s))
+          gate_acquisition_confirmed(telemetry, now_s))
         {
           begin_gate_alignment(telemetry, now_s);
         } else if (search_cap_reached) {
@@ -418,7 +430,7 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
       }
       break;
     case MissionState::PostGateAcquire:
-      if (now_s >= inter_gate_ready_s_ && gate_guidance_is_fresh(telemetry, now_s)) {
+      if (now_s >= inter_gate_ready_s_ && gate_acquisition_confirmed(telemetry, now_s)) {
         begin_gate_alignment(telemetry, now_s);
       } else if (now_s - phase_started_s_ >=
         std::max(0.0, config_.post_gate_forward_acquire_s))
@@ -427,7 +439,7 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
       }
       break;
     case MissionState::GateSearchHold:
-      if (now_s >= inter_gate_ready_s_ && gate_guidance_is_fresh(telemetry, now_s)) {
+      if (now_s >= inter_gate_ready_s_ && gate_acquisition_confirmed(telemetry, now_s)) {
         begin_gate_alignment(telemetry, now_s);
       } else if (now_s - phase_started_s_ > std::max(0.0, config_.gate_search_timeout_s)) {
         return fail(now_s, telemetry, "gate search timed out without valid guidance");
@@ -458,6 +470,7 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
         std::max(0.0, now_s - alignment_target_updated_s_);
       alignment_target_updated_s_ = now_s;
       if (gate_guidance_is_fresh(telemetry, now_s)) {
+        last_gate_vertical_error_m_ = telemetry.gate_vertical_error_m;
         update_active_gate_heading(telemetry);
         const double right_x = -std::sin(active_gate_heading_);
         const double right_y = std::cos(active_gate_heading_);
@@ -655,6 +668,14 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
         if (dropout_expired) {
           alignment_centered_ = false;
           alignment_centered_dropout_active_ = false;
+        }
+        const double reacquire_timeout_s =
+          std::max(0.0, config_.gate_alignment_reacquire_timeout_s);
+        if (config_.gate_search_hold_mode && reacquire_timeout_s > 0.0 &&
+          std::isfinite(telemetry.gate_guidance_age_s) &&
+          telemetry.gate_guidance_age_s > reacquire_timeout_s)
+        {
+          begin_gate_reacquisition(telemetry, now_s);
         }
       }
       break;
@@ -1135,6 +1156,25 @@ void MissionController::update_search_heading(
         (config_.vio_search_hold_ratio - config_.vio_search_slowdown_ratio);
     }
   }
+  const double vertical_rate = std::max(0.0, config_.gate_search_vertical_rate_m_s);
+  const double minimum_altitude = std::clamp(
+    config_.gate_search_vertical_min_altitude_m, 0.0,
+    std::max(0.0, config_.max_altitude_m));
+  const double maximum_altitude = std::max(minimum_altitude, config_.max_altitude_m);
+  if (vertical_rate > 0.0 && maximum_altitude > minimum_altitude) {
+    double altitude = std::clamp(
+      home_z_ - gate_search_hold_z_, minimum_altitude, maximum_altitude);
+    altitude += search_vertical_direction_ * vertical_rate *
+      std::clamp(rate_scale, 0.0, 1.0) * dt_s;
+    if (altitude >= maximum_altitude) {
+      altitude = maximum_altitude;
+      search_vertical_direction_ = -1.0;
+    } else if (altitude <= minimum_altitude) {
+      altitude = minimum_altitude;
+      search_vertical_direction_ = 1.0;
+    }
+    gate_search_hold_z_ = home_z_ - altitude;
+  }
   search_progress_rad_ += rate * std::clamp(rate_scale, 0.0, 1.0) * dt_s;
   double progress_rad = search_progress_rad_;
   if (config_.gate_search_full_rotation) {
@@ -1248,6 +1288,29 @@ bool MissionController::gate_guidance_is_fresh(
   return true;
 }
 
+bool MissionController::gate_acquisition_confirmed(
+  const Telemetry & telemetry, const double now_s)
+{
+  if (!gate_guidance_is_fresh(telemetry, now_s)) {
+    gate_acquire_started_ = false;
+    if (!preserve_gate_lock_during_acquisition_) {
+      active_gate_lock_valid_ = false;
+      target_memory_.candidate_valid = false;
+    }
+    return false;
+  }
+  const double hold_s = std::max(0.0, config_.gate_acquire_hold_s);
+  if (hold_s <= 0.0) {
+    return true;
+  }
+  if (!gate_acquire_started_) {
+    gate_acquire_started_ = true;
+    gate_acquire_started_s_ = now_s;
+    return false;
+  }
+  return now_s - gate_acquire_started_s_ >= hold_s;
+}
+
 bool MissionController::guidance_world_center(
   const Telemetry & telemetry, GateWorldCenter & center) const
 {
@@ -1352,6 +1415,8 @@ bool MissionController::gate_preflight_drift_is_stable(const Telemetry & telemet
 void MissionController::begin_gate_alignment(
   const Telemetry & telemetry, const double now_s, const bool post_approach)
 {
+  gate_acquire_started_ = false;
+  preserve_gate_lock_during_acquisition_ = false;
   if (!post_approach) {
     active_gate_lock_valid_ = guidance_world_center(
       telemetry, active_gate_lock_center_);
@@ -1368,6 +1433,28 @@ void MissionController::begin_gate_alignment(
   alignment_centered_dropout_active_ = false;
   post_approach_alignment_ = post_approach;
   transition(MissionState::GateAlign, now_s);
+}
+
+void MissionController::begin_gate_reacquisition(
+  const Telemetry & telemetry, const double now_s)
+{
+  gate_search_hold_x_ = telemetry.x;
+  gate_search_hold_y_ = telemetry.y;
+  const double minimum_altitude = std::clamp(
+    config_.gate_search_vertical_min_altitude_m, 0.0,
+    std::max(0.0, config_.max_altitude_m));
+  const double maximum_altitude = std::max(minimum_altitude, config_.max_altitude_m);
+  const double current_altitude = std::clamp(
+    home_z_ - telemetry.z, minimum_altitude, maximum_altitude);
+  gate_search_hold_z_ = home_z_ - current_altitude;
+  search_center_heading_ = active_gate_heading_;
+  search_heading_ = search_center_heading_;
+  search_vertical_direction_ = last_gate_vertical_error_m_ <= 0.0 ? 1.0 : -1.0;
+  gate_acquire_started_ = false;
+  preserve_gate_lock_during_acquisition_ = true;
+  alignment_centered_ = false;
+  alignment_centered_dropout_active_ = false;
+  transition(MissionState::GateSearchHold, now_s);
 }
 
 void MissionController::reset_preflight_stability()

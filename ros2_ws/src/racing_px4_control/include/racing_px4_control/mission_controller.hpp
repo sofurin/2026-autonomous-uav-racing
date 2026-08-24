@@ -134,6 +134,10 @@ struct MissionConfig
   bool gate_search_full_rotation{false};
   double gate_search_yaw_amplitude_rad{1.5707963267948966};
   double gate_search_yaw_rate_rad_s{0.35};
+  double gate_search_vertical_min_altitude_m{0.0};
+  double gate_search_vertical_rate_m_s{0.0};
+  double gate_acquire_hold_s{0.0};
+  double gate_alignment_reacquire_timeout_s{0.0};
   double vio_search_slowdown_ratio{0.5};
   double vio_search_hold_ratio{0.8};
   double vio_prediction_error_timeout_s{0.5};
@@ -252,6 +256,7 @@ private:
   double landing_target_x() const;
   double landing_target_y() const;
   bool gate_guidance_is_fresh(const Telemetry & telemetry, double now_s);
+  bool gate_acquisition_confirmed(const Telemetry & telemetry, double now_s);
   bool guidance_world_center(
     const Telemetry & telemetry, GateWorldCenter & center) const;
   bool guidance_matches_active_gate(const Telemetry & telemetry) const;
@@ -264,6 +269,7 @@ private:
   bool gate_preflight_drift_is_stable(const Telemetry & telemetry) const;
   void begin_gate_alignment(
     const Telemetry & telemetry, double now_s, bool post_approach = false);
+  void begin_gate_reacquisition(const Telemetry & telemetry, double now_s);
   void reset_preflight_stability();
   void capture_home(const Telemetry & telemetry);
   void transition(MissionState next, double now_s);
@@ -288,6 +294,10 @@ private:
   double search_heading_{0.0};
   double search_progress_rad_{0.0};
   double search_last_update_s_{0.0};
+  double search_vertical_direction_{1.0};
+  bool gate_acquire_started_{false};
+  double gate_acquire_started_s_{0.0};
+  bool preserve_gate_lock_during_acquisition_{false};
   bool preflight_stability_started_{false};
   double preflight_stable_since_s_{0.0};
   double preflight_anchor_x_{0.0};
@@ -325,6 +335,7 @@ private:
   bool post_approach_alignment_{false};
   double alignment_centered_since_s_{0.0};
   double alignment_centered_dropout_since_s_{0.0};
+  double last_gate_vertical_error_m_{0.0};
   std::size_t completed_gate_count_{0};
   double inter_gate_ready_s_{0.0};
   double gate_search_hold_x_{0.0};

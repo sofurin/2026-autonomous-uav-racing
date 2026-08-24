@@ -110,6 +110,9 @@ class GateAlignmentLaunchContractTest(unittest.TestCase):
             '"vio_prediction_error_timeout_s": vio_prediction_error_timeout_s', source
         )
         self.assertIn('"takeoff_altitude_m": "1.5"', source)
+        self.assertIn(
+            'DeclareLaunchArgument("max_altitude_m", default_value="3.0")', source
+        )
         self.assertIn('"gate_approach_standoff_m": "1.3"', source)
         self.assertIn(
             '"max_alignment_horizontal_target_speed_m_s": "0.15"', source
@@ -354,6 +357,16 @@ class GateAlignmentLaunchContractTest(unittest.TestCase):
         self.assertIn("gate_cross_max_horizontal_speed_m_s: 0.15", config)
         self.assertIn("gate_cross_max_vertical_speed_m_s: 0.10", config)
         self.assertIn("gate_cross_visual_servo_min_distance_m: 0.65", config)
+
+    def test_gate_search_reacquires_across_the_rule_height_envelope(self) -> None:
+        config = (
+            SRC_DIR / "racing_px4_control" / "config" / "px4_interface.yaml"
+        ).read_text(encoding="utf-8")
+
+        self.assertIn("gate_search_vertical_min_altitude_m: 1.0", config)
+        self.assertIn("gate_search_vertical_rate_m_s: 0.15", config)
+        self.assertIn("gate_acquire_hold_s: 0.4", config)
+        self.assertIn("gate_alignment_reacquire_timeout_s: 1.0", config)
 
     def test_hardware_uses_proven_visual_odometry_output_rate(self) -> None:
         source = (LAUNCH_DIR / "hardware.launch.py").read_text(encoding="utf-8")

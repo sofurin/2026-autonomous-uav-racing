@@ -597,6 +597,111 @@ TEST(MissionController, GateSearchAtCapTransitionsToAlignmentWhenGuidanceArrives
   EXPECT_NEAR(aligned.target_z, telemetry.z, 1e-6);
 }
 
+TEST(MissionController, GateSearchRequiresStableGuidanceBeforeAlignment)
+{
+  MissionConfig config{};
+  config.allow_mission_start = true;
+  config.enable_gate_alignment = true;
+  config.gate_search_hold_mode = true;
+  config.preflight_stable_s = 0.0;
+  config.warmup_duration_s = 0.0;
+  config.takeoff_altitude_m = 1.5;
+  config.max_altitude_m = 3.0;
+  config.gate_acquire_hold_s = 0.4;
+  MissionController mission{config};
+  auto telemetry = valid_telemetry();
+
+  advance_gate_search_to_takeoff(mission, telemetry);
+  telemetry.z = -1.5;
+  telemetry.gate_guidance_valid = true;
+  telemetry.gate_guidance_age_s = 0.0;
+
+  mission.update(0.4, telemetry);
+  EXPECT_EQ(mission.state(), MissionState::GateSearchHold);
+  mission.update(0.6, telemetry);
+  EXPECT_EQ(mission.state(), MissionState::GateSearchHold);
+  mission.update(0.81, telemetry);
+  EXPECT_EQ(mission.state(), MissionState::GateAlign);
+}
+
+TEST(MissionController, GateSearchReleasesAnUnconfirmedSpuriousTargetLock)
+{
+  MissionConfig config{};
+  config.allow_mission_start = true;
+  config.enable_gate_alignment = true;
+  config.gate_search_hold_mode = true;
+  config.preflight_stable_s = 0.0;
+  config.warmup_duration_s = 0.0;
+  config.takeoff_altitude_m = 1.5;
+  config.max_altitude_m = 3.0;
+  config.gate_acquire_hold_s = 0.4;
+  config.active_gate_lock_radius_m = 0.8;
+  MissionController mission{config};
+  auto telemetry = valid_telemetry();
+
+  advance_gate_search_to_takeoff(mission, telemetry);
+  telemetry.z = -1.5;
+  telemetry.gate_guidance_valid = true;
+  telemetry.gate_guidance_age_s = 0.0;
+  telemetry.gate_forward_distance_m = 1.0;
+  mission.update(0.4, telemetry);
+  ASSERT_EQ(mission.state(), MissionState::GateSearchHold);
+
+  telemetry.gate_guidance_valid = false;
+  telemetry.gate_guidance_age_s = 0.2;
+  mission.update(0.5, telemetry);
+
+  telemetry.gate_guidance_valid = true;
+  telemetry.gate_guidance_age_s = 0.0;
+  telemetry.gate_forward_distance_m = 3.0;
+  mission.update(0.6, telemetry);
+  mission.update(1.01, telemetry);
+
+  EXPECT_EQ(mission.state(), MissionState::GateAlign);
+}
+
+TEST(MissionController, GateAlignmentFallsBackToVerticalReacquireAfterGuidanceLoss)
+{
+  MissionConfig config{};
+  config.allow_mission_start = true;
+  config.enable_gate_alignment = true;
+  config.enable_gate_crossing = true;
+  config.gate_search_hold_mode = true;
+  config.preflight_stable_s = 0.0;
+  config.warmup_duration_s = 0.0;
+  config.takeoff_altitude_m = 1.5;
+  config.max_altitude_m = 3.0;
+  config.gate_search_vertical_min_altitude_m = 1.0;
+  config.gate_search_vertical_rate_m_s = 0.2;
+  config.gate_alignment_reacquire_timeout_s = 0.8;
+  config.gate_search_timeout_s = 20.0;
+  MissionController mission{config};
+  auto telemetry = valid_telemetry();
+
+  advance_gate_search_to_takeoff(mission, telemetry);
+  telemetry.z = -1.5;
+  telemetry.gate_guidance_valid = true;
+  telemetry.gate_guidance_age_s = 0.0;
+  telemetry.gate_vertical_error_m = -0.5;
+  mission.update(0.4, telemetry);
+  ASSERT_EQ(mission.state(), MissionState::GateAlign);
+  const auto guided = mission.update(0.5, telemetry);
+
+  telemetry.gate_guidance_valid = false;
+  telemetry.gate_guidance_age_s = 1.0;
+  const auto lost = mission.update(1.5, telemetry);
+  ASSERT_EQ(mission.state(), MissionState::GateSearchHold);
+  EXPECT_LT(guided.target_z, telemetry.z);
+  EXPECT_NEAR(lost.target_z, telemetry.z, 1e-6);
+
+  const auto climbing_search = mission.update(2.5, telemetry);
+  EXPECT_EQ(mission.state(), MissionState::GateSearchHold);
+  EXPECT_LT(climbing_search.target_z, lost.target_z);
+  const double search_altitude = -climbing_search.target_z;
+  EXPECT_GE(search_altitude, config.gate_search_vertical_min_altitude_m);
+  EXPECT_LE(search_altitude, config.max_altitude_m);
+}
+
 TEST(MissionController, GateSearchDoesNotStopAtGenericWaypointTolerance)
 {
   MissionConfig config{};
