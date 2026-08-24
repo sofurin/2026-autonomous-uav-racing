@@ -220,6 +220,15 @@ MissionController::MissionController(MissionConfig config)
   {
     throw std::invalid_argument("post-gate local search amplitude cannot be negative");
   }
+  if (!std::isfinite(config_.vio_search_slowdown_ratio) ||
+    !std::isfinite(config_.vio_search_hold_ratio) ||
+    !std::isfinite(config_.vio_prediction_error_timeout_s) ||
+    config_.vio_search_slowdown_ratio < 0.0 ||
+    config_.vio_search_hold_ratio <= config_.vio_search_slowdown_ratio ||
+    config_.vio_prediction_error_timeout_s <= 0.0)
+  {
+    throw std::invalid_argument("VIO-aware search thresholds are invalid");
+  }
   const bool has_post_gate_search =
     std::max(config_.gate_count, config_.task_sequence.size()) > 1U;
   const double post_gate_search_delay_s = has_post_gate_search ?
@@ -418,7 +427,7 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
       } else if (now_s - phase_started_s_ > std::max(0.0, config_.gate_search_timeout_s)) {
         return fail(now_s, telemetry, "gate search timed out without valid guidance");
       } else {
-        update_search_heading(now_s);
+        update_search_heading(now_s, telemetry);
       }
       break;
     case MissionState::Hover:
@@ -966,26 +975,46 @@ void MissionController::update_active_gate_heading(const Telemetry & telemetry)
     telemetry.heading + std::clamp(bearing_error, -maximum_step, maximum_step));
 }
 
-void MissionController::update_search_heading(const double now_s)
+void MissionController::update_search_heading(
+  const double now_s, const Telemetry & telemetry)
 {
   const double rate = std::max(0.0, config_.gate_search_yaw_rate_rad_s);
-  double elapsed_s = std::max(0.0, now_s - phase_started_s_);
+  const double dt_s = std::max(0.0, now_s - search_last_update_s_);
+  search_last_update_s_ = now_s;
+  double rate_scale = 1.0;
+  const bool prediction_error_is_fresh =
+    std::isfinite(telemetry.vio_prediction_error_ratio) &&
+    std::isfinite(telemetry.vio_prediction_error_age_s) &&
+    telemetry.vio_prediction_error_age_s >= 0.0 &&
+    telemetry.vio_prediction_error_age_s <= config_.vio_prediction_error_timeout_s;
+  if (prediction_error_is_fresh) {
+    const double ratio = std::max(0.0, telemetry.vio_prediction_error_ratio);
+    if (ratio >= config_.vio_search_hold_ratio) {
+      rate_scale = 0.0;
+    } else if (ratio > config_.vio_search_slowdown_ratio) {
+      rate_scale =
+        (config_.vio_search_hold_ratio - ratio) /
+        (config_.vio_search_hold_ratio - config_.vio_search_slowdown_ratio);
+    }
+  }
+  search_progress_rad_ += rate * std::clamp(rate_scale, 0.0, 1.0) * dt_s;
+  double progress_rad = search_progress_rad_;
   if (config_.gate_search_full_rotation) {
     if (completed_gate_count_ > 0U) {
       const double local_amplitude =
         std::max(0.0, config_.post_gate_local_search_amplitude_rad);
       if (local_amplitude > 1e-9 && rate > 1e-9) {
-        const double local_duration_s = 2.0 * std::acos(-1.0) * local_amplitude / rate;
-        if (elapsed_s < local_duration_s) {
+        const double local_progress_rad = 2.0 * std::acos(-1.0) * local_amplitude;
+        if (progress_rad < local_progress_rad) {
           search_heading_ = wrapped_angle(
             search_center_heading_ +
-            local_amplitude * std::sin(rate * elapsed_s / local_amplitude));
+            local_amplitude * std::sin(progress_rad / local_amplitude));
           return;
         }
-        elapsed_s -= local_duration_s;
+        progress_rad -= local_progress_rad;
       }
     }
-    search_heading_ = wrapped_angle(search_center_heading_ + rate * elapsed_s);
+    search_heading_ = wrapped_angle(search_center_heading_ + progress_rad);
     return;
   }
   const double amplitude = std::max(0.0, config_.gate_search_yaw_amplitude_rad);
@@ -994,7 +1023,7 @@ void MissionController::update_search_heading(const double now_s)
     return;
   }
   search_heading_ = wrapped_angle(
-    search_center_heading_ + amplitude * std::sin(rate * elapsed_s / amplitude));
+    search_center_heading_ + amplitude * std::sin(progress_rad / amplitude));
 }
 
 bool MissionController::flight_boundary_exceeded(const Telemetry & telemetry) const
@@ -1225,6 +1254,10 @@ void MissionController::transition(const MissionState next, const double now_s)
 {
   state_ = next;
   phase_started_s_ = now_s;
+  if (next == MissionState::GateSearchHold) {
+    search_progress_rad_ = 0.0;
+    search_last_update_s_ = now_s;
+  }
 }
 
 MissionOutput MissionController::output_for_state() const

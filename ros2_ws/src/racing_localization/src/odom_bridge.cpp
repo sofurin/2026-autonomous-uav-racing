@@ -20,6 +20,7 @@
 #include <nav_msgs/msg/odometry.hpp>
 #include <geometry_msgs/msg/pose_with_covariance_stamped.hpp>
 #include <std_msgs/msg/bool.hpp>
+#include <std_msgs/msg/float64.hpp>
 #include <px4_ros2/navigation/experimental/local_position_measurement_interface.hpp>
 #include <px4_ros2/utils/frame_conversion.hpp>
 #include <Eigen/Eigen>
@@ -266,6 +267,8 @@ public:
     auto sanity_qos = rclcpp::QoS(rclcpp::KeepLast(1)).reliable().transient_local();
     pub_vio_sanity_ = this->create_publisher<std_msgs::msg::Bool>(
       "/uav/vio_sanity_ok", sanity_qos);
+    pub_vio_prediction_error_ratio_ = this->create_publisher<std_msgs::msg::Float64>(
+      "/uav/vio_prediction_error_ratio", rclcpp::QoS(10).best_effort());
     publish_vio_sanity(vio_sanity_latch_.healthy());
     const auto heartbeat_period = std::chrono::duration_cast<std::chrono::nanoseconds>(
       std::chrono::duration<double>(vio_sanity_heartbeat_period_s));
@@ -448,6 +451,14 @@ private:
           const double speed = std::max(
             static_cast<double>(velocity->norm()),
             static_cast<double>(last_gate_velocity_->norm()));
+          const E predicted_delta =
+            0.5F * (*velocity + *last_gate_velocity_) * static_cast<float>(dt);
+          const double prediction_error =
+            static_cast<double>((delta_position - predicted_delta).norm());
+          std_msgs::msg::Float64 prediction_error_ratio{};
+          prediction_error_ratio.data =
+            prediction_error / max_position_prediction_error_m_;
+          pub_vio_prediction_error_ratio_->publish(prediction_error_ratio);
           if (speed > max_vio_speed_m_s_) {
             latch_gate_fault("VIO speed", speed, max_vio_speed_m_s_);
             valid = false;
@@ -457,10 +468,6 @@ private:
           // small visual corrections must not be rejected merely because the
           // instantaneous propagated velocity does not predict them exactly.
           if (valid && position_step > max_position_step_m_) {
-            const E predicted_delta =
-              0.5F * (*velocity + *last_gate_velocity_) * static_cast<float>(dt);
-            const double prediction_error =
-              static_cast<double>((delta_position - predicted_delta).norm());
             if (prediction_error > max_position_prediction_error_m_) {
               valid = false;
               if (prediction_error_gate_.observe_violation()) {
@@ -659,6 +666,7 @@ private:
 
   std::unique_ptr<OdomBridge> bridge_;
   rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr pub_vio_sanity_;
+  rclcpp::Publisher<std_msgs::msg::Float64>::SharedPtr pub_vio_prediction_error_ratio_;
   rclcpp::TimerBase::SharedPtr vio_sanity_heartbeat_timer_;
   rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr sub_odom_;
   rclcpp::Subscription<geometry_msgs::msg::PoseWithCovarianceStamped>::SharedPtr sub_pose_;

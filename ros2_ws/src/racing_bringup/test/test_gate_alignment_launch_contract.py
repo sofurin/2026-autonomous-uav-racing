@@ -102,6 +102,11 @@ class GateAlignmentLaunchContractTest(unittest.TestCase):
         self.assertIn(
             '"max_gate_heading_step_rad": max_gate_heading_step_rad', source
         )
+        self.assertIn('"vio_search_slowdown_ratio": vio_search_slowdown_ratio', source)
+        self.assertIn('"vio_search_hold_ratio": vio_search_hold_ratio', source)
+        self.assertIn(
+            '"vio_prediction_error_timeout_s": vio_prediction_error_timeout_s', source
+        )
         self.assertIn('"takeoff_altitude_m": "1.5"', source)
         self.assertIn('"gate_approach_standoff_m": "1.3"', source)
         self.assertIn(
@@ -131,6 +136,7 @@ class GateAlignmentLaunchContractTest(unittest.TestCase):
         self.assertIn('"/offboard_mission/target_epoch"', source)
         self.assertIn('"/offboard_mission/completed_gate_count"', source)
         self.assertIn('"/offboard_mission/target_memory"', source)
+        self.assertIn('"/uav/vio_prediction_error_ratio"', source)
         self.assertIn('"/offboard_mission/relocalization_count"', source)
         self.assertIn('"/offboard_mission/reset_counters"', source)
         self.assertIn('"/offboard_mission/boundary_ok"', source)
@@ -234,6 +240,11 @@ class GateAlignmentLaunchContractTest(unittest.TestCase):
         )
         self.assertIn(
             '"max_gate_heading_step_rad": max_gate_heading_step_rad', source
+        )
+        self.assertIn('"vio_search_slowdown_ratio": vio_search_slowdown_ratio', source)
+        self.assertIn('"vio_search_hold_ratio": vio_search_hold_ratio', source)
+        self.assertIn(
+            '"vio_prediction_error_timeout_s": vio_prediction_error_timeout_s', source
         )
         self.assertIn(
             '"gate_approach_standoff_m": gate_approach_standoff_m', source

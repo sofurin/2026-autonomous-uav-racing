@@ -97,6 +97,11 @@ def generate_launch_description():
     post_gate_local_search_amplitude_rad = LaunchConfiguration(
         "post_gate_local_search_amplitude_rad"
     )
+    vio_search_slowdown_ratio = LaunchConfiguration("vio_search_slowdown_ratio")
+    vio_search_hold_ratio = LaunchConfiguration("vio_search_hold_ratio")
+    vio_prediction_error_timeout_s = LaunchConfiguration(
+        "vio_prediction_error_timeout_s"
+    )
     enable_per_gate_heading = LaunchConfiguration("enable_per_gate_heading")
     max_gate_heading_step_rad = LaunchConfiguration("max_gate_heading_step_rad")
     gate_approach_standoff_m = LaunchConfiguration("gate_approach_standoff_m")
@@ -220,6 +225,9 @@ def generate_launch_description():
             "post_gate_local_search_amplitude_rad": (
                 post_gate_local_search_amplitude_rad
             ),
+            "vio_search_slowdown_ratio": vio_search_slowdown_ratio,
+            "vio_search_hold_ratio": vio_search_hold_ratio,
+            "vio_prediction_error_timeout_s": vio_prediction_error_timeout_s,
             "enable_per_gate_heading": enable_per_gate_heading,
             "max_gate_heading_step_rad": max_gate_heading_step_rad,
             "gate_approach_standoff_m": gate_approach_standoff_m,
@@ -321,6 +329,11 @@ def generate_launch_description():
             ),
             DeclareLaunchArgument(
                 "post_gate_local_search_amplitude_rad", default_value="0.25"
+            ),
+            DeclareLaunchArgument("vio_search_slowdown_ratio", default_value="0.5"),
+            DeclareLaunchArgument("vio_search_hold_ratio", default_value="0.8"),
+            DeclareLaunchArgument(
+                "vio_prediction_error_timeout_s", default_value="0.5"
             ),
             DeclareLaunchArgument("enable_per_gate_heading", default_value="false"),
             DeclareLaunchArgument(

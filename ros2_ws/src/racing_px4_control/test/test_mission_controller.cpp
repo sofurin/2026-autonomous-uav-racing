@@ -2084,6 +2084,43 @@ TEST(MissionController, UnknownCourseSearchCanCoverFullRotation)
   EXPECT_NEAR(std::abs(behind.target_yaw), std::acos(-1.0), 1e-6);
 }
 
+TEST(MissionController, GateSearchSlowsAndHoldsAsVioPredictionErrorRises)
+{
+  MissionConfig config{};
+  config.allow_mission_start = true;
+  config.allow_arming_command = true;
+  config.warmup_duration_s = 0.0;
+  config.enable_gate_alignment = true;
+  config.enable_gate_crossing = true;
+  config.gate_search_hold_mode = true;
+  config.preflight_stable_s = 0.0;
+  config.gate_search_timeout_s = 20.0;
+  config.gate_search_full_rotation = true;
+  config.gate_search_yaw_rate_rad_s = 0.5;
+  config.vio_search_slowdown_ratio = 0.5;
+  config.vio_search_hold_ratio = 0.8;
+  MissionController mission{config};
+  auto telemetry = valid_telemetry();
+
+  advance_gate_search_to_takeoff(mission, telemetry);
+  telemetry.z = -1.0;
+  mission.update(0.4, telemetry);
+  ASSERT_EQ(mission.state(), MissionState::GateSearchHold);
+
+  telemetry.vio_prediction_error_ratio = 0.65;
+  telemetry.vio_prediction_error_age_s = 0.0;
+  const auto slowed = mission.update(1.4, telemetry);
+  EXPECT_NEAR(slowed.target_yaw, 0.25, 1e-6);
+
+  telemetry.vio_prediction_error_ratio = 0.85;
+  const auto held = mission.update(2.4, telemetry);
+  EXPECT_NEAR(held.target_yaw, slowed.target_yaw, 1e-6);
+
+  telemetry.vio_prediction_error_ratio = 0.0;
+  const auto recovered = mission.update(3.4, telemetry);
+  EXPECT_NEAR(recovered.target_yaw, slowed.target_yaw + 0.5, 1e-6);
+}
+
 TEST(MissionController, RejectsFullRotationSearchThatTimesOutBeforeOneTurn)
 {
   MissionConfig config{};

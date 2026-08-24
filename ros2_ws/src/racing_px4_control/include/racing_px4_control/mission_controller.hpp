@@ -134,6 +134,9 @@ struct MissionConfig
   bool gate_search_full_rotation{false};
   double gate_search_yaw_amplitude_rad{1.5707963267948966};
   double gate_search_yaw_rate_rad_s{0.35};
+  double vio_search_slowdown_ratio{0.5};
+  double vio_search_hold_ratio{0.8};
+  double vio_prediction_error_timeout_s{0.5};
   double gate_guidance_timeout_s{0.5};
   double completed_gate_exclusion_radius_m{0.0};
   double active_gate_lock_radius_m{0.8};
@@ -178,6 +181,8 @@ struct Telemetry
   bool velocity_valid{false};
   bool heading_good_for_control{false};
   bool dead_reckoning{true};
+  double vio_prediction_error_ratio{0.0};
+  double vio_prediction_error_age_s{0.0};
   double position_age_s{0.0};
   double x{0.0};
   double y{0.0};
@@ -234,7 +239,7 @@ private:
   void update_gate_cross_visual_target(const Telemetry & telemetry);
   void update_gate_approach_visual_target(const Telemetry & telemetry);
   void update_active_gate_heading(const Telemetry & telemetry);
-  void update_search_heading(double now_s);
+  void update_search_heading(double now_s, const Telemetry & telemetry);
   bool flight_boundary_exceeded(const Telemetry & telemetry) const;
   double landing_target_x() const;
   double landing_target_y() const;
@@ -269,6 +274,8 @@ private:
   double active_gate_heading_{0.0};
   double search_center_heading_{0.0};
   double search_heading_{0.0};
+  double search_progress_rad_{0.0};
+  double search_last_update_s_{0.0};
   bool preflight_stability_started_{false};
   double preflight_stable_since_s_{0.0};
   double preflight_anchor_x_{0.0};

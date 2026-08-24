@@ -82,6 +82,12 @@ public:
       "gate_search_yaw_amplitude_rad", 1.5707963267948966);
     config.gate_search_yaw_rate_rad_s = declare_parameter(
       "gate_search_yaw_rate_rad_s", 0.35);
+    config.vio_search_slowdown_ratio = declare_parameter(
+      "vio_search_slowdown_ratio", 0.5);
+    config.vio_search_hold_ratio = declare_parameter(
+      "vio_search_hold_ratio", 0.8);
+    config.vio_prediction_error_timeout_s = declare_parameter(
+      "vio_prediction_error_timeout_s", 0.5);
     config.gate_guidance_timeout_s = declare_parameter("gate_guidance_timeout_s", 0.5);
     config.enable_per_gate_heading = declare_parameter("enable_per_gate_heading", false);
     config.max_gate_heading_step_rad = declare_parameter(
@@ -150,6 +156,9 @@ public:
       "estimator_status_topic", std::string{"/fmu/out/estimator_status_flags"});
     const auto vio_sanity_topic = declare_parameter(
       "vio_sanity_topic", std::string{"/uav/vio_sanity_ok"});
+    const auto vio_prediction_error_ratio_topic = declare_parameter(
+      "vio_prediction_error_ratio_topic",
+      std::string{"/uav/vio_prediction_error_ratio"});
     const auto land_detected_topic = declare_parameter(
       "land_detected_topic", std::string{"/fmu/out/vehicle_land_detected"});
     const auto manual_control_topic = declare_parameter(
@@ -221,6 +230,13 @@ public:
         telemetry_.vio_sanity_ok = msg->data;
         last_vio_sanity_rx_ = now();
         vio_sanity_received_ = true;
+      });
+    vio_prediction_error_ratio_sub_ = create_subscription<std_msgs::msg::Float64>(
+      vio_prediction_error_ratio_topic, rclcpp::QoS(10).best_effort(),
+      [this](const std_msgs::msg::Float64::SharedPtr msg) {
+        telemetry_.vio_prediction_error_ratio = msg->data;
+        last_vio_prediction_error_rx_ = now();
+        vio_prediction_error_received_ = true;
       });
     land_detected_sub_ = create_subscription<px4_msgs::msg::VehicleLandDetected>(
       land_detected_topic, input_qos,
@@ -370,6 +386,9 @@ private:
       (now() - last_position_rx_).seconds() : std::numeric_limits<double>::infinity();
     telemetry_.gate_guidance_age_s = gate_guidance_received_ ?
       (now() - last_gate_guidance_rx_).seconds() :
+      std::numeric_limits<double>::infinity();
+    telemetry_.vio_prediction_error_age_s = vio_prediction_error_received_ ?
+      (now() - last_vio_prediction_error_rx_).seconds() :
       std::numeric_limits<double>::infinity();
     if (!vehicle_status_received_ ||
       (now() - last_vehicle_status_rx_).seconds() > health_timeout_s_)
@@ -544,6 +563,7 @@ private:
   bool vehicle_status_received_{false};
   bool estimator_status_received_{false};
   bool vio_sanity_received_{false};
+  bool vio_prediction_error_received_{false};
   bool gate_guidance_received_{false};
   bool mission_metrics_started_{false};
   bool operator_land_pending_{false};
@@ -558,12 +578,15 @@ private:
   rclcpp::Time last_vehicle_status_rx_{0, 0, RCL_ROS_TIME};
   rclcpp::Time last_estimator_status_rx_{0, 0, RCL_ROS_TIME};
   rclcpp::Time last_vio_sanity_rx_{0, 0, RCL_ROS_TIME};
+  rclcpp::Time last_vio_prediction_error_rx_{0, 0, RCL_ROS_TIME};
   rclcpp::Time last_gate_guidance_rx_{0, 0, RCL_ROS_TIME};
 
   rclcpp::Subscription<px4_msgs::msg::VehicleLocalPosition>::SharedPtr local_position_sub_;
   rclcpp::Subscription<px4_msgs::msg::VehicleStatus>::SharedPtr vehicle_status_sub_;
   rclcpp::Subscription<px4_msgs::msg::EstimatorStatusFlags>::SharedPtr estimator_status_sub_;
   rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr vio_sanity_sub_;
+  rclcpp::Subscription<std_msgs::msg::Float64>::SharedPtr
+    vio_prediction_error_ratio_sub_;
   rclcpp::Subscription<px4_msgs::msg::VehicleLandDetected>::SharedPtr land_detected_sub_;
   rclcpp::Subscription<px4_msgs::msg::ManualControlSetpoint>::SharedPtr manual_control_sub_;
   rclcpp::Subscription<geometry_msgs::msg::Vector3Stamped>::SharedPtr gate_guidance_sub_;
