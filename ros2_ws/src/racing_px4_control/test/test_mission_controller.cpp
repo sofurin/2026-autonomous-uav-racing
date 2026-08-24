@@ -1816,11 +1816,92 @@ TEST(MissionController, MultiGateMissionHoldsAtFirstCrossingForNextGate)
   telemetry.x = 1.0;
   const auto hold = mission.update(0.8, telemetry);
 
-  EXPECT_EQ(mission.state(), MissionState::GateSearchHold);
+  EXPECT_EQ(mission.state(), MissionState::PostGateAcquire);
   EXPECT_TRUE(hold.publish_setpoint);
   EXPECT_NEAR(hold.target_x, 1.0, 1e-6);
   EXPECT_NEAR(hold.target_y, 0.0, 1e-6);
   EXPECT_NEAR(hold.target_z, -1.0, 1e-6);
+}
+
+TEST(MissionController, PostGateSearchLooksForwardBeforeStartingYawSweep)
+{
+  MissionConfig config{};
+  config.allow_mission_start = true;
+  config.allow_arming_command = true;
+  config.warmup_duration_s = 0.0;
+  config.hover_duration_s = 0.0;
+  config.enable_gate_alignment = true;
+  config.enable_gate_crossing = true;
+  config.preflight_stable_s = 0.0;
+  config.alignment_hold_s = 0.0;
+  config.gate_count = 2;
+  config.inter_gate_settle_s = 0.0;
+  config.gate_search_timeout_s = 20.0;
+  config.gate_search_full_rotation = true;
+  config.gate_search_yaw_rate_rad_s = 0.5;
+  MissionController mission{config};
+  auto telemetry = valid_telemetry();
+
+  advance_gate_alignment_to_align(mission, telemetry);
+  telemetry.gate_guidance_valid = true;
+  telemetry.gate_guidance_age_s = 0.0;
+  telemetry.gate_forward_distance_m = 0.5;
+  telemetry.gate_centered = true;
+  mission.update(0.6, telemetry);
+  mission.update(0.7, telemetry);
+  ASSERT_EQ(mission.state(), MissionState::GateCross);
+
+  telemetry.x = 1.0;
+  const auto entered_search = mission.update(0.8, telemetry);
+  ASSERT_EQ(mission.state(), MissionState::PostGateAcquire);
+  telemetry.gate_guidance_valid = false;
+  telemetry.gate_guidance_age_s = 1.0;
+  const auto forward_observation = mission.update(1.8, telemetry);
+
+  EXPECT_NEAR(forward_observation.target_yaw, entered_search.target_yaw, 1e-6);
+}
+
+TEST(MissionController, PostGateSearchUsesLocalSweepBeforeFullRotation)
+{
+  MissionConfig config{};
+  config.allow_mission_start = true;
+  config.allow_arming_command = true;
+  config.warmup_duration_s = 0.0;
+  config.hover_duration_s = 0.0;
+  config.enable_gate_alignment = true;
+  config.enable_gate_crossing = true;
+  config.preflight_stable_s = 0.0;
+  config.alignment_hold_s = 0.0;
+  config.gate_count = 2;
+  config.inter_gate_settle_s = 0.0;
+  config.gate_search_timeout_s = 24.0;
+  config.gate_search_full_rotation = true;
+  config.gate_search_yaw_rate_rad_s = 0.5;
+  MissionController mission{config};
+  auto telemetry = valid_telemetry();
+
+  advance_gate_alignment_to_align(mission, telemetry);
+  telemetry.gate_guidance_valid = true;
+  telemetry.gate_guidance_age_s = 0.0;
+  telemetry.gate_forward_distance_m = 0.5;
+  telemetry.gate_centered = true;
+  mission.update(0.6, telemetry);
+  mission.update(0.7, telemetry);
+  ASSERT_EQ(mission.state(), MissionState::GateCross);
+  telemetry.x = 1.0;
+  mission.update(0.8, telemetry);
+
+  telemetry.gate_guidance_valid = false;
+  telemetry.gate_guidance_age_s = 3.0;
+  mission.update(2.31, telemetry);
+  ASSERT_EQ(mission.state(), MissionState::GateSearchHold);
+  const auto local_search = mission.update(3.8, telemetry);
+  const double local_sweep_duration_s = 2.0 * std::acos(-1.0) * 0.25 / 0.5;
+  const auto wide_search = mission.update(
+    2.31 + local_sweep_duration_s + 1.0, telemetry);
+
+  EXPECT_LE(std::abs(local_search.target_yaw), 0.25 + 1e-6);
+  EXPECT_NEAR(wide_search.target_yaw, 0.5, 1e-6);
 }
 
 TEST(MissionController, MultiGateMissionWaitsForSettledFreshNextObservation)
@@ -1848,10 +1929,10 @@ TEST(MissionController, MultiGateMissionWaitsForSettledFreshNextObservation)
   mission.update(0.7, telemetry);
   telemetry.x = 1.0;
   mission.update(0.8, telemetry);
-  ASSERT_EQ(mission.state(), MissionState::GateSearchHold);
+  ASSERT_EQ(mission.state(), MissionState::PostGateAcquire);
 
   mission.update(1.0, telemetry);
-  EXPECT_EQ(mission.state(), MissionState::GateSearchHold);
+  EXPECT_EQ(mission.state(), MissionState::PostGateAcquire);
 
   telemetry.gate_guidance_age_s = 0.0;
   mission.update(1.4, telemetry);
@@ -1898,7 +1979,7 @@ TEST(MissionController, QualificationTaskSequenceFiltersAndAdvancesGateShape)
   telemetry.x = 1.0;
   mission.update(0.9, telemetry);
 
-  EXPECT_EQ(mission.state(), MissionState::GateSearchHold);
+  EXPECT_EQ(mission.state(), MissionState::PostGateAcquire);
   EXPECT_EQ(mission.expected_gate_shape(), GateShape::Circle);
   EXPECT_EQ(mission.target_epoch(), 1U);
 }
@@ -2049,7 +2130,7 @@ TEST(MissionController, FullRotationSearchRejectsPreviouslyCrossedGate)
   telemetry.x = crossing.target_x;
   telemetry.y = crossing.target_y;
   mission.update(0.7, telemetry);
-  ASSERT_EQ(mission.state(), MissionState::GateSearchHold);
+  ASSERT_EQ(mission.state(), MissionState::PostGateAcquire);
 
   const double old_gate_dx = 0.5 - telemetry.x;
   const double old_gate_dy = 0.2 - telemetry.y;
@@ -2057,7 +2138,7 @@ TEST(MissionController, FullRotationSearchRejectsPreviouslyCrossedGate)
   telemetry.gate_forward_distance_m = std::hypot(old_gate_dx, old_gate_dy);
   telemetry.gate_horizontal_error_m = 0.0;
   mission.update(0.8, telemetry);
-  EXPECT_EQ(mission.state(), MissionState::GateSearchHold);
+  EXPECT_EQ(mission.state(), MissionState::PostGateAcquire);
 
   telemetry.heading = 0.0;
   telemetry.gate_forward_distance_m = 1.0;
@@ -2218,7 +2299,7 @@ TEST(MissionController, SeededRandomizedQualificationCompletesAndLands)
     now_s += 0.1;
     EXPECT_EQ(mission.target_epoch(), gate + 1U);
     if (gate + 1U < config.task_sequence.size()) {
-      EXPECT_EQ(mission.state(), MissionState::GateSearchHold);
+      EXPECT_EQ(mission.state(), MissionState::PostGateAcquire);
     } else {
       EXPECT_EQ(mission.state(), MissionState::Return);
       EXPECT_NEAR(after_crossing.target_x, 0.0, 1e-6);

@@ -82,6 +82,24 @@ class GateAlignmentLaunchContractTest(unittest.TestCase):
             '"gate_search_yaw_rate_rad_s": gate_search_yaw_rate_rad_s', source
         )
         self.assertIn(
+            'DeclareLaunchArgument(\n'
+            '                "post_gate_forward_acquire_s", default_value="1.5"',
+            source,
+        )
+        self.assertIn(
+            '"post_gate_forward_acquire_s": post_gate_forward_acquire_s', source
+        )
+        self.assertIn(
+            'DeclareLaunchArgument(\n'
+            '                "post_gate_local_search_amplitude_rad", default_value="0.25"',
+            source,
+        )
+        self.assertRegex(
+            source,
+            r'"post_gate_local_search_amplitude_rad":\s+'
+            r'\(?\s*post_gate_local_search_amplitude_rad',
+        )
+        self.assertIn(
             '"max_gate_heading_step_rad": max_gate_heading_step_rad', source
         )
         self.assertIn('"takeoff_altitude_m": "1.5"', source)
@@ -194,6 +212,24 @@ class GateAlignmentLaunchContractTest(unittest.TestCase):
         )
         self.assertIn(
             '"gate_search_yaw_rate_rad_s": gate_search_yaw_rate_rad_s', source
+        )
+        self.assertIn(
+            'DeclareLaunchArgument(\n'
+            '                "post_gate_forward_acquire_s", default_value="1.5"',
+            source,
+        )
+        self.assertIn(
+            '"post_gate_forward_acquire_s": post_gate_forward_acquire_s', source
+        )
+        self.assertIn(
+            'DeclareLaunchArgument(\n'
+            '                "post_gate_local_search_amplitude_rad", default_value="0.25"',
+            source,
+        )
+        self.assertRegex(
+            source,
+            r'"post_gate_local_search_amplitude_rad":\s+'
+            r'\(?\s*post_gate_local_search_amplitude_rad',
         )
         self.assertIn(
             '"max_gate_heading_step_rad": max_gate_heading_step_rad', source

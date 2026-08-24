@@ -132,6 +132,12 @@ def generate_launch_description():
     gate_search_yaw_rate_rad_s = LaunchConfiguration(
         "gate_search_yaw_rate_rad_s"
     )
+    post_gate_forward_acquire_s = LaunchConfiguration(
+        "post_gate_forward_acquire_s"
+    )
+    post_gate_local_search_amplitude_rad = LaunchConfiguration(
+        "post_gate_local_search_amplitude_rad"
+    )
     max_gate_heading_step_rad = LaunchConfiguration("max_gate_heading_step_rad")
     max_altitude_m = LaunchConfiguration("max_altitude_m")
     max_horizontal_distance_m = LaunchConfiguration("max_horizontal_distance_m")
@@ -190,6 +196,12 @@ def generate_launch_description():
             ),
             DeclareLaunchArgument(
                 "gate_search_yaw_rate_rad_s", default_value="0.35"
+            ),
+            DeclareLaunchArgument(
+                "post_gate_forward_acquire_s", default_value="1.5"
+            ),
+            DeclareLaunchArgument(
+                "post_gate_local_search_amplitude_rad", default_value="0.25"
             ),
             DeclareLaunchArgument(
                 "max_gate_heading_step_rad", default_value="0.35"
@@ -263,6 +275,10 @@ def generate_launch_description():
                     "active_gate_lock_radius_m": "0.8",
                     "gate_search_yaw_amplitude_rad": gate_search_yaw_amplitude_rad,
                     "gate_search_yaw_rate_rad_s": gate_search_yaw_rate_rad_s,
+                    "post_gate_forward_acquire_s": post_gate_forward_acquire_s,
+                    "post_gate_local_search_amplitude_rad": (
+                        post_gate_local_search_amplitude_rad
+                    ),
                     "enable_per_gate_heading": enable_per_gate_heading,
                     "max_gate_heading_step_rad": max_gate_heading_step_rad,
                     "gate_approach_standoff_m": "1.3",

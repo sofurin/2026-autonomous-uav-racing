@@ -210,12 +210,28 @@ std::vector<ArenaVertex> parse_arena_polygon(const std::string & coordinates)
 MissionController::MissionController(MissionConfig config)
 : config_(std::move(config))
 {
+  if (!std::isfinite(config_.post_gate_forward_acquire_s) ||
+    config_.post_gate_forward_acquire_s < 0.0)
+  {
+    throw std::invalid_argument("post-gate forward acquire duration cannot be negative");
+  }
+  if (!std::isfinite(config_.post_gate_local_search_amplitude_rad) ||
+    config_.post_gate_local_search_amplitude_rad < 0.0)
+  {
+    throw std::invalid_argument("post-gate local search amplitude cannot be negative");
+  }
+  const bool has_post_gate_search =
+    std::max(config_.gate_count, config_.task_sequence.size()) > 1U;
+  const double post_gate_search_delay_s = has_post_gate_search ?
+    2.0 * std::acos(-1.0) * config_.post_gate_local_search_amplitude_rad /
+    std::max(1e-9, config_.gate_search_yaw_rate_rad_s) : 0.0;
   if (config_.gate_search_full_rotation &&
     (!std::isfinite(config_.gate_search_timeout_s) ||
     !std::isfinite(config_.gate_search_yaw_rate_rad_s) ||
     config_.gate_search_timeout_s <= 0.0 ||
     config_.gate_search_yaw_rate_rad_s <= 0.0 ||
-    config_.gate_search_timeout_s * config_.gate_search_yaw_rate_rad_s <
+    (config_.gate_search_timeout_s - post_gate_search_delay_s) *
+    config_.gate_search_yaw_rate_rad_s <
     2.0 * std::acos(-1.0)))
   {
     throw std::invalid_argument(
@@ -384,6 +400,15 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
           telemetry, home_x_, home_y_, home_z_ - config_.takeoff_altitude_m))
       {
         transition(MissionState::Hover, now_s);
+      }
+      break;
+    case MissionState::PostGateAcquire:
+      if (now_s >= inter_gate_ready_s_ && gate_guidance_is_fresh(telemetry)) {
+        begin_gate_alignment(telemetry, now_s);
+      } else if (now_s - phase_started_s_ >=
+        std::max(0.0, config_.post_gate_forward_acquire_s))
+      {
+        transition(MissionState::GateSearchHold, now_s);
       }
       break;
     case MissionState::GateSearchHold:
@@ -618,7 +643,7 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
           active_gate_lock_valid_ = false;
           search_center_heading_ = active_gate_heading_;
           search_heading_ = search_center_heading_;
-          transition(MissionState::GateSearchHold, now_s);
+          transition(MissionState::PostGateAcquire, now_s);
         } else {
           if (config_.use_landing_target) {
             transition(MissionState::Return, now_s);
@@ -716,7 +741,8 @@ MissionOutput MissionController::request_operator_land(
   }
 
   const bool active_flight_state =
-    state_ == MissionState::Takeoff || state_ == MissionState::GateSearchHold ||
+    state_ == MissionState::Takeoff || state_ == MissionState::PostGateAcquire ||
+    state_ == MissionState::GateSearchHold ||
     state_ == MissionState::Hover || state_ == MissionState::GateApproach ||
     state_ == MissionState::GateCross || state_ == MissionState::GateAlign ||
     state_ == MissionState::Forward || state_ == MissionState::Return;
@@ -775,6 +801,7 @@ const char * MissionController::state_name(const MissionState state)
     case MissionState::WaitForOffboard: return "wait_for_offboard";
     case MissionState::WaitForArm: return "wait_for_arm";
     case MissionState::Takeoff: return "takeoff";
+    case MissionState::PostGateAcquire: return "post_gate_acquire";
     case MissionState::GateSearchHold: return "gate_search_hold";
     case MissionState::Hover: return "hover";
     case MissionState::GateAlign: return "gate_align";
@@ -934,8 +961,22 @@ void MissionController::update_active_gate_heading(const Telemetry & telemetry)
 void MissionController::update_search_heading(const double now_s)
 {
   const double rate = std::max(0.0, config_.gate_search_yaw_rate_rad_s);
-  const double elapsed_s = std::max(0.0, now_s - phase_started_s_);
+  double elapsed_s = std::max(0.0, now_s - phase_started_s_);
   if (config_.gate_search_full_rotation) {
+    if (completed_gate_count_ > 0U) {
+      const double local_amplitude =
+        std::max(0.0, config_.post_gate_local_search_amplitude_rad);
+      if (local_amplitude > 1e-9 && rate > 1e-9) {
+        const double local_duration_s = 2.0 * std::acos(-1.0) * local_amplitude / rate;
+        if (elapsed_s < local_duration_s) {
+          search_heading_ = wrapped_angle(
+            search_center_heading_ +
+            local_amplitude * std::sin(rate * elapsed_s / local_amplitude));
+          return;
+        }
+        elapsed_s -= local_duration_s;
+      }
+    }
     search_heading_ = wrapped_angle(search_center_heading_ + rate * elapsed_s);
     return;
   }
@@ -1077,7 +1118,7 @@ bool MissionController::phase_timed_out(const double now_s) const
 bool MissionController::state_requires_offboard() const
 {
   return state_ == MissionState::Takeoff || state_ == MissionState::Hover ||
-         state_ == MissionState::GateSearchHold ||
+         state_ == MissionState::PostGateAcquire || state_ == MissionState::GateSearchHold ||
          state_ == MissionState::GateAlign || state_ == MissionState::GateApproach ||
          state_ == MissionState::Forward ||
          state_ == MissionState::GateCross || state_ == MissionState::Return ||
@@ -1183,6 +1224,7 @@ MissionOutput MissionController::output_for_state() const
       output.target_y = landing_target_y();
       output.target_z = flight_z;
       break;
+    case MissionState::PostGateAcquire:
     case MissionState::GateSearchHold:
       output.publish_setpoint = true;
       output.target_x = gate_search_hold_x_;
