@@ -164,7 +164,7 @@ case "$action" in
 
     launch_command="$source_chain && exec ros2 launch racing_bringup gate_alignment.launch.py gate_count:=4 enable_circle_detection:=true"
     printf -v quoted_launch '%q' "$launch_command"
-    start_command="mkdir -p '$log_dir' '$(dirname -- "$pid_file")'; timestamp=\$(date +%Y%m%d_%H%M%S); log='$log_dir'/nuc_race_\${timestamp}.log; nohup bash -lc $quoted_launch >\"\$log\" 2>&1 & pid=\$!; printf '%s\\n' \"\$pid\" >'$pid_file'; printf 'pid=%s log=%s\\n' \"\$pid\" \"\$log\""
+    start_command="mkdir -p '$log_dir' '$(dirname -- "$pid_file")'; timestamp=\$(date +%Y%m%d_%H%M%S); log='$log_dir'/nuc_race_\${timestamp}.log; nohup setsid bash -lc $quoted_launch >\"\$log\" 2>&1 & pid=\$!; printf '%s\\n' \"\$pid\" >'$pid_file'; printf 'pid=%s log=%s\\n' \"\$pid\" \"\$log\""
     in_container "$start_command"
     ;;
 
@@ -246,7 +246,17 @@ case "$action" in
       exit 5
     fi
 
-    in_container "kill -INT '$current_pid'"
+    if ! in_container "/bin/kill -INT -- -'$current_pid'"; then
+      printf '无法向飞行栈进程组发送停止信号（pgid=%s）；保留 PID 文件。\n' \
+        "$current_pid" >&2
+      exit 5
+    fi
+    if ! in_container \
+      "for _ in \$(seq 1 50); do if ! kill -0 '$current_pid' 2>/dev/null; then exit 0; fi; sleep 0.1; done; exit 1"; then
+      printf '飞行栈进程组未在 5 秒内退出（pgid=%s）；保留 PID 文件以便继续处理。\n' \
+        "$current_pid" >&2
+      exit 5
+    fi
     in_container "rm -f '$pid_file'"
     printf 'Stopped NUC race stack (pid=%s).\n' "$current_pid"
     ;;

@@ -41,6 +41,9 @@ def _fake_docker(tmp_path: Path, *, px4_msgs_prefix: str | None = None) -> tuple
         "  printf 'data: standby\\n'\n"
         "elif [[ \"$command_text\" == *'kill -INT'* ]]; then\n"
         "  exit 0\n"
+        "elif [[ \"$command_text\" == *'for _ in '* && \"$command_text\" == *'kill -0'* ]]; then\n"
+        "  if [[ \"${FAKE_STOP_TIMEOUT:-false}\" == true ]]; then exit 1; fi\n"
+        "  exit 0\n"
         "fi\n",
         encoding="utf-8",
     )
@@ -88,6 +91,7 @@ def test_start_uses_verified_underlay_and_cannot_start_or_arm_mission(tmp_path: 
     assert "/offboard_mission/start" not in calls
     assert "allow_arming_command:=true" not in calls
     assert "auto_start:=true" not in calls
+    assert "nohup setsid bash -lc" in calls
 
 
 def test_build_uses_the_pinned_runtime_underlay_and_runs_tests(tmp_path: Path) -> None:
@@ -160,3 +164,24 @@ def test_stop_fails_closed_when_vehicle_status_is_unavailable(tmp_path: Path) ->
     assert result.returncode != 0
     assert "无法确认飞控已上锁" in result.stderr
     assert "kill -INT" not in calls
+
+
+def test_stop_signals_the_entire_isolated_launch_process_group(tmp_path: Path) -> None:
+    result, calls = _run(tmp_path, "stop", FAKE_PID="4321")
+
+    assert result.returncode == 0, result.stderr
+    assert "kill -INT -- -'4321'" in calls
+    assert "kill -INT '4321'" not in calls
+
+
+def test_stop_preserves_pid_file_when_process_group_does_not_exit(tmp_path: Path) -> None:
+    result, calls = _run(
+        tmp_path,
+        "stop",
+        FAKE_PID="4321",
+        FAKE_STOP_TIMEOUT="true",
+    )
+
+    assert result.returncode != 0
+    assert "未在 5 秒内退出" in result.stderr
+    assert "rm -f '/root/docker_ws/run/nuc_race.pid'" not in calls
