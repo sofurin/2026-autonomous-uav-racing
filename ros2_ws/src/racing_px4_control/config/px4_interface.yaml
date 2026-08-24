@@ -40,6 +40,9 @@ offboard_mission:
     # Reject one-frame contours and reacquire when alignment loses the target.
     gate_acquire_hold_s: 0.4
     gate_alignment_reacquire_timeout_s: 1.0
+    # Same-gate reacquisition stays near its last observed center. Unknown
+    # next-gate search still uses the full configured altitude envelope.
+    gate_reacquire_vertical_half_span_m: 0.25
     gate_guidance_timeout_s: 0.5
     # Preserve the flight-proven straight single-gate behavior unless a course
     # profile explicitly opts into re-estimating the heading for every gate.

@@ -138,6 +138,7 @@ struct MissionConfig
   double gate_search_vertical_rate_m_s{0.0};
   double gate_acquire_hold_s{0.0};
   double gate_alignment_reacquire_timeout_s{0.0};
+  double gate_reacquire_vertical_half_span_m{0.25};
   double vio_search_slowdown_ratio{0.5};
   double vio_search_hold_ratio{0.8};
   double vio_prediction_error_timeout_s{0.5};
@@ -295,6 +296,9 @@ private:
   double search_progress_rad_{0.0};
   double search_last_update_s_{0.0};
   double search_vertical_direction_{1.0};
+  bool search_is_reacquisition_{false};
+  double search_vertical_min_altitude_m_{0.0};
+  double search_vertical_max_altitude_m_{0.0};
   bool gate_acquire_started_{false};
   double gate_acquire_started_s_{0.0};
   bool preserve_gate_lock_during_acquisition_{false};

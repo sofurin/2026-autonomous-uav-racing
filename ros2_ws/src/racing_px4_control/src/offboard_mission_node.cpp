@@ -89,6 +89,8 @@ public:
     config.gate_acquire_hold_s = declare_parameter("gate_acquire_hold_s", 0.0);
     config.gate_alignment_reacquire_timeout_s = declare_parameter(
       "gate_alignment_reacquire_timeout_s", 0.0);
+    config.gate_reacquire_vertical_half_span_m = declare_parameter(
+      "gate_reacquire_vertical_half_span_m", 0.25);
     config.vio_search_slowdown_ratio = declare_parameter(
       "vio_search_slowdown_ratio", 0.5);
     config.vio_search_hold_ratio = declare_parameter(

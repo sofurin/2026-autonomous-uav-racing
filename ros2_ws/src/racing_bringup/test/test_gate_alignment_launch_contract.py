@@ -367,6 +367,7 @@ class GateAlignmentLaunchContractTest(unittest.TestCase):
         self.assertIn("gate_search_vertical_rate_m_s: 0.15", config)
         self.assertIn("gate_acquire_hold_s: 0.4", config)
         self.assertIn("gate_alignment_reacquire_timeout_s: 1.0", config)
+        self.assertIn("gate_reacquire_vertical_half_span_m: 0.25", config)
 
     def test_hardware_uses_proven_visual_odometry_output_rate(self) -> None:
         source = (LAUNCH_DIR / "hardware.launch.py").read_text(encoding="utf-8")
