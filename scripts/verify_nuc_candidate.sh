@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 
-set -euo pipefail
+set -eo pipefail
 
 if [[ $# -ne 1 ]]; then
   echo "usage: $0 /absolute/path/to/candidate/ros2_ws" >&2
@@ -23,6 +23,7 @@ fi
 
 source /opt/ros/humble/setup.bash
 source /root/docker_ws/uav/install/setup.bash
+set -u
 
 cd "$candidate_ws"
 colcon build \
