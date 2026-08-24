@@ -2028,6 +2028,66 @@ TEST(MissionController, QualificationGateUsesPerLegHeadingForCrossing)
   EXPECT_GT(crossing.target_x, 0.0);
 }
 
+TEST(MissionController, GateNormalBuildsPreAndPostGateWaypoints)
+{
+  MissionConfig config{};
+  config.allow_mission_start = true;
+  config.allow_arming_command = true;
+  config.warmup_duration_s = 0.0;
+  config.enable_gate_alignment = true;
+  config.enable_gate_crossing = true;
+  config.gate_search_hold_mode = true;
+  config.preflight_stable_s = 0.0;
+  config.alignment_hold_s = 0.0;
+  config.enable_per_gate_heading = true;
+  config.max_gate_heading_step_rad = 1.0;
+  config.gate_approach_standoff_m = 1.0;
+  config.gate_cross_clearance_m = 0.5;
+  MissionController mission{config};
+  auto telemetry = valid_telemetry();
+
+  advance_gate_search_to_takeoff(mission, telemetry);
+  telemetry.z = -1.0;
+  telemetry.gate_guidance_valid = true;
+  telemetry.gate_guidance_age_s = 0.0;
+  telemetry.gate_forward_distance_m = 2.0;
+  telemetry.gate_horizontal_error_m = 0.0;
+  telemetry.gate_vertical_error_m = 0.0;
+  telemetry.gate_normal_valid = true;
+  telemetry.gate_normal_age_s = 0.0;
+  telemetry.gate_normal_forward = std::sqrt(3.0) / 2.0;
+  telemetry.gate_normal_right = 0.5;
+  telemetry.gate_normal_down = 0.0;
+  const auto alignment = mission.update(0.4, telemetry);
+  ASSERT_EQ(mission.state(), MissionState::GateAlign);
+  EXPECT_NEAR(alignment.target_yaw, std::acos(-1.0) / 6.0, 1e-6);
+
+  telemetry.gate_centered = true;
+  mission.update(0.5, telemetry);
+  const auto pre_gate = mission.update(0.6, telemetry);
+  ASSERT_EQ(mission.state(), MissionState::GateApproach);
+  EXPECT_NEAR(pre_gate.target_x, 2.0 - std::sqrt(3.0) / 2.0, 1e-6);
+  EXPECT_NEAR(pre_gate.target_y, -0.5, 1e-6);
+  EXPECT_NEAR(pre_gate.target_z, -1.0, 1e-6);
+
+  telemetry.x = pre_gate.target_x;
+  telemetry.y = pre_gate.target_y;
+  telemetry.z = pre_gate.target_z;
+  telemetry.heading = std::acos(-1.0) / 6.0;
+  telemetry.gate_forward_distance_m = 1.0;
+  telemetry.gate_normal_forward = 1.0;
+  telemetry.gate_normal_right = 0.0;
+  mission.update(0.7, telemetry);
+  ASSERT_EQ(mission.state(), MissionState::GateAlign);
+  mission.update(0.8, telemetry);
+  const auto post_gate = mission.update(0.9, telemetry);
+
+  ASSERT_EQ(mission.state(), MissionState::GateCross);
+  EXPECT_NEAR(post_gate.target_x, 2.0 + std::sqrt(3.0) / 4.0, 1e-6);
+  EXPECT_NEAR(post_gate.target_y, 0.25, 1e-6);
+  EXPECT_NEAR(post_gate.target_z, -1.0, 1e-6);
+}
+
 TEST(MissionController, GateSearchYawSweepIsBoundedAndConfigurable)
 {
   MissionConfig config{};

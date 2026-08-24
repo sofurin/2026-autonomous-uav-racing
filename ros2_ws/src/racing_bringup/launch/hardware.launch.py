@@ -103,6 +103,8 @@ def generate_launch_description():
         "vio_prediction_error_timeout_s"
     )
     enable_per_gate_heading = LaunchConfiguration("enable_per_gate_heading")
+    enable_gate_normal_path = LaunchConfiguration("enable_gate_normal_path")
+    gate_normal_timeout_s = LaunchConfiguration("gate_normal_timeout_s")
     max_gate_heading_step_rad = LaunchConfiguration("max_gate_heading_step_rad")
     gate_approach_standoff_m = LaunchConfiguration("gate_approach_standoff_m")
     initial_alignment_guidance_dropout_grace_s = LaunchConfiguration(
@@ -229,6 +231,8 @@ def generate_launch_description():
             "vio_search_hold_ratio": vio_search_hold_ratio,
             "vio_prediction_error_timeout_s": vio_prediction_error_timeout_s,
             "enable_per_gate_heading": enable_per_gate_heading,
+            "enable_gate_normal_path": enable_gate_normal_path,
+            "gate_normal_timeout_s": gate_normal_timeout_s,
             "max_gate_heading_step_rad": max_gate_heading_step_rad,
             "gate_approach_standoff_m": gate_approach_standoff_m,
             "initial_alignment_guidance_dropout_grace_s": (
@@ -336,6 +340,8 @@ def generate_launch_description():
                 "vio_prediction_error_timeout_s", default_value="0.5"
             ),
             DeclareLaunchArgument("enable_per_gate_heading", default_value="false"),
+            DeclareLaunchArgument("enable_gate_normal_path", default_value="true"),
+            DeclareLaunchArgument("gate_normal_timeout_s", default_value="0.5"),
             DeclareLaunchArgument(
                 "max_gate_heading_step_rad", default_value="0.35"
             ),

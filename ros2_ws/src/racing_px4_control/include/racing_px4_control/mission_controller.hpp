@@ -141,6 +141,8 @@ struct MissionConfig
   double completed_gate_exclusion_radius_m{0.0};
   double active_gate_lock_radius_m{0.8};
   bool enable_per_gate_heading{false};
+  bool enable_gate_normal_path{true};
+  double gate_normal_timeout_s{0.5};
   double max_gate_heading_step_rad{0.35};
   double initial_alignment_guidance_dropout_grace_s{0.0};
   double post_approach_guidance_dropout_grace_s{0.5};
@@ -197,6 +199,11 @@ struct Telemetry
   double gate_guidance_age_s{0.0};
   double gate_horizontal_error_m{0.0};
   double gate_vertical_error_m{0.0};
+  bool gate_normal_valid{false};
+  double gate_normal_age_s{0.0};
+  double gate_normal_forward{1.0};
+  double gate_normal_right{0.0};
+  double gate_normal_down{0.0};
   GateShape gate_shape{GateShape::Unknown};
 };
 
@@ -239,6 +246,7 @@ private:
   void update_gate_cross_visual_target(const Telemetry & telemetry);
   void update_gate_approach_visual_target(const Telemetry & telemetry);
   void update_active_gate_heading(const Telemetry & telemetry);
+  bool gate_normal_is_fresh(const Telemetry & telemetry) const;
   void update_search_heading(double now_s, const Telemetry & telemetry);
   bool flight_boundary_exceeded(const Telemetry & telemetry) const;
   double landing_target_x() const;
@@ -272,6 +280,10 @@ private:
   double home_z_{0.0};
   double home_heading_{0.0};
   double active_gate_heading_{0.0};
+  bool active_gate_normal_valid_{false};
+  double active_gate_direction_x_{1.0};
+  double active_gate_direction_y_{0.0};
+  double active_gate_direction_z_{0.0};
   double search_center_heading_{0.0};
   double search_heading_{0.0};
   double search_progress_rad_{0.0};
@@ -290,14 +302,17 @@ private:
   double gate_approach_target_z_{0.0};
   double gate_approach_start_x_{0.0};
   double gate_approach_start_y_{0.0};
+  double gate_approach_start_z_{0.0};
   double gate_approach_distance_m_{0.0};
   double gate_cross_target_x_{0.0};
   double gate_cross_target_y_{0.0};
   double gate_cross_target_z_{0.0};
   double gate_cross_start_x_{0.0};
   double gate_cross_start_y_{0.0};
+  double gate_cross_start_z_{0.0};
   double gate_cross_distance_m_{0.0};
   GateWorldCenter active_gate_center_{};
+  double active_gate_center_z_{0.0};
   GateWorldCenter active_gate_lock_center_{};
   bool active_gate_lock_valid_{false};
   GateTargetMemory target_memory_{};

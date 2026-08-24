@@ -90,6 +90,8 @@ public:
       "vio_prediction_error_timeout_s", 0.5);
     config.gate_guidance_timeout_s = declare_parameter("gate_guidance_timeout_s", 0.5);
     config.enable_per_gate_heading = declare_parameter("enable_per_gate_heading", false);
+    config.enable_gate_normal_path = declare_parameter("enable_gate_normal_path", true);
+    config.gate_normal_timeout_s = declare_parameter("gate_normal_timeout_s", 0.5);
     config.max_gate_heading_step_rad = declare_parameter(
       "max_gate_heading_step_rad", 0.35);
     config.initial_alignment_guidance_dropout_grace_s = declare_parameter(
@@ -171,6 +173,8 @@ public:
       "gate_centered_topic", std::string{"/perception/square_gate/centered"});
     const auto gate_shape_topic = declare_parameter(
       "gate_shape_topic", std::string{"/perception/square_gate/shape"});
+    const auto gate_normal_topic = declare_parameter(
+      "gate_normal_topic", std::string{"/perception/square_gate/normal"});
     const auto expected_gate_shape_topic = declare_parameter(
       "expected_gate_shape_topic", std::string{"/offboard_mission/expected_gate_shape"});
     const auto target_epoch_topic = declare_parameter(
@@ -295,6 +299,27 @@ public:
           telemetry_.gate_shape = GateShape::Unknown;
         }
       });
+    gate_normal_sub_ = create_subscription<geometry_msgs::msg::Vector3Stamped>(
+      gate_normal_topic, 10,
+      [this](const geometry_msgs::msg::Vector3Stamped::SharedPtr msg) {
+        // Perception publishes the gate normal pointing back toward the camera
+        // in optical coordinates (right, down, forward). Negate it to obtain
+        // the passage direction in body FRD coordinates.
+        const double forward = -msg->vector.z;
+        const double right = -msg->vector.x;
+        const double down = -msg->vector.y;
+        const double magnitude = std::sqrt(
+          forward * forward + right * right + down * down);
+        telemetry_.gate_normal_valid =
+          std::isfinite(magnitude) && magnitude > 1e-6 && forward > 0.0;
+        if (telemetry_.gate_normal_valid) {
+          telemetry_.gate_normal_forward = forward / magnitude;
+          telemetry_.gate_normal_right = right / magnitude;
+          telemetry_.gate_normal_down = down / magnitude;
+          last_gate_normal_rx_ = now();
+          gate_normal_received_ = true;
+        }
+      });
 
     offboard_mode_pub_ = create_publisher<px4_msgs::msg::OffboardControlMode>(
       "/fmu/in/offboard_control_mode", 10);
@@ -389,6 +414,9 @@ private:
       std::numeric_limits<double>::infinity();
     telemetry_.vio_prediction_error_age_s = vio_prediction_error_received_ ?
       (now() - last_vio_prediction_error_rx_).seconds() :
+      std::numeric_limits<double>::infinity();
+    telemetry_.gate_normal_age_s = gate_normal_received_ ?
+      (now() - last_gate_normal_rx_).seconds() :
       std::numeric_limits<double>::infinity();
     if (!vehicle_status_received_ ||
       (now() - last_vehicle_status_rx_).seconds() > health_timeout_s_)
@@ -565,6 +593,7 @@ private:
   bool vio_sanity_received_{false};
   bool vio_prediction_error_received_{false};
   bool gate_guidance_received_{false};
+  bool gate_normal_received_{false};
   bool mission_metrics_started_{false};
   bool operator_land_pending_{false};
   std::size_t operator_land_aux_index_{0U};
@@ -579,6 +608,7 @@ private:
   rclcpp::Time last_estimator_status_rx_{0, 0, RCL_ROS_TIME};
   rclcpp::Time last_vio_sanity_rx_{0, 0, RCL_ROS_TIME};
   rclcpp::Time last_vio_prediction_error_rx_{0, 0, RCL_ROS_TIME};
+  rclcpp::Time last_gate_normal_rx_{0, 0, RCL_ROS_TIME};
   rclcpp::Time last_gate_guidance_rx_{0, 0, RCL_ROS_TIME};
 
   rclcpp::Subscription<px4_msgs::msg::VehicleLocalPosition>::SharedPtr local_position_sub_;
@@ -593,6 +623,7 @@ private:
   rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr gate_guidance_valid_sub_;
   rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr gate_centered_sub_;
   rclcpp::Subscription<std_msgs::msg::String>::SharedPtr gate_shape_sub_;
+  rclcpp::Subscription<geometry_msgs::msg::Vector3Stamped>::SharedPtr gate_normal_sub_;
   rclcpp::Publisher<px4_msgs::msg::OffboardControlMode>::SharedPtr offboard_mode_pub_;
   rclcpp::Publisher<px4_msgs::msg::TrajectorySetpoint>::SharedPtr trajectory_pub_;
   rclcpp::Publisher<px4_msgs::msg::VehicleCommand>::SharedPtr vehicle_command_pub_;

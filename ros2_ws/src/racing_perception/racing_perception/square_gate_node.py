@@ -64,6 +64,7 @@ class SquareGateDetectorNode(Node):
             "/camera/realsense2_camera/depth/camera_info",
         )
         self.declare_parameter("pose_topic", "/perception/square_gate/pose")
+        self.declare_parameter("normal_topic", "/perception/square_gate/normal")
         self.declare_parameter("size_topic", "/perception/square_gate/size")
         self.declare_parameter(
             "opening_size_topic", "/perception/square_gate/nominal_opening_size"
@@ -303,6 +304,8 @@ class SquareGateDetectorNode(Node):
 
         pose_topic = str(self.get_parameter("pose_topic").value)
         self._pose_publisher = self.create_publisher(PoseStamped, pose_topic, 10)
+        normal_topic = str(self.get_parameter("normal_topic").value)
+        self._normal_publisher = self.create_publisher(Vector3Stamped, normal_topic, 10)
         self._size_publisher = self.create_publisher(
             Vector3Stamped,
             str(self.get_parameter("size_topic").value),
@@ -635,6 +638,11 @@ class SquareGateDetectorNode(Node):
         quaternion = normal_to_quaternion(observation.normal_xyz)
         pose.pose.orientation.x, pose.pose.orientation.y, pose.pose.orientation.z, pose.pose.orientation.w = quaternion
         self._pose_publisher.publish(pose)
+
+        normal = Vector3Stamped()
+        normal.header = pose.header
+        normal.vector.x, normal.vector.y, normal.vector.z = observation.normal_xyz
+        self._normal_publisher.publish(normal)
 
         size = Vector3Stamped()
         size.header = pose.header

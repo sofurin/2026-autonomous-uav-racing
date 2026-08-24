@@ -74,6 +74,8 @@ class GateAlignmentLaunchContractTest(unittest.TestCase):
             source,
         )
         self.assertIn('"enable_per_gate_heading": enable_per_gate_heading', source)
+        self.assertIn('"enable_gate_normal_path": enable_gate_normal_path', source)
+        self.assertIn('"gate_normal_timeout_s": gate_normal_timeout_s', source)
         self.assertIn(
             '"gate_search_yaw_amplitude_rad": gate_search_yaw_amplitude_rad',
             source,
@@ -136,6 +138,7 @@ class GateAlignmentLaunchContractTest(unittest.TestCase):
         self.assertIn('"/offboard_mission/target_epoch"', source)
         self.assertIn('"/offboard_mission/completed_gate_count"', source)
         self.assertIn('"/offboard_mission/target_memory"', source)
+        self.assertIn('"/perception/square_gate/normal"', source)
         self.assertIn('"/uav/vio_prediction_error_ratio"', source)
         self.assertIn('"/offboard_mission/relocalization_count"', source)
         self.assertIn('"/offboard_mission/reset_counters"', source)
@@ -213,6 +216,8 @@ class GateAlignmentLaunchContractTest(unittest.TestCase):
         self.assertIn(
             '"enable_per_gate_heading": enable_per_gate_heading', source
         )
+        self.assertIn('"enable_gate_normal_path": enable_gate_normal_path', source)
+        self.assertIn('"gate_normal_timeout_s": gate_normal_timeout_s', source)
         self.assertIn(
             '"gate_search_yaw_amplitude_rad": gate_search_yaw_amplitude_rad',
             source,

@@ -229,6 +229,11 @@ MissionController::MissionController(MissionConfig config)
   {
     throw std::invalid_argument("VIO-aware search thresholds are invalid");
   }
+  if (!std::isfinite(config_.gate_normal_timeout_s) ||
+    config_.gate_normal_timeout_s <= 0.0)
+  {
+    throw std::invalid_argument("gate normal timeout must be positive");
+  }
   const bool has_post_gate_search =
     std::max(config_.gate_count, config_.task_sequence.size()) > 1U;
   const double post_gate_search_delay_s = has_post_gate_search ?
@@ -526,12 +531,31 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
               if (telemetry.gate_forward_distance_m > standoff + approach_tolerance) {
                 gate_approach_start_x_ = telemetry.x;
                 gate_approach_start_y_ = telemetry.y;
-                gate_approach_distance_m_ = telemetry.gate_forward_distance_m - standoff;
-                gate_approach_target_x_ = gate_approach_start_x_ +
-                  gate_approach_distance_m_ * std::cos(active_gate_heading_);
-                gate_approach_target_y_ = gate_approach_start_y_ +
-                  gate_approach_distance_m_ * std::sin(active_gate_heading_);
-                gate_approach_target_z_ = alignment_target_z_;
+                gate_approach_start_z_ = telemetry.z;
+                if (active_gate_normal_valid_) {
+                  GateWorldCenter center{};
+                  guidance_world_center(telemetry, center);
+                  active_gate_center_ = center;
+                  active_gate_center_z_ = telemetry.z + telemetry.gate_vertical_error_m;
+                  gate_approach_target_x_ = center.x_m -
+                    standoff * active_gate_direction_x_;
+                  gate_approach_target_y_ = center.y_m -
+                    standoff * active_gate_direction_y_;
+                  gate_approach_target_z_ = std::clamp(
+                    active_gate_center_z_ - standoff * active_gate_direction_z_,
+                    home_z_ - config_.max_altitude_m, home_z_ + 0.5);
+                  gate_approach_distance_m_ = std::sqrt(
+                    std::pow(gate_approach_target_x_ - gate_approach_start_x_, 2) +
+                    std::pow(gate_approach_target_y_ - gate_approach_start_y_, 2) +
+                    std::pow(gate_approach_target_z_ - gate_approach_start_z_, 2));
+                } else {
+                  gate_approach_distance_m_ = telemetry.gate_forward_distance_m - standoff;
+                  gate_approach_target_x_ = gate_approach_start_x_ +
+                    gate_approach_distance_m_ * std::cos(active_gate_heading_);
+                  gate_approach_target_y_ = gate_approach_start_y_ +
+                    gate_approach_distance_m_ * std::sin(active_gate_heading_);
+                  gate_approach_target_z_ = alignment_target_z_;
+                }
                 transition(MissionState::GateApproach, now_s);
                 break;
               }
@@ -545,7 +569,7 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
               }
               gate_cross_start_x_ = telemetry.x;
               gate_cross_start_y_ = telemetry.y;
-              gate_cross_distance_m_ = cross_distance;
+              gate_cross_start_z_ = telemetry.z;
               active_gate_center_.x_m =
                 telemetry.x +
                 telemetry.gate_forward_distance_m * std::cos(telemetry.heading) -
@@ -554,11 +578,34 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
                 telemetry.y +
                 telemetry.gate_forward_distance_m * std::sin(telemetry.heading) +
                 telemetry.gate_horizontal_error_m * std::cos(telemetry.heading);
-              gate_cross_target_x_ =
-                gate_cross_start_x_ + cross_distance * std::cos(active_gate_heading_);
-              gate_cross_target_y_ =
-                gate_cross_start_y_ + cross_distance * std::sin(active_gate_heading_);
-              gate_cross_target_z_ = alignment_target_z_;
+              active_gate_center_z_ = telemetry.z + telemetry.gate_vertical_error_m;
+              if (active_gate_normal_valid_) {
+                gate_cross_target_x_ = active_gate_center_.x_m +
+                  clearance * active_gate_direction_x_;
+                gate_cross_target_y_ = active_gate_center_.y_m +
+                  clearance * active_gate_direction_y_;
+                gate_cross_target_z_ = std::clamp(
+                  active_gate_center_z_ + clearance * active_gate_direction_z_,
+                  home_z_ - config_.max_altitude_m, home_z_ + 0.5);
+                gate_cross_distance_m_ =
+                  (gate_cross_target_x_ - gate_cross_start_x_) * active_gate_direction_x_ +
+                  (gate_cross_target_y_ - gate_cross_start_y_) * active_gate_direction_y_ +
+                  (gate_cross_target_z_ - gate_cross_start_z_) * active_gate_direction_z_;
+                if (!std::isfinite(gate_cross_distance_m_) ||
+                  gate_cross_distance_m_ <= 0.0 || gate_cross_distance_m_ > maximum)
+                {
+                  return fail(
+                    now_s, telemetry,
+                    "gate-normal crossing distance exceeds configured maximum");
+                }
+              } else {
+                gate_cross_distance_m_ = cross_distance;
+                gate_cross_target_x_ =
+                  gate_cross_start_x_ + cross_distance * std::cos(active_gate_heading_);
+                gate_cross_target_y_ =
+                  gate_cross_start_y_ + cross_distance * std::sin(active_gate_heading_);
+                gate_cross_target_z_ = alignment_target_z_;
+              }
               transition(MissionState::GateCross, now_s);
             } else {
               soft_descent_x_ = alignment_target_x_;
@@ -627,7 +674,10 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
       {
         const double dx = telemetry.x - gate_cross_start_x_;
         const double dy = telemetry.y - gate_cross_start_y_;
-        const double forward_progress =
+        const double dz = telemetry.z - gate_cross_start_z_;
+        const double forward_progress = active_gate_normal_valid_ ?
+          dx * active_gate_direction_x_ + dy * active_gate_direction_y_ +
+          dz * active_gate_direction_z_ :
           dx * std::cos(active_gate_heading_) + dy * std::sin(active_gate_heading_);
         const double gate_plane_progress = std::max(
           0.0, gate_cross_distance_m_ - std::max(0.0, config_.gate_cross_clearance_m));
@@ -853,6 +903,28 @@ bool MissionController::target_reached(
 
 bool MissionController::gate_cross_reached(const Telemetry & telemetry) const
 {
+  const double tolerance = std::max(0.0, config_.gate_cross_tolerance_m);
+  if (active_gate_normal_valid_) {
+    const double dx = telemetry.x - gate_cross_start_x_;
+    const double dy = telemetry.y - gate_cross_start_y_;
+    const double dz = telemetry.z - gate_cross_start_z_;
+    const double progress =
+      dx * active_gate_direction_x_ + dy * active_gate_direction_y_ +
+      dz * active_gate_direction_z_;
+    const double target_dx = telemetry.x - gate_cross_target_x_;
+    const double target_dy = telemetry.y - gate_cross_target_y_;
+    const double target_dz = telemetry.z - gate_cross_target_z_;
+    const double along_error =
+      target_dx * active_gate_direction_x_ +
+      target_dy * active_gate_direction_y_ +
+      target_dz * active_gate_direction_z_;
+    const double perpendicular_error = std::sqrt(std::max(
+      0.0,
+      target_dx * target_dx + target_dy * target_dy + target_dz * target_dz -
+      along_error * along_error));
+    return progress >= gate_cross_distance_m_ - tolerance &&
+           perpendicular_error <= tolerance;
+  }
   const double forward_x = std::cos(active_gate_heading_);
   const double forward_y = std::sin(active_gate_heading_);
   const double right_x = -forward_y;
@@ -864,7 +936,6 @@ bool MissionController::gate_cross_reached(const Telemetry & telemetry) const
   const double target_dy = telemetry.y - gate_cross_target_y_;
   const double lateral_error = target_dx * right_x + target_dy * right_y;
   const double vertical_error = telemetry.z - gate_cross_target_z_;
-  const double tolerance = std::max(0.0, config_.gate_cross_tolerance_m);
   return forward_progress >= gate_cross_distance_m_ - tolerance &&
          std::abs(lateral_error) <= tolerance &&
          std::abs(vertical_error) <= tolerance;
@@ -872,6 +943,13 @@ bool MissionController::gate_cross_reached(const Telemetry & telemetry) const
 
 bool MissionController::gate_approach_reached(const Telemetry & telemetry) const
 {
+  const double tolerance = std::max(0.0, config_.gate_approach_tolerance_m);
+  if (active_gate_normal_valid_) {
+    return std::sqrt(
+      std::pow(telemetry.x - gate_approach_target_x_, 2) +
+      std::pow(telemetry.y - gate_approach_target_y_, 2) +
+      std::pow(telemetry.z - gate_approach_target_z_, 2)) <= tolerance;
+  }
   const double forward_x = std::cos(active_gate_heading_);
   const double forward_y = std::sin(active_gate_heading_);
   const double right_x = -forward_y;
@@ -883,7 +961,6 @@ bool MissionController::gate_approach_reached(const Telemetry & telemetry) const
   const double target_dy = telemetry.y - gate_approach_target_y_;
   const double lateral_error = target_dx * right_x + target_dy * right_y;
   const double vertical_error = telemetry.z - gate_approach_target_z_;
-  const double tolerance = std::max(0.0, config_.gate_approach_tolerance_m);
   return forward_progress >= gate_approach_distance_m_ - tolerance &&
          std::abs(lateral_error) <= tolerance &&
          std::abs(vertical_error) <= tolerance;
@@ -903,6 +980,19 @@ bool MissionController::gate_cross_is_ready(const Telemetry & telemetry) const
 
 void MissionController::update_gate_cross_visual_target(const Telemetry & telemetry)
 {
+  if (active_gate_normal_valid_) {
+    GateWorldCenter center{};
+    if (guidance_world_center(telemetry, center)) {
+      const double clearance = std::max(0.0, config_.gate_cross_clearance_m);
+      gate_cross_target_x_ = center.x_m + clearance * active_gate_direction_x_;
+      gate_cross_target_y_ = center.y_m + clearance * active_gate_direction_y_;
+      gate_cross_target_z_ = std::clamp(
+        telemetry.z + telemetry.gate_vertical_error_m +
+        clearance * active_gate_direction_z_,
+        home_z_ - config_.max_altitude_m, home_z_ + 0.5);
+    }
+    return;
+  }
   const double forward_x = std::cos(active_gate_heading_);
   const double forward_y = std::sin(active_gate_heading_);
   const double right_x = -forward_y;
@@ -930,6 +1020,19 @@ void MissionController::update_gate_cross_visual_target(const Telemetry & teleme
 
 void MissionController::update_gate_approach_visual_target(const Telemetry & telemetry)
 {
+  if (active_gate_normal_valid_) {
+    GateWorldCenter center{};
+    if (guidance_world_center(telemetry, center)) {
+      const double standoff = std::max(0.0, config_.gate_approach_standoff_m);
+      gate_approach_target_x_ = center.x_m - standoff * active_gate_direction_x_;
+      gate_approach_target_y_ = center.y_m - standoff * active_gate_direction_y_;
+      gate_approach_target_z_ = std::clamp(
+        telemetry.z + telemetry.gate_vertical_error_m -
+        standoff * active_gate_direction_z_,
+        home_z_ - config_.max_altitude_m, home_z_ + 0.5);
+    }
+    return;
+  }
   const double forward_x = std::cos(active_gate_heading_);
   const double forward_y = std::sin(active_gate_heading_);
   const double right_x = -forward_y;
@@ -957,8 +1060,12 @@ void MissionController::update_gate_approach_visual_target(const Telemetry & tel
 
 void MissionController::update_active_gate_heading(const Telemetry & telemetry)
 {
+  active_gate_normal_valid_ = false;
   if (!config_.enable_per_gate_heading) {
     active_gate_heading_ = home_heading_;
+    active_gate_direction_x_ = std::cos(active_gate_heading_);
+    active_gate_direction_y_ = std::sin(active_gate_heading_);
+    active_gate_direction_z_ = 0.0;
     return;
   }
   if (!std::isfinite(telemetry.heading) ||
@@ -971,8 +1078,39 @@ void MissionController::update_active_gate_heading(const Telemetry & telemetry)
     telemetry.gate_horizontal_error_m,
     std::max(1e-3, telemetry.gate_forward_distance_m));
   const double maximum_step = std::max(0.0, config_.max_gate_heading_step_rad);
+  if (config_.enable_gate_normal_path && gate_normal_is_fresh(telemetry)) {
+    const double normal_bearing = std::atan2(
+      telemetry.gate_normal_right,
+      std::max(1e-6, telemetry.gate_normal_forward));
+    active_gate_heading_ = wrapped_angle(
+      telemetry.heading + std::clamp(normal_bearing, -maximum_step, maximum_step));
+    const double down = std::clamp(telemetry.gate_normal_down, -1.0, 1.0);
+    const double horizontal = std::sqrt(std::max(0.0, 1.0 - down * down));
+    active_gate_direction_x_ = horizontal * std::cos(active_gate_heading_);
+    active_gate_direction_y_ = horizontal * std::sin(active_gate_heading_);
+    active_gate_direction_z_ = down;
+    active_gate_normal_valid_ = true;
+    return;
+  }
   active_gate_heading_ = wrapped_angle(
     telemetry.heading + std::clamp(bearing_error, -maximum_step, maximum_step));
+  active_gate_direction_x_ = std::cos(active_gate_heading_);
+  active_gate_direction_y_ = std::sin(active_gate_heading_);
+  active_gate_direction_z_ = 0.0;
+}
+
+bool MissionController::gate_normal_is_fresh(const Telemetry & telemetry) const
+{
+  const double magnitude = std::sqrt(
+    telemetry.gate_normal_forward * telemetry.gate_normal_forward +
+    telemetry.gate_normal_right * telemetry.gate_normal_right +
+    telemetry.gate_normal_down * telemetry.gate_normal_down);
+  return telemetry.gate_normal_valid &&
+         std::isfinite(telemetry.gate_normal_age_s) &&
+         telemetry.gate_normal_age_s >= 0.0 &&
+         telemetry.gate_normal_age_s <= config_.gate_normal_timeout_s &&
+         std::isfinite(magnitude) && magnitude > 0.9 && magnitude < 1.1 &&
+         telemetry.gate_normal_forward > 0.0;
 }
 
 void MissionController::update_search_heading(

@@ -57,6 +57,7 @@ def _start_bag(context):
         "/fmu/in/offboard_control_mode",
         "/fmu/in/vehicle_command",
         "/perception/square_gate/pose",
+        "/perception/square_gate/normal",
         "/perception/square_gate/valid",
         "/perception/square_gate/confidence",
         "/perception/square_gate/shape",
@@ -128,6 +129,8 @@ def generate_launch_description():
         "completed_gate_exclusion_radius_m"
     )
     enable_per_gate_heading = LaunchConfiguration("enable_per_gate_heading")
+    enable_gate_normal_path = LaunchConfiguration("enable_gate_normal_path")
+    gate_normal_timeout_s = LaunchConfiguration("gate_normal_timeout_s")
     gate_search_yaw_amplitude_rad = LaunchConfiguration(
         "gate_search_yaw_amplitude_rad"
     )
@@ -215,6 +218,8 @@ def generate_launch_description():
             DeclareLaunchArgument(
                 "vio_prediction_error_timeout_s", default_value="0.5"
             ),
+            DeclareLaunchArgument("enable_gate_normal_path", default_value="true"),
+            DeclareLaunchArgument("gate_normal_timeout_s", default_value="0.5"),
             DeclareLaunchArgument(
                 "max_gate_heading_step_rad", default_value="0.35"
             ),
@@ -295,6 +300,8 @@ def generate_launch_description():
                     "vio_search_hold_ratio": vio_search_hold_ratio,
                     "vio_prediction_error_timeout_s": vio_prediction_error_timeout_s,
                     "enable_per_gate_heading": enable_per_gate_heading,
+                    "enable_gate_normal_path": enable_gate_normal_path,
+                    "gate_normal_timeout_s": gate_normal_timeout_s,
                     "max_gate_heading_step_rad": max_gate_heading_step_rad,
                     "gate_approach_standoff_m": "1.3",
                     "max_alignment_horizontal_target_speed_m_s": "0.15",
