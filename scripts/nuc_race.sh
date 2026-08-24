@@ -226,6 +226,10 @@ case "$action" in
   stop)
     current_pid="$(read_pid)"
     if ! launch_is_running "$current_pid"; then
+      if [[ "$current_pid" =~ ^[0-9]+$ ]]; then
+        in_container "rm -f '$pid_file'"
+        printf 'Removed stale NUC race PID file (pid=%s).\n' "$current_pid"
+      fi
       printf '%s\n' 'NUC race stack is already stopped.'
       exit 0
     fi
@@ -252,8 +256,8 @@ case "$action" in
       exit 5
     fi
     if ! in_container \
-      "for _ in \$(seq 1 50); do if ! kill -0 '$current_pid' 2>/dev/null; then exit 0; fi; sleep 0.1; done; exit 1"; then
-      printf '飞行栈进程组未在 5 秒内退出（pgid=%s）；保留 PID 文件以便继续处理。\n' \
+      "for _ in \$(seq 1 200); do if ! kill -0 '$current_pid' 2>/dev/null; then exit 0; fi; sleep 0.1; done; exit 1"; then
+      printf '飞行栈进程组未在 20 秒内退出（pgid=%s）；保留 PID 文件以便继续处理。\n' \
         "$current_pid" >&2
       exit 5
     fi

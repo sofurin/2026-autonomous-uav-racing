@@ -27,6 +27,8 @@ def _fake_docker(tmp_path: Path, *, px4_msgs_prefix: str | None = None) -> tuple
         "  printf '%s\\n' '/root/docker_ws/uav/install/px4_ros2_cpp'\n"
         "elif [[ \"$command_text\" == *'cat '* && \"$command_text\" == *'nuc_race.pid'* ]]; then\n"
         "  if [[ -n \"${FAKE_PID:-}\" ]]; then printf '%s\\n' \"$FAKE_PID\"; else exit 1; fi\n"
+        "elif [[ \"$command_text\" == *'grep -Fq'* && \"${FAKE_LAUNCH_NOT_RUNNING:-false}\" == true ]]; then\n"
+        "  exit 1\n"
         "elif [[ \"$command_text\" == *'nohup bash -lc'* ]]; then\n"
         "  printf 'pid=4321 log=/root/docker_ws/log/nuc_race_test.log\\n'\n"
         "elif [[ \"$command_text\" == *'/uav/vio_sanity_ok'* ]]; then\n"
@@ -183,5 +185,19 @@ def test_stop_preserves_pid_file_when_process_group_does_not_exit(tmp_path: Path
     )
 
     assert result.returncode != 0
-    assert "未在 5 秒内退出" in result.stderr
+    assert "未在 20 秒内退出" in result.stderr
     assert "rm -f '/root/docker_ws/run/nuc_race.pid'" not in calls
+
+
+def test_stop_removes_stale_pid_file_after_launch_has_exited(tmp_path: Path) -> None:
+    result, calls = _run(
+        tmp_path,
+        "stop",
+        FAKE_PID="4321",
+        FAKE_LAUNCH_NOT_RUNNING="true",
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert "Removed stale NUC race PID file" in result.stdout
+    assert "rm -f '/root/docker_ws/run/nuc_race.pid'" in calls
+    assert "kill -INT" not in calls
