@@ -279,7 +279,7 @@ def test_depth_subscription_matches_realsense_reliable_qos() -> None:
             node._depth_subscription.qos_profile.reliability
             == ReliabilityPolicy.RELIABLE
         )
-        assert node._depth_subscription.qos_profile.depth == 10
+        assert node._depth_subscription.qos_profile.depth == 1
     finally:
         node.destroy_node()
         rclpy.shutdown()

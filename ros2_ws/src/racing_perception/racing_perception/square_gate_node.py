@@ -349,7 +349,10 @@ class SquareGateDetectorNode(Node):
         self._depth_callback_group = MutuallyExclusiveCallbackGroup()
         realsense_qos = QoSProfile(
             history=HistoryPolicy.KEEP_LAST,
-            depth=10,
+            # Python geometry processing is slower than the camera stream.
+            # Keep only the newest complete frame instead of steering from a
+            # backlog; RELIABLE still protects fragmented depth delivery.
+            depth=1,
             reliability=ReliabilityPolicy.RELIABLE,
         )
         self._camera_info_subscription = self.create_subscription(
