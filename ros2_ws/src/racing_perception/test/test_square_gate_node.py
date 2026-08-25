@@ -143,7 +143,7 @@ def test_opt_in_circle_detection_publishes_legacy_guidance_contract(
         rclpy.shutdown()
 
 
-def test_confirmed_circle_lock_skips_square_detector(monkeypatch) -> None:
+def test_confirmed_target_keeps_both_shape_channels_available(monkeypatch) -> None:
     rclpy.init(
         args=["--ros-args", "-p", "enable_circle_detection:=true"]
     )
@@ -164,18 +164,32 @@ def test_confirmed_circle_lock_skips_square_detector(monkeypatch) -> None:
             score=3.0,
         )
         calls = {"square": 0, "circle": 0}
+        circle_configs = []
+        circle_depth_shapes = []
+        square_depth_shapes = []
         circle_enabled = {"value": True}
 
-        def detect_squares(*_):
+        def detect_squares(depth, *_):
             calls["square"] += 1
+            square_depth_shapes.append(depth.shape)
             return []
 
-        def detect_circles(*_):
+        def detect_circles(depth, _intrinsics, config):
             calls["circle"] += 1
+            circle_configs.append(config)
+            circle_depth_shapes.append(depth.shape)
             return [circle] if circle_enabled["value"] else []
 
         monkeypatch.setattr(square_gate_node, "detect_square_gates", detect_squares)
         monkeypatch.setattr(square_gate_node, "detect_circle_gates", detect_circles)
+        monkeypatch.setattr(
+            square_gate_node,
+            "crop_depth_roi",
+            lambda _depth, intrinsics, **_kwargs: (
+                np.zeros((1, 1), dtype=np.uint16),
+                intrinsics,
+            ),
+        )
         monotonic_times = iter(
             (
                 1_000_000_000,
@@ -196,8 +210,10 @@ def test_confirmed_circle_lock_skips_square_detector(monkeypatch) -> None:
         for _ in range(4):
             node._depth_callback(_depth_message(1))
 
-        assert node._locked_gate_shape.value == "circle"
-        assert calls == {"square": 3, "circle": 4}
+        assert calls == {"square": 4, "circle": 4}
+        assert all(config is node._circle_config for config in circle_configs)
+        assert square_depth_shapes[-1] == (1, 1)
+        assert all(shape == (2, 2) for shape in circle_depth_shapes)
         assert all(
             message.data == "circle"
             for message in node._shape_publisher.messages
@@ -205,11 +221,12 @@ def test_confirmed_circle_lock_skips_square_detector(monkeypatch) -> None:
 
         circle_enabled["value"] = False
         node._depth_callback(_depth_message(2))
-        assert node._locked_gate_shape is None
 
         circle_enabled["value"] = True
         node._depth_callback(_depth_message(3))
-        assert calls == {"square": 4, "circle": 6}
+        assert calls == {"square": 6, "circle": 6}
+        assert all(config is node._circle_config for config in circle_configs)
+        assert all(shape == (2, 2) for shape in circle_depth_shapes)
     finally:
         node.destroy_node()
         rclpy.shutdown()
@@ -262,7 +279,7 @@ def test_depth_subscription_matches_realsense_reliable_qos() -> None:
             node._depth_subscription.qos_profile.reliability
             == ReliabilityPolicy.RELIABLE
         )
-        assert node._depth_subscription.qos_profile.depth == 1
+        assert node._depth_subscription.qos_profile.depth == 10
     finally:
         node.destroy_node()
         rclpy.shutdown()

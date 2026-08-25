@@ -281,18 +281,7 @@ class SquareGateDetectorNode(Node):
                 self.get_parameter("locked_max_aspect_ratio_log_error").value
             ),
         )
-        self._locked_circle_config = replace(
-            self._circle_config,
-            pixel_stride=locked_pixel_stride,
-            cluster_tolerance_m=float(
-                self.get_parameter("locked_cluster_tolerance_m").value
-            ),
-            max_plane_rms_m=float(
-                self.get_parameter("locked_max_plane_rms_m").value
-            ),
-        )
         self._last_selected_stamp_s: float | None = None
-        self._locked_gate_shape: GateShape | None = None
         self._expected_gate_shape: GateShape | None = None
         self._target_epoch = 0
         self._locked_roi = (
@@ -360,7 +349,7 @@ class SquareGateDetectorNode(Node):
         self._depth_callback_group = MutuallyExclusiveCallbackGroup()
         realsense_qos = QoSProfile(
             history=HistoryPolicy.KEEP_LAST,
-            depth=1,
+            depth=10,
             reliability=ReliabilityPolicy.RELIABLE,
         )
         self._camera_info_subscription = self.create_subscription(
@@ -418,7 +407,6 @@ class SquareGateDetectorNode(Node):
     def _release_target(self) -> None:
         self._target_lock.reset()
         self._tracker.reset()
-        self._locked_gate_shape = None
         self._last_selected_stamp_s = None
 
     def _expected_gate_shape_callback(self, message: String) -> None:
@@ -484,27 +472,20 @@ class SquareGateDetectorNode(Node):
                     y_max_fraction=y_max,
                 )
                 detection_config = self._locked_config
-            detections = []
-            if self._locked_gate_shape in (None, GateShape.RECTANGLE):
-                detections = detect_square_gates(
-                    detection_depth,
-                    detection_intrinsics,
-                    detection_config,
-                )
+            detections = detect_square_gates(
+                detection_depth,
+                detection_intrinsics,
+                detection_config,
+            )
             circle_detections = []
-            if self._enable_circle_detection and self._locked_gate_shape in (
-                None,
-                GateShape.CIRCLE,
-            ):
-                circle_config = (
-                    self._locked_circle_config
-                    if self._target_lock.locked
-                    else self._circle_config
-                )
+            if self._enable_circle_detection:
+                # A ring can be visible through a nearer rectangular gate.
+                # Keep this channel full-frame and strict so a confirmed target
+                # never disables another shape or clips an expanding ring.
                 circle_detections = detect_circle_gates(
-                    detection_depth,
-                    detection_intrinsics,
-                    circle_config,
+                    depth,
+                    self._intrinsics,
+                    self._circle_config,
                 )
             processing_s = time.perf_counter() - processing_started
         except ValueError as error:
@@ -618,7 +599,6 @@ class SquareGateDetectorNode(Node):
                 > self._tracker_timeout_s
             ):
                 self._target_lock.reset()
-                self._locked_gate_shape = None
                 self._last_selected_stamp_s = None
             self._centered_publisher.publish(centered)
             self._guidance_valid_publisher.publish(guidance_valid)
@@ -671,8 +651,6 @@ class SquareGateDetectorNode(Node):
             np.asarray(observation.center_xyz, dtype=np.float64), stamp_s
         )
         self._target_lock.observe(track.center, confirmed=track.confirmed)
-        if track.confirmed and self._locked_gate_shape is None:
-            self._locked_gate_shape = observation.shape
         if not track.confirmed:
             self._centered_publisher.publish(centered)
             self._guidance_valid_publisher.publish(guidance_valid)
