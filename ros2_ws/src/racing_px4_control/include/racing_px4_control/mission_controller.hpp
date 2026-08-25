@@ -254,6 +254,7 @@ private:
   bool gate_normal_is_fresh(const Telemetry & telemetry) const;
   void update_search_heading(double now_s, const Telemetry & telemetry);
   bool flight_boundary_exceeded(const Telemetry & telemetry) const;
+  bool target_within_flight_boundary(double x, double y, double z) const;
   double landing_target_x() const;
   double landing_target_y() const;
   bool gate_guidance_is_fresh(const Telemetry & telemetry, double now_s);

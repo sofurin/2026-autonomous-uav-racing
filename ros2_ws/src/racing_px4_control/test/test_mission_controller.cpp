@@ -1814,6 +1814,36 @@ TEST(MissionController, GateCrossRejectsDistanceBeyondConfiguredMaximum)
     mission.reason(), "requested gate crossing distance exceeds configured maximum");
 }
 
+TEST(MissionController, GateCrossRejectsPostWaypointOutsideFlightBoundary)
+{
+  MissionConfig config{};
+  config.allow_mission_start = true;
+  config.allow_arming_command = true;
+  config.warmup_duration_s = 0.0;
+  config.hover_duration_s = 0.0;
+  config.enable_gate_alignment = true;
+  config.enable_gate_crossing = true;
+  config.preflight_stable_s = 0.0;
+  config.alignment_hold_s = 0.0;
+  config.gate_approach_standoff_m = 1.0;
+  config.gate_cross_clearance_m = 0.5;
+  config.max_horizontal_distance_m = 1.45;
+  MissionController mission{config};
+  auto telemetry = valid_telemetry();
+
+  advance_gate_alignment_to_align(mission, telemetry);
+  telemetry.gate_guidance_valid = true;
+  telemetry.gate_guidance_age_s = 0.0;
+  telemetry.gate_forward_distance_m = 1.0;
+  telemetry.gate_centered = true;
+  mission.update(0.6, telemetry);
+  const auto rejected = mission.update(0.7, telemetry);
+
+  EXPECT_EQ(mission.state(), MissionState::AbortLanding);
+  EXPECT_TRUE(rejected.request_land);
+  EXPECT_EQ(mission.reason(), "gate crossing target exceeds mission safety boundary");
+}
+
 TEST(MissionController, GateCrossWaitsForTightCenteredErrors)
 {
   MissionConfig config{};
@@ -2280,6 +2310,145 @@ TEST(MissionController, GateNormalBuildsPreAndPostGateWaypoints)
   EXPECT_NEAR(post_gate.target_x, 2.0 + std::sqrt(3.0) / 4.0, 1e-6);
   EXPECT_NEAR(post_gate.target_y, 0.25, 1e-6);
   EXPECT_NEAR(post_gate.target_z, -1.0, 1e-6);
+}
+
+TEST(MissionController, GateNormalCrossingKeepsLongitudinalTargetFixed)
+{
+  MissionConfig config{};
+  config.allow_mission_start = true;
+  config.allow_arming_command = true;
+  config.warmup_duration_s = 0.0;
+  config.enable_gate_alignment = true;
+  config.enable_gate_crossing = true;
+  config.gate_search_hold_mode = true;
+  config.enable_per_gate_heading = true;
+  config.max_gate_heading_step_rad = 1.0;
+  config.preflight_stable_s = 0.0;
+  config.alignment_hold_s = 0.0;
+  config.gate_approach_standoff_m = 1.0;
+  config.gate_cross_clearance_m = 0.5;
+  MissionController mission{config};
+  auto telemetry = valid_telemetry();
+
+  advance_gate_search_to_takeoff(mission, telemetry);
+  telemetry.z = -1.0;
+  telemetry.gate_guidance_valid = true;
+  telemetry.gate_guidance_age_s = 0.0;
+  telemetry.gate_forward_distance_m = 1.0;
+  telemetry.gate_centered = true;
+  telemetry.gate_normal_valid = true;
+  telemetry.gate_normal_age_s = 0.0;
+  telemetry.gate_normal_forward = 1.0;
+  mission.update(0.4, telemetry);
+  mission.update(0.5, telemetry);
+  const auto crossing = mission.update(0.6, telemetry);
+
+  ASSERT_EQ(mission.state(), MissionState::GateCross);
+  ASSERT_NEAR(crossing.target_x, 1.5, 1e-6);
+
+  // A noisy depth update moves the observed center 0.6 m farther away.  Once
+  // crossing has started, visual servoing may correct the transverse target,
+  // but it must not move the longitudinal post-gate waypoint.
+  telemetry.x = 0.5;
+  telemetry.gate_forward_distance_m = 1.1;
+  const auto corrected = mission.update(0.7, telemetry);
+
+  EXPECT_EQ(mission.state(), MissionState::GateCross);
+  EXPECT_NEAR(corrected.target_x, crossing.target_x, 1e-6);
+}
+
+TEST(MissionController, TiltedGateNormalCorrectionStaysInsideGatePlane)
+{
+  MissionConfig config{};
+  config.allow_mission_start = true;
+  config.allow_arming_command = true;
+  config.warmup_duration_s = 0.0;
+  config.enable_gate_alignment = true;
+  config.enable_gate_crossing = true;
+  config.gate_search_hold_mode = true;
+  config.enable_per_gate_heading = true;
+  config.max_gate_heading_step_rad = 1.0;
+  config.preflight_stable_s = 0.0;
+  config.alignment_hold_s = 0.0;
+  config.gate_approach_standoff_m = 1.0;
+  config.gate_cross_clearance_m = 0.5;
+  MissionController mission{config};
+  auto telemetry = valid_telemetry();
+
+  const double normal_forward = std::sqrt(3.0) / 2.0;
+  const double normal_right = 0.5;
+  advance_gate_search_to_takeoff(mission, telemetry);
+  telemetry.z = -1.0;
+  telemetry.gate_guidance_valid = true;
+  telemetry.gate_guidance_age_s = 0.0;
+  telemetry.gate_forward_distance_m = 1.0;
+  telemetry.gate_centered = true;
+  telemetry.gate_normal_valid = true;
+  telemetry.gate_normal_age_s = 0.0;
+  telemetry.gate_normal_forward = normal_forward;
+  telemetry.gate_normal_right = normal_right;
+  mission.update(0.4, telemetry);
+  mission.update(0.5, telemetry);
+  const auto crossing = mission.update(0.6, telemetry);
+  ASSERT_EQ(mission.state(), MissionState::GateCross);
+
+  telemetry.x = 0.2;
+  telemetry.y = 0.1;
+  telemetry.gate_horizontal_error_m = 0.2;
+  const auto corrected = mission.update(0.7, telemetry);
+
+  const double before_longitudinal =
+    crossing.target_x * normal_forward + crossing.target_y * normal_right;
+  const double after_longitudinal =
+    corrected.target_x * normal_forward + corrected.target_y * normal_right;
+  EXPECT_NEAR(after_longitudinal, before_longitudinal, 1e-6);
+  EXPECT_GT(
+    std::hypot(
+      corrected.target_x - crossing.target_x,
+      corrected.target_y - crossing.target_y),
+    0.01);
+}
+
+TEST(MissionController, PostGateAcquireKeepsCrossingSetpointContinuous)
+{
+  MissionConfig config{};
+  config.allow_mission_start = true;
+  config.allow_arming_command = true;
+  config.warmup_duration_s = 0.0;
+  config.enable_gate_alignment = true;
+  config.enable_gate_crossing = true;
+  config.gate_search_hold_mode = true;
+  config.gate_count = 2;
+  config.preflight_stable_s = 0.0;
+  config.alignment_hold_s = 0.0;
+  config.gate_approach_standoff_m = 1.0;
+  config.gate_cross_clearance_m = 0.5;
+  MissionController mission{config};
+  auto telemetry = valid_telemetry();
+
+  advance_gate_search_to_takeoff(mission, telemetry);
+  telemetry.z = -1.0;
+  telemetry.gate_guidance_valid = true;
+  telemetry.gate_guidance_age_s = 0.0;
+  telemetry.gate_forward_distance_m = 1.0;
+  telemetry.gate_centered = true;
+  telemetry.gate_normal_valid = true;
+  telemetry.gate_normal_age_s = 0.0;
+  telemetry.gate_normal_forward = 1.0;
+  mission.update(0.4, telemetry);
+  mission.update(0.5, telemetry);
+  const auto crossing = mission.update(0.6, telemetry);
+  ASSERT_EQ(mission.state(), MissionState::GateCross);
+
+  telemetry.x = 1.4;
+  telemetry.gate_guidance_valid = false;
+  telemetry.gate_guidance_age_s = 1.0;
+  const auto acquiring = mission.update(0.7, telemetry);
+
+  ASSERT_EQ(mission.state(), MissionState::PostGateAcquire);
+  EXPECT_NEAR(acquiring.target_x, crossing.target_x, 1e-6);
+  EXPECT_NEAR(acquiring.target_y, crossing.target_y, 1e-6);
+  EXPECT_NEAR(acquiring.target_z, crossing.target_z, 1e-6);
 }
 
 TEST(MissionController, GateSearchYawSweepIsBoundedAndConfigurable)

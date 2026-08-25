@@ -624,6 +624,13 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
                   gate_cross_start_y_ + cross_distance * std::sin(active_gate_heading_);
                 gate_cross_target_z_ = alignment_target_z_;
               }
+              if (!target_within_flight_boundary(
+                  gate_cross_target_x_, gate_cross_target_y_, gate_cross_target_z_))
+              {
+                return fail(
+                  now_s, telemetry,
+                  "gate crossing target exceeds mission safety boundary");
+              }
               transition(MissionState::GateCross, now_s);
             } else {
               soft_descent_x_ = alignment_target_x_;
@@ -722,8 +729,12 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
         target_memory_ = GateTargetMemory{};
         target_memory_.epoch = completed_gate_count_;
         if (completed_gate_count_ < effective_gate_count()) {
-          gate_search_hold_x_ = telemetry.x;
-          gate_search_hold_y_ = telemetry.y;
+          // Keep the commanded post-gate waypoint continuous across the state
+          // transition.  Capturing the measured position here makes the
+          // setpoint jump backwards while the vehicle still has crossing
+          // speed, which causes an avoidable overshoot-and-return manoeuvre.
+          gate_search_hold_x_ = gate_cross_target_x_;
+          gate_search_hold_y_ = gate_cross_target_y_;
           gate_search_hold_z_ = gate_cross_target_z_;
           inter_gate_ready_s_ = now_s + std::max(0.0, config_.inter_gate_settle_s);
           alignment_centered_ = false;
@@ -1011,12 +1022,53 @@ void MissionController::update_gate_cross_visual_target(const Telemetry & teleme
     GateWorldCenter center{};
     if (guidance_world_center(telemetry, center)) {
       const double clearance = std::max(0.0, config_.gate_cross_clearance_m);
-      gate_cross_target_x_ = center.x_m + clearance * active_gate_direction_x_;
-      gate_cross_target_y_ = center.y_m + clearance * active_gate_direction_y_;
-      gate_cross_target_z_ = std::clamp(
+      const double previous_x = gate_cross_target_x_;
+      const double previous_y = gate_cross_target_y_;
+      const double previous_z = gate_cross_target_z_;
+      const double fixed_longitudinal_target =
+        previous_x * active_gate_direction_x_ +
+        previous_y * active_gate_direction_y_ +
+        previous_z * active_gate_direction_z_;
+      double corrected_x = center.x_m + clearance * active_gate_direction_x_;
+      double corrected_y = center.y_m + clearance * active_gate_direction_y_;
+      double corrected_z = std::clamp(
         telemetry.z + telemetry.gate_vertical_error_m +
         clearance * active_gate_direction_z_,
         home_z_ - config_.max_altitude_m, home_z_ + 0.5);
+
+      // Depth noise changes the estimated gate center along its normal.  The
+      // longitudinal P_post waypoint is fixed when GateCross begins; only
+      // corrections within the gate plane may move while crossing.
+      const double corrected_longitudinal =
+        corrected_x * active_gate_direction_x_ +
+        corrected_y * active_gate_direction_y_ +
+        corrected_z * active_gate_direction_z_;
+      const double along_correction =
+        fixed_longitudinal_target - corrected_longitudinal;
+      corrected_x += along_correction * active_gate_direction_x_;
+      corrected_y += along_correction * active_gate_direction_y_;
+      corrected_z += along_correction * active_gate_direction_z_;
+
+      const double bounded_z = std::clamp(
+        corrected_z, home_z_ - config_.max_altitude_m, home_z_ + 0.5);
+      if (std::abs(bounded_z - corrected_z) > 1e-9) {
+        // Both endpoints have the same longitudinal projection.  Moving from
+        // the previous safe target toward the corrected target until z reaches
+        // its limit therefore preserves the gate-plane invariant without an
+        // ill-conditioned division for near-vertical gate normals.
+        const double z_delta = corrected_z - previous_z;
+        const double scale = std::abs(z_delta) > 1e-9 ?
+          std::clamp((bounded_z - previous_z) / z_delta, 0.0, 1.0) : 0.0;
+        corrected_x = previous_x + scale * (corrected_x - previous_x);
+        corrected_y = previous_y + scale * (corrected_y - previous_y);
+        corrected_z = previous_z + scale * (corrected_z - previous_z);
+      }
+
+      if (target_within_flight_boundary(corrected_x, corrected_y, corrected_z)) {
+        gate_cross_target_x_ = corrected_x;
+        gate_cross_target_y_ = corrected_y;
+        gate_cross_target_z_ = corrected_z;
+      }
     }
     return;
   }
@@ -1033,6 +1085,9 @@ void MissionController::update_gate_cross_visual_target(const Telemetry & teleme
     current_lateral + config_.alignment_gain * telemetry.gate_horizontal_error_m,
     start_lateral - std::max(0.0, config_.max_alignment_horizontal_step_m),
     start_lateral + std::max(0.0, config_.max_alignment_horizontal_step_m));
+  const double previous_x = gate_cross_target_x_;
+  const double previous_y = gate_cross_target_y_;
+  const double previous_z = gate_cross_target_z_;
   gate_cross_target_x_ = target_forward * forward_x + desired_lateral * right_x;
   gate_cross_target_y_ = target_forward * forward_y + desired_lateral * right_y;
 
@@ -1043,6 +1098,13 @@ void MissionController::update_gate_cross_visual_target(const Telemetry & teleme
   gate_cross_target_z_ = std::clamp(
     telemetry.z + config_.alignment_gain * telemetry.gate_vertical_error_m,
     min_z, max_z);
+  if (!target_within_flight_boundary(
+      gate_cross_target_x_, gate_cross_target_y_, gate_cross_target_z_))
+  {
+    gate_cross_target_x_ = previous_x;
+    gate_cross_target_y_ = previous_y;
+    gate_cross_target_z_ = previous_z;
+  }
 }
 
 void MissionController::update_gate_approach_visual_target(const Telemetry & telemetry)
@@ -1236,11 +1298,17 @@ void MissionController::update_search_heading(
 
 bool MissionController::flight_boundary_exceeded(const Telemetry & telemetry) const
 {
+  return !target_within_flight_boundary(telemetry.x, telemetry.y, telemetry.z);
+}
+
+bool MissionController::target_within_flight_boundary(
+  const double x, const double y, const double z) const
+{
   if (!home_captured_) {
-    return false;
+    return true;
   }
-  const double dx = telemetry.x - home_x_;
-  const double dy = telemetry.y - home_y_;
+  const double dx = x - home_x_;
+  const double dy = y - home_y_;
   const double horizontal_distance = std::hypot(dx, dy);
   const double forward_m = dx * std::cos(home_heading_) + dy * std::sin(home_heading_);
   const double right_m = -dx * std::sin(home_heading_) + dy * std::cos(home_heading_);
@@ -1248,9 +1316,9 @@ bool MissionController::flight_boundary_exceeded(const Telemetry & telemetry) co
     !point_is_inside_polygon(forward_m, right_m, config_.arena_polygon) :
     config_.max_horizontal_distance_m > 0.0 &&
     horizontal_distance > config_.max_horizontal_distance_m;
-  const double altitude = home_z_ - telemetry.z;
-  return horizontal_boundary_exceeded ||
-         altitude > config_.max_altitude_m || altitude < -0.5;
+  const double altitude = home_z_ - z;
+  return !horizontal_boundary_exceeded &&
+         altitude <= config_.max_altitude_m && altitude >= -0.5;
 }
 
 double MissionController::landing_target_x() const
