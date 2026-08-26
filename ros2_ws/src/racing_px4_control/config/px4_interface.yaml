@@ -84,6 +84,12 @@ offboard_mission:
     # Keep visual corrections while approaching, then freeze the final centerline
     # before the frame grows beyond the D435 field of view.
     gate_cross_visual_servo_min_distance_m: 0.65
+    # Experimental: two quintic segments keep velocity continuous through the
+    # gate plane. Leave disabled until the no-arm and restrained tests pass.
+    enable_continuous_gate_trajectory: false
+    gate_trajectory_nominal_speed_m_s: 1.0
+    gate_trajectory_crossing_speed_m_s: 0.4
+    gate_trajectory_min_segment_s: 0.5
     # Reconstruct the selected gate in the VIO world frame and reject guidance
     # that jumps to another obstacle while the current target is active.
     active_gate_lock_radius_m: 0.8

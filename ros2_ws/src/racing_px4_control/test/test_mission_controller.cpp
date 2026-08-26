@@ -2808,4 +2808,48 @@ TEST(MissionOutput, KinematicFeedforwardIsDisabledByDefault)
   EXPECT_EQ(output.target_velocity, (std::array<double, 3>{}));
   EXPECT_EQ(output.target_acceleration, (std::array<double, 3>{}));
 }
+
+TEST(MissionController, ContinuousGateTrajectoryCrossesPlaneWithNonzeroVelocity)
+{
+  MissionConfig config{};
+  config.allow_mission_start = true;
+  config.enable_gate_alignment = true;
+  config.enable_gate_crossing = true;
+  config.enable_continuous_gate_trajectory = true;
+  config.gate_trajectory_nominal_speed_m_s = 1.0;
+  config.gate_trajectory_crossing_speed_m_s = 0.4;
+  config.gate_trajectory_min_segment_s = 0.5;
+  config.hover_duration_s = 0.0;
+  config.warmup_duration_s = 0.0;
+  config.preflight_stable_s = 0.0;
+  config.alignment_hold_s = 0.0;
+  config.gate_approach_standoff_m = 1.0;
+  config.gate_cross_clearance_m = 0.5;
+  MissionController mission{config};
+  auto telemetry = valid_telemetry();
+  advance_gate_alignment_to_align(mission, telemetry);
+  telemetry.gate_guidance_valid = true;
+  telemetry.gate_guidance_age_s = 0.0;
+  telemetry.gate_forward_distance_m = 0.5;
+  telemetry.gate_horizontal_error_m = 0.0;
+  telemetry.gate_vertical_error_m = 0.0;
+  telemetry.gate_centered = true;
+
+  mission.update(0.6, telemetry);
+  const auto trajectory_start = mission.update(0.7, telemetry);
+  ASSERT_EQ(mission.state(), MissionState::GateCross);
+  ASSERT_TRUE(trajectory_start.publish_kinematic_feedforward);
+  EXPECT_NEAR(trajectory_start.target_x, telemetry.x, 1e-9);
+
+  const auto gate_plane = mission.update(1.2, telemetry);
+  EXPECT_NEAR(gate_plane.target_x, 0.5, 1e-6);
+  EXPECT_NEAR(gate_plane.target_velocity[0], 0.4, 1e-6);
+  EXPECT_NEAR(gate_plane.target_velocity[1], 0.0, 1e-9);
+  EXPECT_NEAR(gate_plane.target_velocity[2], 0.0, 1e-9);
+
+  const auto post_gate = mission.update(1.7, telemetry);
+  EXPECT_NEAR(post_gate.target_x, 1.0, 1e-6);
+  EXPECT_NEAR(post_gate.target_velocity[0], 0.0, 1e-6);
+  EXPECT_NEAR(post_gate.target_acceleration[0], 0.0, 1e-6);
+}
 }  // namespace

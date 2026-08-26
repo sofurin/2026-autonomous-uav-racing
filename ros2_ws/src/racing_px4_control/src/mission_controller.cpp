@@ -248,6 +248,16 @@ MissionController::MissionController(MissionConfig config)
   {
     throw std::invalid_argument("gate normal timeout must be positive");
   }
+  if (config_.enable_continuous_gate_trajectory &&
+    (!std::isfinite(config_.gate_trajectory_nominal_speed_m_s) ||
+    !std::isfinite(config_.gate_trajectory_crossing_speed_m_s) ||
+    !std::isfinite(config_.gate_trajectory_min_segment_s) ||
+    config_.gate_trajectory_nominal_speed_m_s <= 0.0 ||
+    config_.gate_trajectory_crossing_speed_m_s <= 0.0 ||
+    config_.gate_trajectory_min_segment_s <= 0.0))
+  {
+    throw std::invalid_argument("continuous gate trajectory configuration is invalid");
+  }
   const bool has_post_gate_search =
     std::max(config_.gate_count, config_.task_sequence.size()) > 1U;
   const double post_gate_search_delay_s = has_post_gate_search ?
@@ -309,6 +319,9 @@ bool MissionController::start(const double now_s)
   gate_cross_start_x_ = 0.0;
   gate_cross_start_y_ = 0.0;
   gate_cross_distance_m_ = 0.0;
+  gate_trajectory_active_ = false;
+  gate_entry_trajectory_.reset();
+  gate_exit_trajectory_.reset();
   gate_search_hold_z_ = 0.0;
   search_is_reacquisition_ = false;
   reset_preflight_stability();
@@ -814,7 +827,14 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
       break;
   }
 
-  return output_for_state();
+  if (state_ == MissionState::GateCross && gate_trajectory_can_start(telemetry)) {
+    begin_gate_trajectory(telemetry, now_s);
+  }
+  auto output = output_for_state();
+  if (state_ == MissionState::GateCross && gate_trajectory_active_) {
+    apply_gate_trajectory(now_s, output);
+  }
+  return output;
 }
 
 MissionOutput MissionController::abort(const double now_s, const Telemetry & telemetry)
@@ -1014,6 +1034,97 @@ bool MissionController::gate_cross_is_ready(const Telemetry & telemetry) const
          std::max(0.0, config_.gate_cross_max_vertical_error_m) &&
          horizontal_speed <= std::max(0.0, config_.gate_cross_max_horizontal_speed_m_s) &&
          std::abs(telemetry.vz) <= std::max(0.0, config_.gate_cross_max_vertical_speed_m_s);
+}
+
+bool MissionController::gate_trajectory_can_start(const Telemetry & telemetry) const
+{
+  return config_.enable_continuous_gate_trajectory && !gate_trajectory_active_ &&
+         telemetry.gate_guidance_valid &&
+         std::isfinite(telemetry.gate_guidance_age_s) &&
+         telemetry.gate_guidance_age_s >= 0.0 &&
+         telemetry.gate_guidance_age_s <= config_.gate_guidance_timeout_s &&
+         std::isfinite(telemetry.gate_forward_distance_m) &&
+         telemetry.gate_forward_distance_m <=
+         std::max(0.0, config_.gate_cross_visual_servo_min_distance_m);
+}
+
+void MissionController::begin_gate_trajectory(
+  const Telemetry & telemetry, const double now_s)
+{
+  racing_planning::TrajectoryState start{};
+  start.position = {telemetry.x, telemetry.y, telemetry.z};
+  if (telemetry.velocity_valid && std::isfinite(telemetry.vx) &&
+    std::isfinite(telemetry.vy) && std::isfinite(telemetry.vz))
+  {
+    start.velocity = {telemetry.vx, telemetry.vy, telemetry.vz};
+  }
+
+  double direction_x = std::cos(active_gate_heading_);
+  double direction_y = std::sin(active_gate_heading_);
+  double direction_z = 0.0;
+  if (active_gate_normal_valid_) {
+    direction_x = active_gate_direction_x_;
+    direction_y = active_gate_direction_y_;
+    direction_z = active_gate_direction_z_;
+  }
+  const double direction_norm = std::sqrt(
+    direction_x * direction_x + direction_y * direction_y + direction_z * direction_z);
+  if (!std::isfinite(direction_norm) || direction_norm <= 1e-9) {
+    return;
+  }
+  direction_x /= direction_norm;
+  direction_y /= direction_norm;
+  direction_z /= direction_norm;
+
+  racing_planning::TrajectoryState gate_plane{};
+  gate_plane.position = {
+    active_gate_center_.x_m, active_gate_center_.y_m, active_gate_center_z_};
+  gate_plane.velocity = {
+    config_.gate_trajectory_crossing_speed_m_s * direction_x,
+    config_.gate_trajectory_crossing_speed_m_s * direction_y,
+    config_.gate_trajectory_crossing_speed_m_s * direction_z};
+
+  racing_planning::TrajectoryState post_gate{};
+  post_gate.position = {
+    gate_cross_target_x_, gate_cross_target_y_, gate_cross_target_z_};
+
+  const auto distance = [](const std::array<double, 3> & a,
+      const std::array<double, 3> & b) {
+      const double dx = b[0] - a[0];
+      const double dy = b[1] - a[1];
+      const double dz = b[2] - a[2];
+      return std::sqrt(dx * dx + dy * dy + dz * dz);
+    };
+  const double nominal_speed = config_.gate_trajectory_nominal_speed_m_s;
+  const double minimum_duration = config_.gate_trajectory_min_segment_s;
+  const double entry_duration = std::max(
+    minimum_duration, distance(start.position, gate_plane.position) / nominal_speed);
+  const double exit_duration = std::max(
+    minimum_duration, distance(gate_plane.position, post_gate.position) / nominal_speed);
+
+  gate_entry_trajectory_.emplace(start, gate_plane, entry_duration);
+  gate_exit_trajectory_.emplace(gate_plane, post_gate, exit_duration);
+  gate_trajectory_started_s_ = now_s;
+  gate_trajectory_entry_duration_s_ = entry_duration;
+  gate_trajectory_active_ = true;
+}
+
+void MissionController::apply_gate_trajectory(
+  const double now_s, MissionOutput & output) const
+{
+  if (!gate_entry_trajectory_ || !gate_exit_trajectory_) {
+    return;
+  }
+  const double elapsed_s = std::max(0.0, now_s - gate_trajectory_started_s_);
+  const auto sample = elapsed_s <= gate_trajectory_entry_duration_s_ ?
+    gate_entry_trajectory_->sample(elapsed_s) :
+    gate_exit_trajectory_->sample(elapsed_s - gate_trajectory_entry_duration_s_);
+  output.target_x = sample.position[0];
+  output.target_y = sample.position[1];
+  output.target_z = sample.position[2];
+  output.publish_kinematic_feedforward = true;
+  output.target_velocity = sample.velocity;
+  output.target_acceleration = sample.acceleration;
 }
 
 void MissionController::update_gate_cross_visual_target(const Telemetry & telemetry)

@@ -23,6 +23,7 @@ install(
 
 ament_export_targets(export_${PROJECT_NAME} HAS_LIBRARY_TARGET)
 ament_export_include_directories(include)
+ament_export_libraries(quintic_segment)
 
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)

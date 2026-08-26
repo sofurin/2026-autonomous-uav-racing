@@ -3,8 +3,11 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
+
+#include "racing_planning/quintic_segment.hpp"
 
 namespace racing_px4_control
 {
@@ -163,6 +166,10 @@ struct MissionConfig
   double gate_cross_max_horizontal_speed_m_s{0.15};
   double gate_cross_max_vertical_speed_m_s{0.10};
   double gate_cross_visual_servo_min_distance_m{0.65};
+  bool enable_continuous_gate_trajectory{false};
+  double gate_trajectory_nominal_speed_m_s{1.0};
+  double gate_trajectory_crossing_speed_m_s{0.4};
+  double gate_trajectory_min_segment_s{0.5};
   double max_alignment_horizontal_step_m{0.25};
   double max_alignment_vertical_step_m{0.35};
   double max_alignment_horizontal_target_speed_m_s{0.0};
@@ -252,6 +259,9 @@ private:
   bool gate_approach_reached(const Telemetry & telemetry) const;
   bool gate_cross_reached(const Telemetry & telemetry) const;
   bool gate_cross_is_ready(const Telemetry & telemetry) const;
+  bool gate_trajectory_can_start(const Telemetry & telemetry) const;
+  void begin_gate_trajectory(const Telemetry & telemetry, double now_s);
+  void apply_gate_trajectory(double now_s, MissionOutput & output) const;
   void update_gate_cross_visual_target(const Telemetry & telemetry);
   void update_gate_approach_visual_target(const Telemetry & telemetry);
   void update_active_gate_heading(const Telemetry & telemetry);
@@ -330,6 +340,11 @@ private:
   double gate_cross_start_y_{0.0};
   double gate_cross_start_z_{0.0};
   double gate_cross_distance_m_{0.0};
+  bool gate_trajectory_active_{false};
+  double gate_trajectory_started_s_{0.0};
+  double gate_trajectory_entry_duration_s_{0.0};
+  std::optional<racing_planning::QuinticSegment> gate_entry_trajectory_{};
+  std::optional<racing_planning::QuinticSegment> gate_exit_trajectory_{};
   GateWorldCenter active_gate_center_{};
   double active_gate_center_z_{0.0};
   GateWorldCenter active_gate_lock_center_{};

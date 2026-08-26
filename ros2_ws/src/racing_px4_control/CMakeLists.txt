@@ -4,12 +4,14 @@ project(racing_px4_control)
 find_package(ament_cmake REQUIRED)
 find_package(geometry_msgs REQUIRED)
 find_package(px4_msgs REQUIRED)
+find_package(racing_planning REQUIRED)
 find_package(rclcpp REQUIRED)
 find_package(std_msgs REQUIRED)
 find_package(std_srvs REQUIRED)
 
 add_library(mission_controller src/mission_controller.cpp)
 target_compile_features(mission_controller PUBLIC cxx_std_17)
+ament_target_dependencies(mission_controller racing_planning)
 target_include_directories(
   mission_controller
   PUBLIC
@@ -35,7 +37,7 @@ install(TARGETS offboard_mission DESTINATION lib/${PROJECT_NAME})
 
 ament_export_targets(export_${PROJECT_NAME} HAS_LIBRARY_TARGET)
 ament_export_include_directories(include)
-ament_export_dependencies(geometry_msgs px4_msgs rclcpp std_msgs std_srvs)
+ament_export_dependencies(geometry_msgs px4_msgs racing_planning rclcpp std_msgs std_srvs)
 
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
