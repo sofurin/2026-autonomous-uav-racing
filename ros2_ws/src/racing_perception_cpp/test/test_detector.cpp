@@ -1,0 +1,249 @@
+#include "racing_perception_cpp/gate_contract.hpp"
+#include "racing_perception_cpp/obs_detector.hpp"
+#include "racing_perception_cpp/obs_guidance.hpp"
+#include "racing_perception_cpp/obs_tracker.hpp"
+
+#include <gtest/gtest.h>
+
+namespace racing_perception_cpp {
+
+TEST(GateContract, ParsesLegacyShapeAliasesWithoutInventingAnIdentity) {
+  EXPECT_FALSE(parse_expected_gate_shape("").has_value());
+  EXPECT_FALSE(parse_expected_gate_shape("unknown").has_value());
+  EXPECT_EQ(parse_expected_gate_shape("obs1"), ObstacleKind::SquareFrame);
+  EXPECT_EQ(parse_expected_gate_shape("rectangle"), ObstacleKind::SquareFrame);
+  EXPECT_EQ(parse_expected_gate_shape("obs2"), ObstacleKind::CircularRing);
+  EXPECT_EQ(parse_expected_gate_shape("circle"), ObstacleKind::CircularRing);
+  EXPECT_THROW(parse_expected_gate_shape("triangle"), std::invalid_argument);
+}
+
+TEST(GateContract, PublishesLegacyShapeNames) {
+  EXPECT_EQ(gate_shape_name(ObstacleKind::SquareFrame), "rectangle");
+  EXPECT_EQ(gate_shape_name(ObstacleKind::CircularRing), "circle");
+}
+
+TEST(GateContract,
+     ExpectedShapeFiltersSelectionWithoutDefiningDetectionChannels) {
+  EXPECT_TRUE(
+      gate_matches_expected_shape(ObstacleKind::SquareFrame, std::nullopt));
+  EXPECT_TRUE(
+      gate_matches_expected_shape(ObstacleKind::CircularRing, std::nullopt));
+  EXPECT_TRUE(gate_matches_expected_shape(ObstacleKind::CircularRing,
+                                          ObstacleKind::CircularRing));
+  EXPECT_FALSE(gate_matches_expected_shape(ObstacleKind::SquareFrame,
+                                           ObstacleKind::CircularRing));
+}
+
+TEST(GateContract, ExplicitReleaseClearsTrackerConfirmations) {
+  ObsCenterTracker tracker(TrackerConfig{0.35, 0.45, 3, 0.7});
+  const Eigen::Vector3d center(0.0, 0.0, 1.0);
+  tracker.update(center, 1.0);
+  tracker.update(center, 1.1);
+  EXPECT_TRUE(tracker.update(center, 1.2).confirmed);
+
+  tracker.reset();
+
+  const auto reacquired = tracker.update(center, 1.3);
+  EXPECT_EQ(reacquired.confirmations, 1);
+  EXPECT_FALSE(reacquired.confirmed);
+}
+namespace {
+
+TEST(ObsDetector, AcceptsCameraFacingFrameMatchingPrior) {
+  SquareFrameEstimate estimate;
+  estimate.normal = Eigen::Vector3d(0.0, 0.0, -1.0);
+  estimate.width = 1.50;
+  estimate.height = 0.90;
+
+  DetectorConfig config;
+  config.expected_opening_width_m = 1.20;
+  config.expected_opening_height_m = 0.70;
+  config.max_aspect_ratio_log_error = 0.25;
+  config.min_outer_opening_scale = 1.10;
+  config.min_facing_normal_z = 0.50;
+
+  const auto [accepted, aspect_error, quality] =
+      frame_matches_prior(estimate, config);
+  EXPECT_TRUE(accepted);
+  EXPECT_LT(aspect_error, config.max_aspect_ratio_log_error);
+  EXPECT_GT(quality, 0.0);
+}
+
+TEST(ObsDetector, RejectsFrameFacingAwayFromCamera) {
+  SquareFrameEstimate estimate;
+  estimate.normal = Eigen::Vector3d(0.0, 0.0, 1.0);
+
+  DetectorConfig config;
+  config.min_facing_normal_z = 0.50;
+
+  EXPECT_FALSE(std::get<0>(frame_matches_prior(estimate, config)));
+}
+
+TEST(ObsDetector, EmptyDepthImageProducesNoDetection) {
+  Eigen::Matrix<uint16_t, Eigen::Dynamic, Eigen::Dynamic> depth(24, 32);
+  depth.setZero();
+
+  CameraIntrinsics intrinsics{100.0, 100.0, 16.0, 12.0};
+  DetectorConfig config;
+  config.pixel_stride = 2;
+  config.min_cluster_points = 3;
+
+  EXPECT_TRUE(
+      detect_obstacles(depth, intrinsics, config, {ObstacleKind::SquareFrame})
+          .empty());
+}
+
+TEST(ObsDetector, GuidanceUsesAirframeClearance) {
+  const PassageEnvelope passage{1.20, 0.70, 0.40, 0.30, 0.05};
+  EXPECT_NEAR(passage.safe_half_width_m(), 0.35, 1e-9);
+  EXPECT_NEAR(passage.safe_half_height_m(), 0.15, 1e-9);
+
+  const auto centered =
+      evaluate_guidance(Eigen::Vector3d(0.10, 0.05, 1.50), 0.0, 0.0, passage);
+  EXPECT_TRUE(centered.centered);
+
+  const auto outside =
+      evaluate_guidance(Eigen::Vector3d(0.40, 0.00, 1.50), 0.0, 0.0, passage);
+  EXPECT_FALSE(outside.centered);
+}
+
+TEST(ObsDetector, LostTrackReleasesTargetLockForReacquisition) {
+  ObsCenterTracker tracker{TrackerConfig{0.35, 0.45, 2, 0.5}};
+  ObsTargetLock lock{TargetLockConfig{0.35, 0.75, 0.35}};
+
+  const Eigen::Vector3d first(0.0, 0.0, 1.5);
+  auto track = tracker.update(first, 0.0);
+  lock.observe(track.center, track.confirmed);
+  track = tracker.update(first, 0.1);
+  lock.observe(track.center, track.confirmed);
+  ASSERT_TRUE(lock.locked());
+
+  ASSERT_TRUE(tracker.miss(0.7));
+  lock.reset();
+  EXPECT_FALSE(lock.locked());
+
+  const std::vector<Eigen::Vector3d> replacement{
+      Eigen::Vector3d(1.0, 0.0, 2.0)};
+  ASSERT_TRUE(lock.select_index(replacement).has_value());
+  EXPECT_EQ(*lock.select_index(replacement), 0);
+}
+
+TEST(ObsDetector, CircularRingAcceptsFullArc) {
+  // A complete annulus on one radius: points spread uniformly around the
+  // fitted circle, so the radial-RMS, frame-score and angular-coverage gates
+  // must all accept it (mirrors the reference camera-facing-circle test).
+  std::vector<Eigen::Vector3d> points;
+  const double R = 0.5;
+  for (int i = 0; i < 240; ++i) {
+    const double th = 2.0 * M_PI * i / 240.0;
+    points.emplace_back(R * std::cos(th), R * std::sin(th), 2.0);
+  }
+  const auto est =
+      estimate_circular_ring(points, 20, 0.20, 2.50, 0.65, 0.08, 0.05, 0.55);
+  ASSERT_TRUE(est.has_value());
+  EXPECT_NEAR(est->radius, R, 1e-3);
+  EXPECT_NEAR(est->center.z(), 2.0, 1e-3);
+  EXPECT_NEAR(est->normal.z(), -1.0, 1e-6);
+  EXPECT_GT(est->frame_score, 0.95);
+  EXPECT_GT(est->angular_coverage, 0.55);
+}
+
+TEST(ObsDetector, CircularRingRejectsFilledDisc) {
+  // A filled disc spans radius 0..R, so its points sit far from the fitted
+  // circle and the radial-RMS gate rejects it.
+  std::vector<Eigen::Vector3d> points;
+  for (int ri = 0; ri < 20; ++ri) {
+    const double r = 0.55 * ri / 19.0;
+    for (int ai = 0; ai < 72; ++ai) {
+      const double th = 2.0 * M_PI * ai / 72.0;
+      points.emplace_back(r * std::cos(th), r * std::sin(th), 2.0);
+    }
+  }
+  EXPECT_FALSE(
+      estimate_circular_ring(points, 20, 0.20, 2.50, 0.65, 0.08, 0.05, 0.55)
+          .has_value());
+}
+
+TEST(ObsDetector, CircularRingRejectsPartialArc) {
+  // A 90-deg arc fits a circle perfectly (frame_score ~ 1.0) but covers only
+  // ~9 of 36 angular bins, so the angular-coverage gate rejects it.
+  std::vector<Eigen::Vector3d> points;
+  const double R = 0.55;
+  for (int i = 0; i < 100; ++i) {
+    const double th = (M_PI / 2.0) * i / 99.0;
+    points.emplace_back(R * std::cos(th), R * std::sin(th), 2.0);
+  }
+  EXPECT_FALSE(
+      estimate_circular_ring(points, 20, 0.20, 2.50, 0.65, 0.08, 0.05, 0.55)
+          .has_value());
+}
+
+TEST(ObsDetector, CircularRingRejectsRectangularBorder) {
+  // A 1.2 x 0.7 m rectangular border in the plane z = 1.0.  Its points span a
+  // wide radius range (0.35..0.695 m), so the radial-RMS gate rejects it even
+  // though it roughly outlines a circle.
+  std::vector<Eigen::Vector3d> points;
+  const double hw = 0.6, hh = 0.35;
+  const int per_edge = 60;
+  for (int i = 0; i <= per_edge; ++i) {
+    const double t = -hw + 2.0 * hw * i / per_edge;
+    points.emplace_back(t, hh, 1.0);
+    points.emplace_back(t, -hh, 1.0);
+  }
+  for (int i = 0; i <= per_edge; ++i) {
+    const double t = -hh + 2.0 * hh * i / per_edge;
+    points.emplace_back(hw, t, 1.0);
+    points.emplace_back(-hw, t, 1.0);
+  }
+  EXPECT_FALSE(
+      estimate_circular_ring(points, 20, 0.20, 2.50, 0.65, 0.08, 0.05, 0.55)
+          .has_value());
+}
+
+TEST(ObsDetector, CircularRingRejectsNearSquareFrame) {
+  // A 1.0 x 1.0 m near-square border fits a circle with radial RMS ~0.065 m,
+  // which slips through the ring channel's relaxed radial gate (0.15, the real
+  // ring config) and its frame-score / angular-coverage gates, but is clearly
+  // not a circle.  Its radial-error distribution is flat-topped (four edges at
+  // four radii), so its outlier-trimmed excess kurtosis is strongly negative
+  // (~-1.1) and the kurtosis gate must reject it.  With the gate disabled (a
+  // threshold far below any real kurtosis) every other gate accepts it, so the
+  // rejection is attributable to the kurtosis gate alone.
+  std::vector<Eigen::Vector3d> points;
+  const double hw = 0.5, hh = 0.5;
+  const int per_edge = 60;
+  for (int i = 0; i <= per_edge; ++i) {
+    const double t = -hw + 2.0 * hw * i / per_edge;
+    points.emplace_back(t, hh, 1.0);
+    points.emplace_back(t, -hh, 1.0);
+  }
+  for (int i = 0; i <= per_edge; ++i) {
+    const double t = -hh + 2.0 * hh * i / per_edge;
+    points.emplace_back(hw, t, 1.0);
+    points.emplace_back(-hw, t, 1.0);
+  }
+  EXPECT_TRUE(estimate_circular_ring(points, 20, 0.35, 1.00, 0.25, 0.08, 0.15,
+                                     0.50, -10.0)
+                  .has_value());
+  EXPECT_FALSE(estimate_circular_ring(points, 20, 0.35, 1.00, 0.25, 0.08, 0.15,
+                                      0.50, -0.75)
+                   .has_value());
+}
+
+TEST(ObsDetector, SquareFrameRejectsCircularRing) {
+  // A complete annulus on one radius also passes the square-frame priors
+  // (thin plane, near-square bounding box, ~62% edge-band occupancy), so the
+  // square channel would misclassify it as a frame without the radial check.
+  // The circular exclusion fits a circle to the boundary points and rejects
+  // the cluster when they sit on a single radius.
+  std::vector<Eigen::Vector3d> points;
+  const double R = 0.5;
+  for (int i = 0; i < 240; ++i) {
+    const double th = 2.0 * M_PI * i / 240.0;
+    points.emplace_back(R * std::cos(th), R * std::sin(th), 2.0);
+  }
+  EXPECT_FALSE(estimate_square_frame(points).has_value());
+}
+
+} // namespace
+} // namespace racing_perception_cpp

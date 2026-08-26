@@ -1,0 +1,191 @@
+#pragma once
+
+/// @file obs_detector.hpp
+/// @brief Top-level obstacle-frame detector: depth → clusters → estimates.
+
+#include "racing_perception_cpp/circular_ring_geometry.hpp"
+#include "racing_perception_cpp/depth_geometry.hpp"
+#include "racing_perception_cpp/euclidean_clustering.hpp"
+#include "racing_perception_cpp/square_frame_geometry.hpp"
+#include "racing_perception_cpp/types.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <initializer_list>
+#include <optional>
+#include <tuple>
+#include <vector>
+
+namespace racing_perception_cpp {
+
+// ----------------------------------------------------------------
+// frame_matches_prior — check estimate against camera-facing / course priors
+// ----------------------------------------------------------------
+inline std::tuple<bool, double, double>
+frame_matches_prior(const SquareFrameEstimate &estimate,
+                    const DetectorConfig &config) {
+  if (config.min_facing_normal_z < 0.0 || config.min_facing_normal_z > 1.0)
+    throw std::invalid_argument(
+        "min_facing_normal_z must be between zero and one");
+
+  // facing check: normal must point toward camera (−Z in optical frame)
+  if (-estimate.normal.z() < config.min_facing_normal_z)
+    return {false, 0.0, 0.0};
+
+  const double ew = config.expected_opening_width_m;
+  const double eh = config.expected_opening_height_m;
+  if (ew <= 0.0 && eh <= 0.0)
+    return {true, 0.0, 1.0};
+  if (ew <= 0.0 || eh <= 0.0)
+    throw std::invalid_argument(
+        "expected opening width and height must both be positive");
+  if (config.max_aspect_ratio_log_error <= 0.0)
+    throw std::invalid_argument("max aspect-ratio error must be positive");
+  if (config.min_outer_opening_scale < 0.0)
+    throw std::invalid_argument("min_outer_opening_scale cannot be negative");
+
+  const double expected_large = std::max(ew, eh);
+  const double expected_small = std::min(ew, eh);
+  // The outer frame's width and height scale independently from the opening:
+  // the cross-bars are thicker than the posts, so a single shared scale is
+  // either too loose on width (admitting narrow background clutter) or too
+  // loose on height (admitting the lower half of the frame).
+  const double w_scale = config.min_outer_opening_width_scale > 0.0
+                             ? config.min_outer_opening_width_scale
+                             : config.min_outer_opening_scale;
+  const double h_scale = config.min_outer_opening_height_scale > 0.0
+                             ? config.min_outer_opening_height_scale
+                             : config.min_outer_opening_scale;
+  if (w_scale > 0.0 && estimate.width < expected_large * w_scale)
+    return {false, 0.0, 0.0};
+  if (h_scale > 0.0 && estimate.height < expected_small * h_scale)
+    return {false, 0.0, 0.0};
+
+  const double expected_ratio = expected_large / expected_small;
+  const double measured_ratio = estimate.width / estimate.height;
+  const double aspect_error =
+      std::abs(std::log(measured_ratio / expected_ratio));
+  if (aspect_error > config.max_aspect_ratio_log_error)
+    return {false, aspect_error, 0.0};
+
+  const double quality =
+      std::exp(-aspect_error / config.max_aspect_ratio_log_error);
+  return {true, aspect_error, quality};
+}
+
+// ----------------------------------------------------------------
+// Per-cluster detectors — estimate one Obstacle from a point cluster
+// ----------------------------------------------------------------
+inline std::optional<Obstacle>
+detect_square_frame(const std::vector<Eigen::Vector3d> &points,
+                    const DetectorConfig &config) {
+  auto estimate = estimate_square_frame(
+      points, config.min_frame_size_m, config.max_frame_size_m,
+      config.min_frame_score, config.max_plane_rms_m);
+  if (!estimate)
+    return std::nullopt;
+
+  const bool accepted = std::get<0>(frame_matches_prior(*estimate, config));
+  if (!accepted)
+    return std::nullopt;
+
+  return Obstacle{ObstacleKind::SquareFrame,
+                  estimate->center,
+                  estimate->normal,
+                  estimate->plane_rms,
+                  estimate->frame_score,
+                  static_cast<int>(points.size()),
+                  estimate->width,
+                  estimate->height,
+                  0.0};
+}
+
+inline std::optional<Obstacle>
+detect_circular_ring(const std::vector<Eigen::Vector3d> &points,
+                     const DetectorConfig &config) {
+  auto estimate = estimate_circular_ring(
+      points, config.min_ring_points, config.min_ring_radius_m,
+      config.max_ring_radius_m, config.min_ring_score, config.max_plane_rms_m,
+      config.max_ring_radial_rms_m, config.min_ring_angular_coverage,
+      config.max_ring_kurtosis);
+  if (!estimate)
+    return std::nullopt;
+
+  // facing check: normal must point toward camera (−Z in optical frame)
+  if (-estimate->normal.z() < config.min_facing_normal_z)
+    return std::nullopt;
+
+  return Obstacle{ObstacleKind::CircularRing,
+                  estimate->center,
+                  estimate->normal,
+                  estimate->plane_rms,
+                  estimate->frame_score,
+                  static_cast<int>(points.size()),
+                  0.0,
+                  0.0,
+                  estimate->radius};
+}
+
+// ----------------------------------------------------------------
+// Detector registry — add a new obstacle by registering a detector here
+// ----------------------------------------------------------------
+using DetectorFn = std::optional<Obstacle> (*)(
+    const std::vector<Eigen::Vector3d> &, const DetectorConfig &);
+struct ObstacleDetector {
+  ObstacleKind kind;
+  DetectorFn detect;
+};
+
+inline const std::vector<ObstacleDetector> &detector_registry() {
+  static const std::vector<ObstacleDetector> registry = {
+      {ObstacleKind::SquareFrame, &detect_square_frame},
+      {ObstacleKind::CircularRing, &detect_circular_ring},
+  };
+  return registry;
+}
+
+// ----------------------------------------------------------------
+// detect_obstacles — depth → clusters → Obstacles (nearest-first)
+// ----------------------------------------------------------------
+inline std::vector<Obstacle> detect_obstacles(
+    const Eigen::Matrix<uint16_t, Eigen::Dynamic, Eigen::Dynamic> &depth,
+    const CameraIntrinsics &intrinsics, const DetectorConfig &config = {},
+    std::initializer_list<ObstacleKind> enabled_kinds = {
+        ObstacleKind::SquareFrame, ObstacleKind::CircularRing}) {
+  // 1. Depth → point cloud
+  auto [points, pixels] =
+      depth_to_point_cloud(depth, intrinsics, config.min_depth_m,
+                           config.max_depth_m, config.pixel_stride);
+
+  // 2. Euclidean clustering
+  auto clusters = euclidean_cluster_indices(points, config.cluster_tolerance_m,
+                                            config.min_cluster_points,
+                                            config.max_cluster_points);
+
+  // 3. Run each enabled detector over every cluster.
+  std::vector<Obstacle> obstacles;
+  for (const auto &cluster : clusters) {
+    std::vector<Eigen::Vector3d> cluster_points;
+    cluster_points.reserve(cluster.size());
+    for (int idx : cluster)
+      cluster_points.push_back(points[idx]);
+
+    for (const auto &detector : detector_registry()) {
+      if (std::find(enabled_kinds.begin(), enabled_kinds.end(),
+                    detector.kind) == enabled_kinds.end())
+        continue;
+      if (auto obstacle = detector.detect(cluster_points, config))
+        obstacles.push_back(*obstacle);
+    }
+  }
+
+  // Arbitrate: nearest obstacle first (default arbitration policy).
+  std::sort(obstacles.begin(), obstacles.end(),
+            [](const Obstacle &a, const Obstacle &b) {
+              return a.center.z() < b.center.z();
+            });
+
+  return obstacles;
+}
+
+} // namespace racing_perception_cpp

@@ -1,0 +1,36 @@
+cmake_minimum_required(VERSION 3.8)
+project(racing_perception_cpp)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+find_package(ament_cmake REQUIRED)
+find_package(Eigen3 REQUIRED)
+find_package(geometry_msgs REQUIRED)
+find_package(rclcpp REQUIRED)
+find_package(sensor_msgs REQUIRED)
+find_package(std_msgs REQUIRED)
+
+add_executable(square_gate_detector src/square_gate_detector_node.cpp)
+target_include_directories(square_gate_detector PUBLIC
+  ${EIGEN3_INCLUDE_DIR}
+  ${CMAKE_CURRENT_SOURCE_DIR}/include
+)
+ament_target_dependencies(square_gate_detector
+  geometry_msgs rclcpp sensor_msgs std_msgs
+)
+install(TARGETS square_gate_detector DESTINATION lib/${PROJECT_NAME})
+install(DIRECTORY include/ DESTINATION include)
+
+if(BUILD_TESTING)
+  find_package(ament_cmake_gtest REQUIRED)
+  ament_add_gtest(test_detector test/test_detector.cpp)
+  target_include_directories(test_detector PRIVATE
+    ${EIGEN3_INCLUDE_DIR}
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
+  )
+endif()
+
+ament_export_include_directories(include)
+ament_package()

@@ -1,0 +1,41 @@
+#pragma once
+
+/// @file obs_guidance.hpp
+/// @brief Compute guidance errors for safe obstacle-frame passage.
+
+#include "racing_perception_cpp/types.hpp"
+
+#include <Eigen/Dense>
+
+namespace racing_perception_cpp {
+
+// Coordinate convention (D435 optical frame): +X right, +Y down, +Z forward
+// (away from the camera, i.e. the measured depth).  Guidance outputs follow it:
+//   horizontal_error_m  = lateral (X) offset of the frame center from the
+//   optics vertical_error_m    = vertical (Y) offset (positive downward on the
+//   image) forward_distance_m  = depth (Z) from the camera to the frame, always
+//   >= 0
+// Consumers may rely on forward_distance_m >= 0 and use it as the crossing
+// distance; any other Z sign indicates a coordinate-system mismatch and should
+// reject the sample rather than silently invert it.
+inline GuidanceState evaluate_guidance(const Eigen::Vector3d &frame_center,
+                                       double body_cx, double body_cy,
+                                       const PassageEnvelope &envelope) {
+  const double h_err = frame_center.x() - body_cx;
+  const double v_err = frame_center.y() - body_cy;
+  return {h_err, v_err, frame_center.z(),
+          envelope.contains_center_error(h_err, v_err)};
+}
+
+// Same convention as evaluate_guidance, but the centered test uses a circular
+// disc around the optics axis instead of a rectangle.
+inline GuidanceState
+evaluate_ring_guidance(const Eigen::Vector3d &ring_center, double body_cx,
+                       double body_cy, const RingPassageEnvelope &envelope) {
+  const double h_err = ring_center.x() - body_cx;
+  const double v_err = ring_center.y() - body_cy;
+  return {h_err, v_err, ring_center.z(),
+          envelope.contains_center_error(h_err, v_err)};
+}
+
+} // namespace racing_perception_cpp

@@ -1,0 +1,191 @@
+#pragma once
+
+/// @file types.hpp
+/// @brief Shared data structures for the obstacle-frame perception pipeline.
+
+#include <Eigen/Dense>
+#include <cmath>
+#include <cstdint>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace racing_perception_cpp {
+
+// ============================================================
+// Camera geometry
+// ============================================================
+struct CameraIntrinsics {
+  double fx = 0.0;
+  double fy = 0.0;
+  double cx = 0.0;
+  double cy = 0.0;
+};
+
+// ============================================================
+// Obstacle-frame estimate
+// ============================================================
+struct SquareFrameEstimate {
+  Eigen::Vector3d center{Eigen::Vector3d::Zero()};
+  Eigen::Vector3d normal{Eigen::Vector3d::UnitZ()};
+  double width = 0.0;
+  double height = 0.0;
+  double plane_rms = 0.0;
+  double frame_score = 0.0;
+};
+
+// ============================================================
+// Circular-ring (annulus) estimate
+// ============================================================
+struct CircularRingEstimate {
+  Eigen::Vector3d center{Eigen::Vector3d::Zero()};
+  Eigen::Vector3d normal{Eigen::Vector3d::UnitZ()};
+  double radius = 0.0;
+  double plane_rms = 0.0;
+  double radial_rms = 0.0;
+  double frame_score = 0.0;
+  double angular_coverage = 0.0;
+};
+
+// ============================================================
+// Detector configuration
+// ============================================================
+struct DetectorConfig {
+  double min_depth_m = 0.50;
+  double max_depth_m = 4.00;
+  int pixel_stride = 1;
+  double cluster_tolerance_m = 0.08;
+  int min_cluster_points = 50;
+  int max_cluster_points = 50000;
+  double min_frame_size_m = 0.40;
+  double max_frame_size_m = 2.50;
+  double min_frame_score = 0.32;
+  double max_plane_rms_m = 0.08;
+  double expected_opening_width_m = 0.0;
+  double expected_opening_height_m = 0.0;
+  double max_aspect_ratio_log_error = 0.35;
+  double min_outer_opening_scale = 0.0;
+  // Independent width/height lower bounds on the measured outer frame,
+  // expressed as a multiple of the expected opening.  A value of 0 falls
+  // back to min_outer_opening_scale.  Needed because the frame's cross-bars
+  // are thicker than its posts, so the outer frame's width:height ratio
+  // differs from the opening's ratio.
+  double min_outer_opening_width_scale = 0.0;
+  double min_outer_opening_height_scale = 0.0;
+  double min_facing_normal_z = 0.50;
+
+  // Circular-ring (annulus) detection, ported from the racing_perception
+  // circle detector (multi-gate-runtime-3490c05).  The rear ring is a
+  // camera-facing annulus behind the front square; a true ring's points sit on
+  // a single radius, so radial_rms separates it from the square frame's border
+  // (whose radius spans a wide band) and a filled disc's interior.  frame_score
+  // is the fraction of points on the ring band (edge band = max(0.02, 0.08R)).
+  // angular_coverage is the occupied fraction of 36 polar-angle bins (rejects
+  // partial arcs).  Values reflect the real pipe ring measured from a D435 bag
+  // (radial_rms 0.11-0.15 m, edge score 0.25-0.55).
+  int min_ring_points = 100;
+  double min_ring_radius_m = 0.35;
+  double max_ring_radius_m = 1.00;
+  double min_ring_score = 0.25;
+  double max_ring_radial_rms_m = 0.15;
+  double min_ring_angular_coverage = 0.50;
+  // Rectangular-frame exclusion: a near-square frame's border can fit a circle
+  // within max_ring_radial_rms_m, so the ring channel rejects it by the shape
+  // of its radial-error distribution — its four edges sit at four distinct
+  // radii, giving a strongly negative excess kurtosis, whereas a true annulus
+  // under sensor noise is near-Gaussian (kurtosis ≈ 0).  More negative is more
+  // permissive (a value far below -1.75 effectively disables the gate).
+  double max_ring_kurtosis = -0.75;
+};
+
+// ============================================================
+// Unified obstacle (shape-agnostic detection result)
+// ============================================================
+enum class ObstacleKind { SquareFrame, CircularRing };
+
+struct Obstacle {
+  ObstacleKind kind = ObstacleKind::SquareFrame;
+  Eigen::Vector3d center{Eigen::Vector3d::Zero()};
+  Eigen::Vector3d normal{Eigen::Vector3d::UnitZ()};
+  double plane_rms = 0.0;
+  double quality = 0.0; // frame_score (square) or frame_score (ring)
+  int cluster_size = 0;
+  double width = 0.0;  // SquareFrame only
+  double height = 0.0; // SquareFrame only
+  double radius = 0.0; // CircularRing only
+};
+
+// ============================================================
+// Tracker types
+// ============================================================
+struct TrackerConfig {
+  double smoothing_alpha = 0.35;
+  double max_center_jump_m = 0.45;
+  int min_confirmations = 3;
+  double timeout_s = 0.7;
+};
+
+struct TargetLockConfig {
+  double max_horizontal_jump_m = 0.35;
+  double max_vertical_jump_m = 0.75;
+  double max_depth_jump_m = 0.35;
+};
+
+struct TrackState {
+  Eigen::Vector3d center{Eigen::Vector3d::Zero()};
+  int confirmations = 0;
+  bool confirmed = false;
+};
+
+// ============================================================
+// Passage / Guidance types
+// ============================================================
+struct PassageEnvelope {
+  double opening_width_m = 0.0;
+  double opening_height_m = 0.0;
+  double airframe_width_m = 0.0;
+  double airframe_height_m = 0.0;
+  double safety_margin_m = 0.0;
+
+  double safe_half_width_m() const {
+    return (opening_width_m - airframe_width_m) / 2.0 - safety_margin_m;
+  }
+  double safe_half_height_m() const {
+    return (opening_height_m - airframe_height_m) / 2.0 - safety_margin_m;
+  }
+  bool is_passable() const {
+    return safe_half_width_m() > 0.0 && safe_half_height_m() > 0.0;
+  }
+  bool contains_center_error(double h, double v) const {
+    return is_passable() && std::abs(h) <= safe_half_width_m() &&
+           std::abs(v) <= safe_half_height_m();
+  }
+};
+
+// Circular-ring passage: the safe window is a disc, not a rectangle.  The
+// opening radius is taken from the measured ring radius (the ring is a thin
+// annulus, so its fitted-circle radius is the opening radius), the airframe
+// radius is half the diagonal of the rectangular body, and the margin is
+// subtracted radially.
+struct RingPassageEnvelope {
+  double opening_radius_m = 0.0;
+  double airframe_radius_m = 0.0;
+  double safety_margin_m = 0.0;
+
+  double safe_half_radius_m() const {
+    return opening_radius_m - airframe_radius_m - safety_margin_m;
+  }
+  bool is_passable() const { return safe_half_radius_m() > 0.0; }
+  bool contains_center_error(double h, double v) const {
+    return is_passable() && std::hypot(h, v) <= safe_half_radius_m();
+  }
+};
+
+struct GuidanceState {
+  double horizontal_error_m = 0.0;
+  double vertical_error_m = 0.0;
+  double forward_distance_m = 0.0;
+  bool centered = false;
+};
+
+} // namespace racing_perception_cpp
