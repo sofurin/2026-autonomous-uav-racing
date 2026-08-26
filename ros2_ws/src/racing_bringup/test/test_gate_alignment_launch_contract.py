@@ -154,12 +154,12 @@ class GateAlignmentLaunchContractTest(unittest.TestCase):
             r'default_value="false"',
         )
         self.assertIn(
-            '"enable_circle_detection": enable_circle_detection', source
+            '"enable_circle_detection": circle_enabled', source
         )
         self.assertRegex(
             source,
-            r'"expected_circle_opening_diameter_m":\s+\(\s*'
-            r'expected_circle_opening_diameter_m',
+            r'"expected_circle_opening_diameter_m":\s+float\(\s*'
+            r'LaunchConfiguration\(\s*"expected_circle_opening_diameter_m"',
         )
         self.assertIn('"phase_timeout_s": "30.0"', source)
         self.assertIn('"max_alignment_horizontal_step_m": "0.60"', source)
@@ -466,7 +466,7 @@ class GateAlignmentLaunchContractTest(unittest.TestCase):
         ).read_text(encoding="utf-8")
 
         self.assertIn(
-            "TimerAction(period=3.0, actions=[square_gate_perception])",
+            "TimerAction(period=3.0, actions=[perception_start])",
             launch,
         )
         self.assertIn("pixel_stride: 6", detector)
@@ -475,6 +475,30 @@ class GateAlignmentLaunchContractTest(unittest.TestCase):
             '"/camera/realsense2_camera/depth/image_rect_raw/compressedDepth"',
             launch,
         )
+
+    def test_gate_detector_backend_is_explicit_and_mutually_exclusive(self) -> None:
+        launch = (LAUNCH_DIR / "gate_alignment.launch.py").read_text(
+            encoding="utf-8"
+        )
+        package = (SRC_DIR / "racing_bringup" / "package.xml").read_text(
+            encoding="utf-8"
+        )
+
+        self.assertIn(
+            'DeclareLaunchArgument("perception_backend", default_value="cpp")',
+            launch,
+        )
+        self.assertIn('"python": "racing_perception"', launch)
+        self.assertIn('"cpp": "racing_perception_cpp"', launch)
+        self.assertIn("Unsupported perception_backend", launch)
+        self.assertIn(
+            'DeclareLaunchArgument("cpp_processing_rate_hz", default_value="15.0")',
+            launch,
+        )
+        self.assertIn(
+            'detector_parameters["processing_rate_hz"] = float(', launch
+        )
+        self.assertIn("<exec_depend>racing_perception_cpp</exec_depend>", package)
 
     def test_gate_alignment_records_a_long_diagnostic_bag_by_default(self) -> None:
         source = (LAUNCH_DIR / "gate_alignment.launch.py").read_text(encoding="utf-8")

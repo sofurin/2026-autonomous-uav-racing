@@ -113,6 +113,58 @@ def _start_bag(context):
     ]
 
 
+def _start_perception(context, config_path):
+    backend = LaunchConfiguration("perception_backend").perform(context).lower()
+    packages = {
+        "python": "racing_perception",
+        "cpp": "racing_perception_cpp",
+    }
+    if backend not in packages:
+        raise RuntimeError(
+            f"Unsupported perception_backend {backend!r}; expected python or cpp"
+        )
+
+    circle_value = LaunchConfiguration("enable_circle_detection").perform(context)
+    circle_enabled = circle_value.lower() in {"true", "1", "on", "yes"}
+    if circle_value.lower() not in {
+        "true",
+        "1",
+        "on",
+        "yes",
+        "false",
+        "0",
+        "off",
+        "no",
+    }:
+        raise RuntimeError("enable_circle_detection must be true or false")
+
+    detector_parameters = {
+        "enable_circle_detection": circle_enabled,
+        "expected_circle_opening_diameter_m": float(
+            LaunchConfiguration("expected_circle_opening_diameter_m").perform(
+                context
+            )
+        ),
+    }
+    if backend == "cpp":
+        detector_parameters["processing_rate_hz"] = float(
+            LaunchConfiguration("cpp_processing_rate_hz").perform(context)
+        )
+
+    return [
+        Node(
+            package=packages[backend],
+            executable="square_gate_detector",
+            name="square_gate_detector",
+            output="screen",
+            parameters=[
+                config_path,
+                detector_parameters,
+            ],
+        )
+    ]
+
+
 def generate_launch_description():
     bringup_share = Path(get_package_share_directory("racing_bringup"))
     perception_share = Path(get_package_share_directory("racing_perception"))
@@ -120,7 +172,6 @@ def generate_launch_description():
     openvins_config_path = LaunchConfiguration("openvins_config_path")
     start_rviz = LaunchConfiguration("start_rviz")
     enable_gate_crossing = LaunchConfiguration("enable_gate_crossing")
-    enable_circle_detection = LaunchConfiguration("enable_circle_detection")
     gate_count = LaunchConfiguration("gate_count")
     task_sequence = LaunchConfiguration("task_sequence")
     gate_search_timeout_s = LaunchConfiguration("gate_search_timeout_s")
@@ -157,26 +208,10 @@ def generate_launch_description():
     use_landing_target = LaunchConfiguration("use_landing_target")
     landing_forward_offset_m = LaunchConfiguration("landing_forward_offset_m")
     landing_right_offset_m = LaunchConfiguration("landing_right_offset_m")
-    expected_circle_opening_diameter_m = LaunchConfiguration(
-        "expected_circle_opening_diameter_m"
-    )
     xrce_agent_port = LaunchConfiguration("xrce_agent_port")
-    # Launch only the proven detector directly. The shared perception launch may
-    # contain teammates' experimental helper nodes that are not part of this test.
-    square_gate_perception = Node(
-        package="racing_perception",
-        executable="square_gate_detector",
-        name="square_gate_detector",
-        output="screen",
-        parameters=[
-            str(perception_share / "config" / "square_gate.yaml"),
-            {
-                "enable_circle_detection": enable_circle_detection,
-                "expected_circle_opening_diameter_m": (
-                    expected_circle_opening_diameter_m
-                ),
-            },
-        ],
+    perception_start = OpaqueFunction(
+        function=_start_perception,
+        args=[str(perception_share / "config" / "square_gate.yaml")],
     )
 
     return LaunchDescription(
@@ -242,6 +277,8 @@ def generate_launch_description():
             DeclareLaunchArgument(
                 "enable_circle_detection", default_value="false"
             ),
+            DeclareLaunchArgument("perception_backend", default_value="cpp"),
+            DeclareLaunchArgument("cpp_processing_rate_hz", default_value="15.0"),
             DeclareLaunchArgument(
                 "expected_circle_opening_diameter_m", default_value="1.0"
             ),
@@ -334,7 +371,7 @@ def generate_launch_description():
                     "max_position_prediction_error_m": "0.08",
                 }.items(),
             ),
-            TimerAction(period=3.0, actions=[square_gate_perception]),
+            TimerAction(period=3.0, actions=[perception_start]),
             LogInfo(
                 msg=(
                     "Gate-alignment test ready: manual start and RC arming only; "

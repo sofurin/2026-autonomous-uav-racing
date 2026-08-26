@@ -15,6 +15,7 @@
   <exec_depend>racing_description</exec_depend>
   <exec_depend>racing_localization</exec_depend>
   <exec_depend>racing_perception</exec_depend>
+  <exec_depend>racing_perception_cpp</exec_depend>
   <exec_depend>racing_px4_control</exec_depend>
   <exec_depend>racing_simulation</exec_depend>
   <exec_depend>rclpy</exec_depend>
