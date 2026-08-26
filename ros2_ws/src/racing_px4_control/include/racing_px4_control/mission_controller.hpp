@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -215,6 +216,7 @@ struct Telemetry
 struct MissionOutput
 {
   bool publish_setpoint{false};
+  bool publish_kinematic_feedforward{false};
   bool request_offboard{false};
   bool request_arm{false};
   bool request_land{false};
@@ -222,6 +224,8 @@ struct MissionOutput
   double target_y{0.0};
   double target_z{0.0};
   double target_yaw{0.0};
+  std::array<double, 3> target_velocity{};
+  std::array<double, 3> target_acceleration{};
 };
 
 class MissionController

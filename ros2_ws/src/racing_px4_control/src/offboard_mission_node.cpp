@@ -498,8 +498,19 @@ private:
     msg.position = {
       static_cast<float>(output.target_x), static_cast<float>(output.target_y),
       static_cast<float>(output.target_z)};
-    msg.velocity = {nan, nan, nan};
-    msg.acceleration = {nan, nan, nan};
+    if (output.publish_kinematic_feedforward) {
+      msg.velocity = {
+        static_cast<float>(output.target_velocity[0]),
+        static_cast<float>(output.target_velocity[1]),
+        static_cast<float>(output.target_velocity[2])};
+      msg.acceleration = {
+        static_cast<float>(output.target_acceleration[0]),
+        static_cast<float>(output.target_acceleration[1]),
+        static_cast<float>(output.target_acceleration[2])};
+    } else {
+      msg.velocity = {nan, nan, nan};
+      msg.acceleration = {nan, nan, nan};
+    }
     msg.jerk = {nan, nan, nan};
     msg.yaw = static_cast<float>(output.target_yaw);
     msg.yawspeed = nan;

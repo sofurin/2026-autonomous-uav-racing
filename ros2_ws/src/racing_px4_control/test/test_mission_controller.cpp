@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <array>
 #include <cmath>
 #include <random>
 
@@ -9,6 +10,7 @@ namespace
 {
 using racing_px4_control::MissionConfig;
 using racing_px4_control::MissionController;
+using racing_px4_control::MissionOutput;
 using racing_px4_control::MissionState;
 using racing_px4_control::GateShape;
 using racing_px4_control::ArenaVertex;
@@ -2796,5 +2798,14 @@ TEST(MissionController, SeededRandomizedQualificationCompletesAndLands)
 
   EXPECT_EQ(mission.state(), MissionState::Complete);
   EXPECT_LT(now_s, 300.0);
+}
+
+TEST(MissionOutput, KinematicFeedforwardIsDisabledByDefault)
+{
+  const MissionOutput output{};
+
+  EXPECT_FALSE(output.publish_kinematic_feedforward);
+  EXPECT_EQ(output.target_velocity, (std::array<double, 3>{}));
+  EXPECT_EQ(output.target_acceleration, (std::array<double, 3>{}));
 }
 }  // namespace
