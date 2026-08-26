@@ -1,0 +1,33 @@
+cmake_minimum_required(VERSION 3.8)
+project(racing_planning)
+
+find_package(ament_cmake REQUIRED)
+
+add_library(quintic_segment src/quintic_segment.cpp)
+target_compile_features(quintic_segment PUBLIC cxx_std_17)
+target_include_directories(
+  quintic_segment
+  PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<INSTALL_INTERFACE:include>
+)
+
+install(DIRECTORY include/ DESTINATION include)
+install(
+  TARGETS quintic_segment
+  EXPORT export_${PROJECT_NAME}
+  ARCHIVE DESTINATION lib
+  LIBRARY DESTINATION lib
+  RUNTIME DESTINATION bin
+)
+
+ament_export_targets(export_${PROJECT_NAME} HAS_LIBRARY_TARGET)
+ament_export_include_directories(include)
+
+if(BUILD_TESTING)
+  find_package(ament_cmake_gtest REQUIRED)
+  ament_add_gtest(test_quintic_segment test/test_quintic_segment.cpp)
+  target_link_libraries(test_quintic_segment quintic_segment)
+endif()
+
+ament_package()
