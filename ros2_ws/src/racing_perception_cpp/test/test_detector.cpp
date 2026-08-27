@@ -165,6 +165,27 @@ TEST(ObsDetector, LockedTargetKindCannotBeStolenByAnAliasedShape) {
   EXPECT_EQ(*reacquired, 0);
 }
 
+TEST(ObsDetector, TrackingTimeoutKeepsGateKindUntilTargetEpochRelease) {
+  ObsTargetLock lock{TargetLockConfig{0.35, 0.75, 0.35}};
+
+  Obstacle square;
+  square.kind = ObstacleKind::SquareFrame;
+  square.center = Eigen::Vector3d(0.0, 0.0, 1.5);
+  lock.observe(square, true);
+  lock.release_tracking_reference();
+  ASSERT_FALSE(lock.locked());
+
+  Obstacle aliased_ring = square;
+  aliased_ring.kind = ObstacleKind::CircularRing;
+  Obstacle reacquired_square = square;
+  reacquired_square.center.x() = 0.20;
+
+  const auto selected = lock.select_index(
+      std::vector<Obstacle>{aliased_ring, reacquired_square});
+  ASSERT_TRUE(selected.has_value());
+  EXPECT_EQ(*selected, 1);
+}
+
 TEST(ObsDetector, LowConfidenceDetectionIsDiagnosticsOnly) {
   Obstacle detection;
   detection.quality = 0.29;

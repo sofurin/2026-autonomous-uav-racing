@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 #include <optional>
 #include <stdexcept>
 #include <vector>
@@ -113,6 +114,11 @@ public:
     locked_ = false;
   }
 
+  void release_tracking_reference() {
+    ref_center_.reset();
+    locked_ = false;
+  }
+
   std::optional<int>
   select_index(const std::vector<Eigen::Vector3d> &centers) const {
     if (centers.empty())
@@ -152,8 +158,15 @@ public:
   std::optional<int> select_index(const std::vector<Obstacle> &obstacles) const {
     if (obstacles.empty())
       return std::nullopt;
-    if (!ref_center_)
-      return 0;
+    if (!ref_center_) {
+      const auto candidate = std::find_if(
+          obstacles.begin(), obstacles.end(), [this](const Obstacle &obstacle) {
+            return !locked_kind_ || obstacle.kind == *locked_kind_;
+          });
+      if (candidate == obstacles.end())
+        return std::nullopt;
+      return static_cast<int>(std::distance(obstacles.begin(), candidate));
+    }
 
     const Eigen::Vector3d &ref = *ref_center_;
     struct Candidate {

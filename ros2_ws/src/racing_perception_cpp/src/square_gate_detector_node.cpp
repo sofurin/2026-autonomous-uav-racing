@@ -474,7 +474,7 @@ private:
       shape.data = "";
       shape_pub_->publish(shape);
       if (tracker_.miss(stamp_s))
-        target_lock_.reset();
+        target_lock_.release_tracking_reference();
       centered_pub_->publish(centered);
       guidance_valid_pub_->publish(gv);
       return;
@@ -537,7 +537,7 @@ private:
 
     if (!is_guidance_eligible(est, min_guidance_confidence_)) {
       if (tracker_.miss(stamp_s))
-        target_lock_.reset();
+        target_lock_.release_tracking_reference();
       centered_pub_->publish(centered);
       guidance_valid_pub_->publish(gv);
       return;
