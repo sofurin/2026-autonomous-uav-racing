@@ -261,6 +261,8 @@ private:
   bool gate_approach_reached(const Telemetry & telemetry) const;
   bool gate_cross_reached(const Telemetry & telemetry) const;
   bool gate_cross_is_ready(const Telemetry & telemetry) const;
+  void begin_takeoff_trajectory(const Telemetry & telemetry, double now_s);
+  void apply_takeoff_trajectory(double now_s, MissionOutput & output) const;
   bool gate_trajectory_can_start(const Telemetry & telemetry) const;
   void begin_gate_trajectory(const Telemetry & telemetry, double now_s);
   void apply_gate_trajectory(double now_s, MissionOutput & output) const;
@@ -342,6 +344,9 @@ private:
   double gate_cross_start_y_{0.0};
   double gate_cross_start_z_{0.0};
   double gate_cross_distance_m_{0.0};
+  bool takeoff_trajectory_active_{false};
+  double takeoff_trajectory_started_s_{0.0};
+  std::optional<racing_planning::QuinticSegment> takeoff_trajectory_{};
   bool gate_trajectory_active_{false};
   double gate_trajectory_started_s_{0.0};
   double gate_trajectory_entry_duration_s_{0.0};

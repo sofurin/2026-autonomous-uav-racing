@@ -2809,6 +2809,39 @@ TEST(MissionOutput, KinematicFeedforwardIsDisabledByDefault)
   EXPECT_EQ(output.target_acceleration, (std::array<double, 3>{}));
 }
 
+TEST(MissionController, ContinuousTrajectoryStartsWithTakeoff)
+{
+  MissionConfig config{};
+  config.allow_mission_start = true;
+  config.enable_gate_alignment = true;
+  config.enable_continuous_gate_trajectory = true;
+  config.takeoff_altitude_m = 1.0;
+  config.warmup_duration_s = 0.0;
+  config.preflight_stable_s = 0.0;
+  MissionController mission{config};
+  auto telemetry = valid_telemetry();
+
+  ASSERT_TRUE(mission.start(0.0));
+  mission.update(0.0, telemetry);
+  telemetry.armed = true;
+  telemetry.landed = false;
+  mission.update(0.1, telemetry);
+  mission.update(0.2, telemetry);
+  telemetry.offboard = true;
+  const auto start = mission.update(0.3, telemetry);
+
+  ASSERT_EQ(mission.state(), MissionState::Takeoff);
+  ASSERT_TRUE(start.publish_kinematic_feedforward);
+  EXPECT_NEAR(start.target_z, telemetry.z, 1e-9);
+
+  const auto climbing = mission.update(0.8, telemetry);
+  ASSERT_TRUE(climbing.publish_kinematic_feedforward);
+  EXPECT_LT(climbing.target_z, telemetry.z);
+  EXPECT_GT(climbing.target_z, telemetry.z - config.takeoff_altitude_m);
+  EXPECT_LT(climbing.target_velocity[2], 0.0);
+  EXPECT_TRUE(std::isfinite(climbing.target_acceleration[2]));
+}
+
 TEST(MissionController, ContinuousGateTrajectoryCrossesPlaneWithNonzeroVelocity)
 {
   MissionConfig config{};

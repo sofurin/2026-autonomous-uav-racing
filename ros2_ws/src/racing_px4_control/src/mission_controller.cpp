@@ -324,6 +324,8 @@ bool MissionController::start(const double now_s)
   gate_cross_start_x_ = 0.0;
   gate_cross_start_y_ = 0.0;
   gate_cross_distance_m_ = 0.0;
+  takeoff_trajectory_active_ = false;
+  takeoff_trajectory_.reset();
   gate_trajectory_active_ = false;
   gate_entry_trajectory_.reset();
   gate_exit_trajectory_.reset();
@@ -832,11 +834,18 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
       break;
   }
 
+  if (state_ == MissionState::Takeoff && config_.enable_continuous_gate_trajectory &&
+    !takeoff_trajectory_active_)
+  {
+    begin_takeoff_trajectory(telemetry, now_s);
+  }
   if (state_ == MissionState::GateCross && gate_trajectory_can_start(telemetry)) {
     begin_gate_trajectory(telemetry, now_s);
   }
   auto output = output_for_state();
-  if (state_ == MissionState::GateCross && gate_trajectory_active_) {
+  if (state_ == MissionState::Takeoff && takeoff_trajectory_active_) {
+    apply_takeoff_trajectory(now_s, output);
+  } else if (state_ == MissionState::GateCross && gate_trajectory_active_) {
     apply_gate_trajectory(now_s, output);
   }
   return output;
@@ -1048,6 +1057,54 @@ bool MissionController::gate_trajectory_can_start(const Telemetry & telemetry) c
          std::isfinite(telemetry.gate_guidance_age_s) &&
          telemetry.gate_guidance_age_s >= 0.0 &&
          telemetry.gate_guidance_age_s <= config_.gate_guidance_timeout_s;
+}
+
+void MissionController::begin_takeoff_trajectory(
+  const Telemetry & telemetry, const double now_s)
+{
+  racing_planning::TrajectoryState start{};
+  start.position = {telemetry.x, telemetry.y, telemetry.z};
+  if (telemetry.velocity_valid && std::isfinite(telemetry.vx) &&
+    std::isfinite(telemetry.vy) && std::isfinite(telemetry.vz))
+  {
+    start.velocity = {telemetry.vx, telemetry.vy, telemetry.vz};
+  }
+
+  const double commanded_altitude = std::clamp(
+    config_.takeoff_altitude_m, 0.0, std::max(0.0, config_.max_altitude_m));
+  racing_planning::TrajectoryState finish{};
+  finish.position = {home_x_, home_y_, home_z_ - commanded_altitude};
+  const double distance = std::sqrt(
+    std::pow(finish.position[0] - start.position[0], 2) +
+    std::pow(finish.position[1] - start.position[1], 2) +
+    std::pow(finish.position[2] - start.position[2], 2));
+  const double seed_duration = std::max(
+    config_.gate_trajectory_min_segment_s,
+    distance / config_.gate_trajectory_nominal_speed_m_s);
+  const double duration = racing_planning::constrained_quintic_duration(
+    start, finish, seed_duration,
+    config_.gate_trajectory_max_speed_m_s,
+    config_.gate_trajectory_max_acceleration_m_s2);
+
+  takeoff_trajectory_.emplace(start, finish, duration);
+  takeoff_trajectory_started_s_ = now_s;
+  takeoff_trajectory_active_ = true;
+}
+
+void MissionController::apply_takeoff_trajectory(
+  const double now_s, MissionOutput & output) const
+{
+  if (!takeoff_trajectory_) {
+    return;
+  }
+  const auto sample = takeoff_trajectory_->sample(
+    std::max(0.0, now_s - takeoff_trajectory_started_s_));
+  output.target_x = sample.position[0];
+  output.target_y = sample.position[1];
+  output.target_z = sample.position[2];
+  output.publish_kinematic_feedforward = true;
+  output.target_velocity = sample.velocity;
+  output.target_acceleration = sample.acceleration;
 }
 
 void MissionController::begin_gate_trajectory(
