@@ -9,6 +9,11 @@
 
 namespace racing_perception_cpp {
 
+inline bool is_guidance_eligible(const Obstacle &obstacle,
+                                 double min_confidence) {
+  return std::isfinite(obstacle.quality) && obstacle.quality >= min_confidence;
+}
+
 // Coordinate convention (D435 optical frame): +X right, +Y down, +Z forward
 // (away from the camera, i.e. the measured depth).  Guidance outputs follow it:
 //   horizontal_error_m  = lateral (X) offset of the frame center from the

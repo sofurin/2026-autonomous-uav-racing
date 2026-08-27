@@ -128,6 +128,45 @@ TEST(ObsDetector, LostTrackReleasesTargetLockForReacquisition) {
   EXPECT_EQ(*lock.select_index(replacement), 0);
 }
 
+TEST(ObsDetector, LockedTargetKindCannotBeStolenByAnAliasedShape) {
+  ObsTargetLock lock{TargetLockConfig{0.35, 0.75, 0.35}};
+
+  Obstacle square;
+  square.kind = ObstacleKind::SquareFrame;
+  square.center = Eigen::Vector3d(0.0, 0.0, 1.5);
+  lock.observe(square, true);
+  ASSERT_TRUE(lock.locked());
+
+  Obstacle aliased_ring;
+  aliased_ring.kind = ObstacleKind::CircularRing;
+  aliased_ring.center = square.center;
+  Obstacle continued_square = square;
+  continued_square.center.x() = 0.08;
+
+  const auto selected =
+      lock.select_index(std::vector<Obstacle>{aliased_ring, continued_square});
+  ASSERT_TRUE(selected.has_value());
+  EXPECT_EQ(*selected, 1);
+
+  EXPECT_FALSE(
+      lock.select_index(std::vector<Obstacle>{aliased_ring}).has_value());
+
+  lock.reset();
+  const auto reacquired =
+      lock.select_index(std::vector<Obstacle>{aliased_ring});
+  ASSERT_TRUE(reacquired.has_value());
+  EXPECT_EQ(*reacquired, 0);
+}
+
+TEST(ObsDetector, LowConfidenceDetectionIsDiagnosticsOnly) {
+  Obstacle detection;
+  detection.quality = 0.29;
+  EXPECT_FALSE(is_guidance_eligible(detection, 0.30));
+
+  detection.quality = 0.30;
+  EXPECT_TRUE(is_guidance_eligible(detection, 0.30));
+}
+
 TEST(ObsDetector, CircularRingAcceptsFullArc) {
   // A complete annulus on one radius: points spread uniformly around the
   // fitted circle, so the radial-RMS, frame-score and angular-coverage gates

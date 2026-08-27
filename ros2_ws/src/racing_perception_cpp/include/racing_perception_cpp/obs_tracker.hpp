@@ -108,6 +108,7 @@ public:
 
   void reset() {
     ref_center_.reset();
+    locked_kind_.reset();
     locked_ = false;
   }
 
@@ -147,6 +148,43 @@ public:
     return locked_ ? std::optional<int>{} : 0;
   }
 
+  std::optional<int> select_index(const std::vector<Obstacle> &obstacles) const {
+    if (obstacles.empty())
+      return std::nullopt;
+    if (!ref_center_)
+      return 0;
+
+    const Eigen::Vector3d &ref = *ref_center_;
+    struct Candidate {
+      double dist;
+      int index;
+    };
+    std::vector<Candidate> admissible;
+
+    for (int i = 0; i < static_cast<int>(obstacles.size()); ++i) {
+      if (locked_kind_ && obstacles[i].kind != *locked_kind_)
+        continue;
+      const Eigen::Vector3d delta = (obstacles[i].center - ref).cwiseAbs();
+      if (delta.x() <= cfg_.max_horizontal_jump_m &&
+          delta.y() <= cfg_.max_vertical_jump_m &&
+          delta.z() <= cfg_.max_depth_jump_m) {
+        const double n = std::pow(delta.x() / cfg_.max_horizontal_jump_m, 2) +
+                         std::pow(delta.y() / cfg_.max_vertical_jump_m, 2) +
+                         std::pow(delta.z() / cfg_.max_depth_jump_m, 2);
+        admissible.push_back({n, i});
+      }
+    }
+
+    if (!admissible.empty()) {
+      return std::min_element(admissible.begin(), admissible.end(),
+                              [](const Candidate &a, const Candidate &b) {
+                                return a.dist < b.dist;
+                              })
+          ->index;
+    }
+    return locked_ ? std::optional<int>{} : 0;
+  }
+
   void observe(const Eigen::Vector3d &center, bool confirmed) {
     if (!center.allFinite())
       throw std::invalid_argument(
@@ -155,9 +193,16 @@ public:
     locked_ = locked_ || confirmed;
   }
 
+  void observe(const Obstacle &obstacle, bool confirmed) {
+    observe(obstacle.center, confirmed);
+    if (confirmed && !locked_kind_)
+      locked_kind_ = obstacle.kind;
+  }
+
 private:
   TargetLockConfig cfg_;
   std::optional<Eigen::Vector3d> ref_center_;
+  std::optional<ObstacleKind> locked_kind_;
   bool locked_ = false;
 };
 

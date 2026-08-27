@@ -69,6 +69,7 @@ square_gate_detector:
     target_lock_max_horizontal_jump_m: 0.35
     target_lock_max_vertical_jump_m: 0.75
     target_lock_max_depth_jump_m: 0.35
+    min_guidance_confidence: 0.30
     # Flight gate_alignment_20260811_170507: the front square frame measured
     # 1.42-1.68 x 0.85-1.06 m.  Rear-ring/support candidates were at most
     # 1.31 m wide, so require the measured outer frame to exceed the nominal

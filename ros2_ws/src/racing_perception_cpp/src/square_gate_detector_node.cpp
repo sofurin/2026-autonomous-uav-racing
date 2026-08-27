@@ -135,6 +135,10 @@ public:
 
     body_cx_ = declare_parameter<double>("body_center_x_in_camera_m", 0.0);
     body_cy_ = declare_parameter<double>("body_center_y_in_camera_m", 0.0);
+    min_guidance_confidence_ =
+        declare_parameter<double>("min_guidance_confidence", 0.30);
+    if (min_guidance_confidence_ < 0.0 || min_guidance_confidence_ > 1.0)
+      throw std::invalid_argument("min_guidance_confidence must be in [0, 1]");
 
     tracker_ = ObsCenterTracker(TrackerConfig{
         declare_parameter<double>("tracker_smoothing_alpha", 0.35),
@@ -422,10 +426,7 @@ private:
 
     const Obstacle *sel = nullptr;
     if (!obstacles_.empty()) {
-      std::vector<Eigen::Vector3d> centers;
-      for (const auto &d : obstacles_)
-        centers.push_back(d.center);
-      auto idx = target_lock_.select_index(centers);
+      auto idx = target_lock_.select_index(obstacles_);
       if (idx && *idx >= 0 && *idx < static_cast<int>(obstacles_.size()))
         sel = &obstacles_[*idx];
     }
@@ -504,8 +505,16 @@ private:
     shape.data = gate_shape_name(est.kind);
     shape_pub_->publish(shape);
 
+    if (!is_guidance_eligible(est, min_guidance_confidence_)) {
+      if (tracker_.miss(stamp_s))
+        target_lock_.reset();
+      centered_pub_->publish(centered);
+      guidance_valid_pub_->publish(gv);
+      return;
+    }
+
     auto track = tracker_.update(est.center, stamp_s);
-    target_lock_.observe(track.center, track.confirmed);
+    target_lock_.observe(est, track.confirmed);
 
     if (!track.confirmed) {
       centered_pub_->publish(centered);
@@ -555,6 +564,7 @@ private:
   double expected_circle_opening_diameter_m_ = 1.0;
   double expected_center_height_m_ = 1.5;
   double body_cx_ = 0.0, body_cy_ = 0.0;
+  double min_guidance_confidence_ = 0.30;
   double ring_safety_margin_m_ = 0.05;
   int locked_pixel_stride_ = 4;
   std::array<double, 4> locked_roi_ = {0.15, 0.85, 0.0, 0.90};
