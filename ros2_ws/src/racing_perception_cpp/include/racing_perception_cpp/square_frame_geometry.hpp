@@ -81,20 +81,20 @@ estimate_square_frame(const std::vector<Eigen::Vector3d> &points,
   }
 
   // --- Angular search for minimum-area rectangle -----------------------
-  constexpr int kAngleSteps = 181;
   double best_area = std::numeric_limits<double>::max();
+  double best_angle = 0.0;
   Eigen::Vector3d best_axis_x, best_axis_y;
   double best_xmin = 0, best_xmax = 0, best_ymin = 0, best_ymax = 0;
-
-  for (int step = 0; step < kAngleSteps; ++step) {
-    const double angle = (M_PI / 2.0) * static_cast<double>(step) / kAngleSteps;
+  const int lo = std::max(0, static_cast<int>(N * 0.01));
+  const int hi = std::min(N - 1, static_cast<int>(N * 0.99) - 1);
+  std::vector<double> xs(N), ys(N);
+  auto evaluate_angle = [&](double angle) {
     const double c = std::cos(angle);
     const double s = std::sin(angle);
     const Eigen::Vector3d axis_x = c * basis_u + s * basis_v;
     const Eigen::Vector3d axis_y = -s * basis_u + c * basis_v;
 
     // project all points
-    std::vector<double> xs(N), ys(N);
     for (int i = 0; i < N; ++i) {
       xs[i] = c * proj_u[i] + s * proj_v[i];
       ys[i] = -s * proj_u[i] + c * proj_v[i];
@@ -105,9 +105,6 @@ estimate_square_frame(const std::vector<Eigen::Vector3d> &points,
     // (O(N log N)).  Capturing min before the max call for that axis is safe:
     // nth_element only guarantees the nth position; a second call may scramble
     // earlier positions, so read the min first.
-    const int lo = std::max(0, static_cast<int>(N * 0.01));
-    const int hi = std::min(N - 1, static_cast<int>(N * 0.99) - 1);
-
     std::nth_element(xs.begin(), xs.begin() + lo, xs.end());
     const double x_min = xs[lo];
     std::nth_element(xs.begin(), xs.begin() + hi, xs.end());
@@ -121,6 +118,7 @@ estimate_square_frame(const std::vector<Eigen::Vector3d> &points,
 
     if (area < best_area) {
       best_area = area;
+      best_angle = angle;
       best_axis_x = axis_x;
       best_axis_y = axis_y;
       best_xmin = x_min;
@@ -128,6 +126,22 @@ estimate_square_frame(const std::vector<Eigen::Vector3d> &points,
       best_ymin = y_min;
       best_ymax = y_max;
     }
+  };
+
+  // A coarse-to-fine search retains sub-degree orientation resolution while
+  // avoiding the 181 full-cloud percentile evaluations previously performed
+  // for every candidate cluster.
+  constexpr int kCoarseSteps = 18;
+  for (int step = 0; step < kCoarseSteps; ++step)
+    evaluate_angle(M_PI_2 * static_cast<double>(step) / kCoarseSteps);
+  const double coarse_step = M_PI_2 / kCoarseSteps;
+  constexpr int kFineSteps = 20;
+  const double coarse_best_angle = best_angle;
+  for (int step = 0; step <= kFineSteps; ++step) {
+    const double angle = coarse_best_angle - coarse_step +
+                         2.0 * coarse_step * step / kFineSteps;
+    if (angle >= 0.0 && angle <= M_PI_2)
+      evaluate_angle(angle);
   }
 
   // --- Compute dimensions in best frame --------------------------------
