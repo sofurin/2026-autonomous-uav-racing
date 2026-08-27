@@ -31,21 +31,12 @@ container="${NUC_CONTAINER:-ros2_humble_main}"
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 repository_root="$(cd -- "$script_dir/.." && pwd)"
 repository_name="$(basename -- "$repository_root")"
-repo_in_container="${NUC_REPO_IN_CONTAINER:-/root/docker_ws/$repository_name}"
+repo_in_container="${NUC_REPO_IN_CONTAINER:-}"
 ros_setup="${NUC_ROS_SETUP:-/opt/ros/humble/setup.bash}"
 runtime_setup="${NUC_RUNTIME_SETUP:-/root/docker_ws/uav/install/setup.bash}"
-project_setup="${NUC_PROJECT_SETUP:-$repo_in_container/ros2_ws/install/setup.bash}"
 runtime_prefix="$(dirname -- "$runtime_setup")"
 pid_file="${NUC_RACE_PID_FILE:-/root/docker_ws/run/nuc_race.pid}"
 log_dir="${NUC_RACE_LOG_DIR:-/root/docker_ws/log}"
-
-for container_path in \
-  "$repo_in_container" "$ros_setup" "$runtime_setup" "$project_setup" "$pid_file" "$log_dir"; do
-  [[ "$container_path" =~ ^/[A-Za-z0-9._/-]+$ ]] || {
-    printf 'Unsafe container path: %s\n' "$container_path" >&2
-    exit 2
-  }
-done
 
 command -v "$docker_bin" >/dev/null 2>&1 || {
   printf 'Docker command is unavailable: %s\n' "$docker_bin" >&2
@@ -57,6 +48,39 @@ container_running="$($docker_bin inspect --format '{{.State.Running}}' "$contain
   printf 'NUC ROS container is not running: %s\n' "$container" >&2
   exit 2
 }
+
+if [[ -z "$repo_in_container" ]]; then
+  best_mount_source=""
+  best_mount_destination=""
+  while IFS=$'\t' read -r mount_source mount_destination; do
+    if [[ -n "$mount_source" && -n "$mount_destination" &&
+      ("$repository_root" == "$mount_source" || "$repository_root" == "$mount_source/"*) &&
+      ${#mount_source} -gt ${#best_mount_source} ]]
+    then
+      best_mount_source="$mount_source"
+      best_mount_destination="$mount_destination"
+    fi
+  done < <(
+    "$docker_bin" inspect --format \
+      '{{range .Mounts}}{{printf "%s\t%s\n" .Source .Destination}}{{end}}' \
+      "$container"
+  )
+  if [[ -n "$best_mount_source" ]]; then
+    repo_in_container="$best_mount_destination${repository_root#"$best_mount_source"}"
+  else
+    repo_in_container="/root/docker_ws/$repository_name"
+  fi
+fi
+
+project_setup="${NUC_PROJECT_SETUP:-$repo_in_container/ros2_ws/install/setup.bash}"
+
+for container_path in \
+  "$repo_in_container" "$ros_setup" "$runtime_setup" "$project_setup" "$pid_file" "$log_dir"; do
+  [[ "$container_path" =~ ^/[A-Za-z0-9._/-]+$ ]] || {
+    printf 'Unsafe container path: %s\n' "$container_path" >&2
+    exit 2
+  }
+done
 
 in_container() {
   "$docker_bin" exec "$container" bash -lc "$1"

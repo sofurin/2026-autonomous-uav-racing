@@ -16,6 +16,10 @@ def _fake_docker(tmp_path: Path, *, px4_msgs_prefix: str | None = None) -> tuple
     docker.write_text(
         "#!/usr/bin/env bash\n"
         "printf '%s\\n' \"$*\" >> \"$DOCKER_CALLS\"\n"
+        "if [[ \"$1\" == inspect && \"$*\" == *'.Mounts'* ]]; then\n"
+        "  printf '%s\\t%s\\n' \"$FAKE_MOUNT_SOURCE\" \"$FAKE_MOUNT_DESTINATION\"\n"
+        "  exit 0\n"
+        "fi\n"
         "if [[ \"$1\" == inspect ]]; then\n"
         "  printf 'true\\n'\n"
         "  exit 0\n"
@@ -94,6 +98,23 @@ def test_start_uses_verified_underlay_and_cannot_start_or_arm_mission(tmp_path: 
     assert "allow_arming_command:=true" not in calls
     assert "auto_start:=true" not in calls
     assert "nohup setsid bash -lc" in calls
+
+
+def test_start_derives_worktree_path_from_the_container_bind_mount(tmp_path: Path) -> None:
+    mount_source = REPOSITORY_ROOT.parents[1]
+    expected_repository = (
+        Path("/root/docker_ws") / REPOSITORY_ROOT.relative_to(mount_source)
+    )
+    result, calls = _run(
+        tmp_path,
+        "start",
+        NUC_REPO_IN_CONTAINER="",
+        FAKE_MOUNT_SOURCE=str(mount_source),
+        FAKE_MOUNT_DESTINATION="/root/docker_ws",
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert f"source {expected_repository}/ros2_ws/install/setup.bash" in calls
 
 
 def test_build_uses_the_pinned_runtime_underlay_and_runs_tests(tmp_path: Path) -> None:
