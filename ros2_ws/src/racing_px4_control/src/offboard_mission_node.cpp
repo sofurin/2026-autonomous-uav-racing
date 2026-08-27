@@ -141,6 +141,10 @@ public:
       "gate_trajectory_crossing_speed_m_s", 0.4);
     config.gate_trajectory_min_segment_s = declare_parameter(
       "gate_trajectory_min_segment_s", 0.5);
+    config.gate_trajectory_max_speed_m_s = declare_parameter(
+      "gate_trajectory_max_speed_m_s", 1.0);
+    config.gate_trajectory_max_acceleration_m_s2 = declare_parameter(
+      "gate_trajectory_max_acceleration_m_s2", 1.5);
     config.max_alignment_vertical_step_m = declare_parameter(
       "max_alignment_vertical_step_m", 0.35);
     config.alignment_hold_s = declare_parameter("alignment_hold_s", 2.0);

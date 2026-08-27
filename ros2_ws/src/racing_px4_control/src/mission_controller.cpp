@@ -252,9 +252,14 @@ MissionController::MissionController(MissionConfig config)
     (!std::isfinite(config_.gate_trajectory_nominal_speed_m_s) ||
     !std::isfinite(config_.gate_trajectory_crossing_speed_m_s) ||
     !std::isfinite(config_.gate_trajectory_min_segment_s) ||
+    !std::isfinite(config_.gate_trajectory_max_speed_m_s) ||
+    !std::isfinite(config_.gate_trajectory_max_acceleration_m_s2) ||
     config_.gate_trajectory_nominal_speed_m_s <= 0.0 ||
     config_.gate_trajectory_crossing_speed_m_s <= 0.0 ||
-    config_.gate_trajectory_min_segment_s <= 0.0))
+    config_.gate_trajectory_min_segment_s <= 0.0 ||
+    config_.gate_trajectory_max_speed_m_s <= 0.0 ||
+    config_.gate_trajectory_max_acceleration_m_s2 <= 0.0 ||
+    config_.gate_trajectory_crossing_speed_m_s > config_.gate_trajectory_max_speed_m_s))
   {
     throw std::invalid_argument("continuous gate trajectory configuration is invalid");
   }
@@ -1097,10 +1102,18 @@ void MissionController::begin_gate_trajectory(
     };
   const double nominal_speed = config_.gate_trajectory_nominal_speed_m_s;
   const double minimum_duration = config_.gate_trajectory_min_segment_s;
-  const double entry_duration = std::max(
+  const double entry_seed_duration = std::max(
     minimum_duration, distance(start.position, gate_plane.position) / nominal_speed);
-  const double exit_duration = std::max(
+  const double exit_seed_duration = std::max(
     minimum_duration, distance(gate_plane.position, post_gate.position) / nominal_speed);
+  const double entry_duration = racing_planning::constrained_quintic_duration(
+    start, gate_plane, entry_seed_duration,
+    config_.gate_trajectory_max_speed_m_s,
+    config_.gate_trajectory_max_acceleration_m_s2);
+  const double exit_duration = racing_planning::constrained_quintic_duration(
+    gate_plane, post_gate, exit_seed_duration,
+    config_.gate_trajectory_max_speed_m_s,
+    config_.gate_trajectory_max_acceleration_m_s2);
 
   gate_entry_trajectory_.emplace(start, gate_plane, entry_duration);
   gate_exit_trajectory_.emplace(gate_plane, post_gate, exit_duration);

@@ -2819,6 +2819,8 @@ TEST(MissionController, ContinuousGateTrajectoryCrossesPlaneWithNonzeroVelocity)
   config.gate_trajectory_nominal_speed_m_s = 1.0;
   config.gate_trajectory_crossing_speed_m_s = 0.4;
   config.gate_trajectory_min_segment_s = 0.5;
+  config.gate_trajectory_max_speed_m_s = 100.0;
+  config.gate_trajectory_max_acceleration_m_s2 = 100.0;
   config.hover_duration_s = 0.0;
   config.warmup_duration_s = 0.0;
   config.preflight_stable_s = 0.0;
@@ -2851,5 +2853,51 @@ TEST(MissionController, ContinuousGateTrajectoryCrossesPlaneWithNonzeroVelocity)
   EXPECT_NEAR(post_gate.target_x, 1.0, 1e-6);
   EXPECT_NEAR(post_gate.target_velocity[0], 0.0, 1e-6);
   EXPECT_NEAR(post_gate.target_acceleration[0], 0.0, 1e-6);
+}
+
+TEST(MissionController, ContinuousGateTrajectoryRespectsDynamicLimits)
+{
+  MissionConfig config{};
+  config.allow_mission_start = true;
+  config.enable_gate_alignment = true;
+  config.enable_gate_crossing = true;
+  config.enable_continuous_gate_trajectory = true;
+  config.gate_trajectory_nominal_speed_m_s = 1.0;
+  config.gate_trajectory_crossing_speed_m_s = 0.4;
+  config.gate_trajectory_min_segment_s = 0.5;
+  config.gate_trajectory_max_speed_m_s = 1.0;
+  config.gate_trajectory_max_acceleration_m_s2 = 1.5;
+  config.hover_duration_s = 0.0;
+  config.warmup_duration_s = 0.0;
+  config.preflight_stable_s = 0.0;
+  config.alignment_hold_s = 0.0;
+  config.gate_approach_standoff_m = 1.0;
+  config.gate_cross_clearance_m = 0.5;
+  MissionController mission{config};
+  auto telemetry = valid_telemetry();
+  advance_gate_alignment_to_align(mission, telemetry);
+  telemetry.gate_guidance_valid = true;
+  telemetry.gate_guidance_age_s = 0.0;
+  telemetry.gate_forward_distance_m = 0.5;
+  telemetry.gate_horizontal_error_m = 0.0;
+  telemetry.gate_vertical_error_m = 0.0;
+  telemetry.gate_centered = true;
+
+  mission.update(0.6, telemetry);
+  for (std::size_t index = 0; index <= 430; ++index) {
+    const double now_s = 0.7 + 0.01 * static_cast<double>(index);
+    const auto output = mission.update(now_s, telemetry);
+    ASSERT_TRUE(output.publish_kinematic_feedforward);
+    const double speed = std::sqrt(
+      output.target_velocity[0] * output.target_velocity[0] +
+      output.target_velocity[1] * output.target_velocity[1] +
+      output.target_velocity[2] * output.target_velocity[2]);
+    const double acceleration = std::sqrt(
+      output.target_acceleration[0] * output.target_acceleration[0] +
+      output.target_acceleration[1] * output.target_acceleration[1] +
+      output.target_acceleration[2] * output.target_acceleration[2]);
+    EXPECT_LE(speed, config.gate_trajectory_max_speed_m_s + 1e-6);
+    EXPECT_LE(acceleration, config.gate_trajectory_max_acceleration_m_s2 + 1e-6);
+  }
 }
 }  // namespace

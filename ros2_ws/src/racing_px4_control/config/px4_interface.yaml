@@ -90,6 +90,8 @@ offboard_mission:
     gate_trajectory_nominal_speed_m_s: 1.0
     gate_trajectory_crossing_speed_m_s: 0.4
     gate_trajectory_min_segment_s: 0.5
+    gate_trajectory_max_speed_m_s: 1.0
+    gate_trajectory_max_acceleration_m_s2: 1.5
     # Reconstruct the selected gate in the VIO world frame and reject guidance
     # that jumps to another obstacle while the current target is active.
     active_gate_lock_radius_m: 0.8
