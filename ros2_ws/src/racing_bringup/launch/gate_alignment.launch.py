@@ -73,6 +73,8 @@ def _start_bag(context):
         "/offboard_mission/reset_counters",
         "/offboard_mission/boundary_ok",
         "/offboard_mission/mission_elapsed_s",
+        "/offboard_mission/continuous_trajectory_active",
+        "/offboard_mission/continuous_trajectory_speed_scale",
         "/camera/realsense2_camera/depth/camera_info",
         "/camera/realsense2_camera/depth/image_rect_raw/compressedDepth",
         "/camera/realsense2_camera/infra1/image_rect_raw/compressed",
@@ -175,6 +177,13 @@ def generate_launch_description():
     enable_continuous_gate_trajectory = LaunchConfiguration(
         "enable_continuous_gate_trajectory"
     )
+    vio_trajectory_slowdown_ratio = LaunchConfiguration(
+        "vio_trajectory_slowdown_ratio"
+    )
+    vio_trajectory_hold_ratio = LaunchConfiguration("vio_trajectory_hold_ratio")
+    vio_trajectory_min_speed_scale = LaunchConfiguration(
+        "vio_trajectory_min_speed_scale"
+    )
     gate_count = LaunchConfiguration("gate_count")
     task_sequence = LaunchConfiguration("task_sequence")
     gate_search_timeout_s = LaunchConfiguration("gate_search_timeout_s")
@@ -233,6 +242,15 @@ def generate_launch_description():
             DeclareLaunchArgument("enable_gate_crossing", default_value="true"),
             DeclareLaunchArgument(
                 "enable_continuous_gate_trajectory", default_value="false"
+            ),
+            DeclareLaunchArgument(
+                "vio_trajectory_slowdown_ratio", default_value="0.5"
+            ),
+            DeclareLaunchArgument(
+                "vio_trajectory_hold_ratio", default_value="0.8"
+            ),
+            DeclareLaunchArgument(
+                "vio_trajectory_min_speed_scale", default_value="0.25"
             ),
             DeclareLaunchArgument("gate_count", default_value="1"),
             DeclareLaunchArgument("task_sequence", default_value=""),
@@ -327,6 +345,9 @@ def generate_launch_description():
                     "enable_gate_alignment": "true",
                     "enable_gate_crossing": enable_gate_crossing,
                     "enable_continuous_gate_trajectory": enable_continuous_gate_trajectory,
+                    "vio_trajectory_slowdown_ratio": vio_trajectory_slowdown_ratio,
+                    "vio_trajectory_hold_ratio": vio_trajectory_hold_ratio,
+                    "vio_trajectory_min_speed_scale": vio_trajectory_min_speed_scale,
                     "gate_count": gate_count,
                     "task_sequence": task_sequence,
                     "inter_gate_settle_s": "0.5",

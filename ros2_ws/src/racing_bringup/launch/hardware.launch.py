@@ -75,6 +75,13 @@ def generate_launch_description():
     enable_continuous_gate_trajectory = LaunchConfiguration(
         "enable_continuous_gate_trajectory"
     )
+    vio_trajectory_slowdown_ratio = LaunchConfiguration(
+        "vio_trajectory_slowdown_ratio"
+    )
+    vio_trajectory_hold_ratio = LaunchConfiguration("vio_trajectory_hold_ratio")
+    vio_trajectory_min_speed_scale = LaunchConfiguration(
+        "vio_trajectory_min_speed_scale"
+    )
     gate_count = LaunchConfiguration("gate_count")
     task_sequence = LaunchConfiguration("task_sequence")
     inter_gate_settle_s = LaunchConfiguration("inter_gate_settle_s")
@@ -211,6 +218,9 @@ def generate_launch_description():
             "forward_distance_m": forward_distance_m,
             "enable_gate_crossing": enable_gate_crossing,
             "enable_continuous_gate_trajectory": enable_continuous_gate_trajectory,
+            "vio_trajectory_slowdown_ratio": vio_trajectory_slowdown_ratio,
+            "vio_trajectory_hold_ratio": vio_trajectory_hold_ratio,
+            "vio_trajectory_min_speed_scale": vio_trajectory_min_speed_scale,
             "gate_count": gate_count,
             "task_sequence": task_sequence,
             "inter_gate_settle_s": inter_gate_settle_s,
@@ -303,6 +313,15 @@ def generate_launch_description():
             DeclareLaunchArgument("enable_gate_crossing", default_value="false"),
             DeclareLaunchArgument(
                 "enable_continuous_gate_trajectory", default_value="false"
+            ),
+            DeclareLaunchArgument(
+                "vio_trajectory_slowdown_ratio", default_value="0.5"
+            ),
+            DeclareLaunchArgument(
+                "vio_trajectory_hold_ratio", default_value="0.8"
+            ),
+            DeclareLaunchArgument(
+                "vio_trajectory_min_speed_scale", default_value="0.25"
             ),
             DeclareLaunchArgument("gate_count", default_value="1"),
             DeclareLaunchArgument("task_sequence", default_value=""),

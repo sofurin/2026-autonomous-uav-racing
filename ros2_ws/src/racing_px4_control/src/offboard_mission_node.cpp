@@ -145,6 +145,12 @@ public:
       "gate_trajectory_max_speed_m_s", 1.0);
     config.gate_trajectory_max_acceleration_m_s2 = declare_parameter(
       "gate_trajectory_max_acceleration_m_s2", 1.5);
+    config.vio_trajectory_slowdown_ratio = declare_parameter(
+      "vio_trajectory_slowdown_ratio", 0.5);
+    config.vio_trajectory_hold_ratio = declare_parameter(
+      "vio_trajectory_hold_ratio", 0.8);
+    config.vio_trajectory_min_speed_scale = declare_parameter(
+      "vio_trajectory_min_speed_scale", 0.25);
     config.max_alignment_vertical_step_m = declare_parameter(
       "max_alignment_vertical_step_m", 0.35);
     config.alignment_hold_s = declare_parameter("alignment_hold_s", 2.0);
@@ -366,6 +372,10 @@ public:
       "~/boundary_ok", rclcpp::QoS(1).reliable().transient_local());
     mission_elapsed_pub_ = create_publisher<std_msgs::msg::Float64>(
       "~/mission_elapsed_s", rclcpp::QoS(1).reliable().transient_local());
+    continuous_trajectory_active_pub_ = create_publisher<std_msgs::msg::Bool>(
+      "~/continuous_trajectory_active", rclcpp::QoS(10).reliable());
+    continuous_trajectory_speed_scale_pub_ = create_publisher<std_msgs::msg::Float64>(
+      "~/continuous_trajectory_speed_scale", rclcpp::QoS(10).reliable());
 
     start_service_ = create_service<std_srvs::srv::Trigger>(
       "~/start",
@@ -470,6 +480,13 @@ private:
 
   void handle_output(const MissionOutput & output)
   {
+    std_msgs::msg::Bool trajectory_active{};
+    trajectory_active.data = output.continuous_trajectory_active;
+    continuous_trajectory_active_pub_->publish(trajectory_active);
+    std_msgs::msg::Float64 trajectory_speed_scale{};
+    trajectory_speed_scale.data = output.continuous_trajectory_speed_scale;
+    continuous_trajectory_speed_scale_pub_->publish(trajectory_speed_scale);
+
     if (output.publish_setpoint) {
       publish_offboard_mode();
       publish_trajectory(output);
@@ -668,6 +685,9 @@ private:
   rclcpp::Publisher<std_msgs::msg::UInt32MultiArray>::SharedPtr reset_counters_pub_;
   rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr boundary_ok_pub_;
   rclcpp::Publisher<std_msgs::msg::Float64>::SharedPtr mission_elapsed_pub_;
+  rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr continuous_trajectory_active_pub_;
+  rclcpp::Publisher<std_msgs::msg::Float64>::SharedPtr
+    continuous_trajectory_speed_scale_pub_;
   rclcpp::Service<std_srvs::srv::Trigger>::SharedPtr start_service_;
   rclcpp::Service<std_srvs::srv::Trigger>::SharedPtr abort_service_;
   rclcpp::TimerBase::SharedPtr timer_;

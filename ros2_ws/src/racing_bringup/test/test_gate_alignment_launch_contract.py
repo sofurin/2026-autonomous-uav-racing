@@ -25,6 +25,20 @@ class GateAlignmentLaunchContractTest(unittest.TestCase):
             '                            "enable_continuous_gate_trajectory"',
             source,
         )
+        for parameter, default in (
+            ("vio_trajectory_slowdown_ratio", "0.5"),
+            ("vio_trajectory_hold_ratio", "0.8"),
+            ("vio_trajectory_min_speed_scale", "0.25"),
+        ):
+            self.assertRegex(
+                source,
+                rf'DeclareLaunchArgument\(\s*"{parameter}",\s*'
+                rf'default_value="{default}"',
+            )
+            self.assertRegex(
+                source,
+                rf'"{parameter}": LaunchConfiguration\(\s*"{parameter}"',
+            )
 
     def test_bringup_declares_canonical_visual_odometry_bridge_dependency(
         self,
@@ -175,6 +189,10 @@ class GateAlignmentLaunchContractTest(unittest.TestCase):
         self.assertIn('"/offboard_mission/reset_counters"', source)
         self.assertIn('"/offboard_mission/boundary_ok"', source)
         self.assertIn('"/offboard_mission/mission_elapsed_s"', source)
+        self.assertIn('"/offboard_mission/continuous_trajectory_active"', source)
+        self.assertIn(
+            '"/offboard_mission/continuous_trajectory_speed_scale"', source
+        )
         self.assertIn('"inter_gate_settle_s": "0.5"', source)
         self.assertRegex(
             source,

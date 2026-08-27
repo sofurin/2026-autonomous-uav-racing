@@ -172,6 +172,9 @@ struct MissionConfig
   double gate_trajectory_min_segment_s{0.5};
   double gate_trajectory_max_speed_m_s{1.0};
   double gate_trajectory_max_acceleration_m_s2{1.5};
+  double vio_trajectory_slowdown_ratio{0.5};
+  double vio_trajectory_hold_ratio{0.8};
+  double vio_trajectory_min_speed_scale{0.25};
   double max_alignment_horizontal_step_m{0.25};
   double max_alignment_vertical_step_m{0.35};
   double max_alignment_horizontal_target_speed_m_s{0.0};
@@ -229,6 +232,8 @@ struct MissionOutput
   bool request_offboard{false};
   bool request_arm{false};
   bool request_land{false};
+  bool continuous_trajectory_active{false};
+  double continuous_trajectory_speed_scale{0.0};
   double target_x{0.0};
   double target_y{0.0};
   double target_z{0.0};
@@ -262,10 +267,14 @@ private:
   bool gate_cross_reached(const Telemetry & telemetry) const;
   bool gate_cross_is_ready(const Telemetry & telemetry) const;
   void begin_takeoff_trajectory(const Telemetry & telemetry, double now_s);
-  void apply_takeoff_trajectory(double now_s, MissionOutput & output) const;
+  void apply_takeoff_trajectory(
+    double now_s, const Telemetry & telemetry, MissionOutput & output);
   bool gate_trajectory_can_start(const Telemetry & telemetry) const;
   void begin_gate_trajectory(const Telemetry & telemetry, double now_s);
-  void apply_gate_trajectory(double now_s, MissionOutput & output) const;
+  void apply_gate_trajectory(
+    double now_s, const Telemetry & telemetry, MissionOutput & output);
+  bool vio_trajectory_allows_gate_cross(const Telemetry & telemetry) const;
+  double vio_trajectory_speed_scale(const Telemetry & telemetry) const;
   void update_gate_cross_visual_target(const Telemetry & telemetry);
   void update_gate_approach_visual_target(const Telemetry & telemetry);
   void update_active_gate_heading(const Telemetry & telemetry);
@@ -345,10 +354,12 @@ private:
   double gate_cross_start_z_{0.0};
   double gate_cross_distance_m_{0.0};
   bool takeoff_trajectory_active_{false};
-  double takeoff_trajectory_started_s_{0.0};
+  double takeoff_trajectory_elapsed_s_{0.0};
+  double takeoff_trajectory_last_update_s_{0.0};
   std::optional<racing_planning::QuinticSegment> takeoff_trajectory_{};
   bool gate_trajectory_active_{false};
-  double gate_trajectory_started_s_{0.0};
+  double gate_trajectory_elapsed_s_{0.0};
+  double gate_trajectory_last_update_s_{0.0};
   double gate_trajectory_entry_duration_s_{0.0};
   std::optional<racing_planning::QuinticSegment> gate_entry_trajectory_{};
   std::optional<racing_planning::QuinticSegment> gate_exit_trajectory_{};

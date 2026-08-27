@@ -2919,6 +2919,86 @@ TEST(MissionController, ContinuousGateTrajectoryStartsBeyondVisualServoCutoff)
   EXPECT_TRUE(trajectory_start.publish_kinematic_feedforward);
 }
 
+TEST(MissionController, ContinuousTrajectoryDelaysGateCrossAtVioHoldThreshold)
+{
+  MissionConfig config{};
+  config.allow_mission_start = true;
+  config.enable_gate_alignment = true;
+  config.enable_gate_crossing = true;
+  config.enable_continuous_gate_trajectory = true;
+  config.vio_trajectory_slowdown_ratio = 0.5;
+  config.vio_trajectory_hold_ratio = 0.8;
+  config.hover_duration_s = 0.0;
+  config.warmup_duration_s = 0.0;
+  config.preflight_stable_s = 0.0;
+  config.alignment_hold_s = 0.0;
+  MissionController mission{config};
+  auto telemetry = valid_telemetry();
+  advance_gate_alignment_to_align(mission, telemetry);
+  telemetry.gate_guidance_valid = true;
+  telemetry.gate_guidance_age_s = 0.0;
+  telemetry.gate_forward_distance_m = 0.5;
+  telemetry.gate_horizontal_error_m = 0.0;
+  telemetry.gate_vertical_error_m = 0.0;
+  telemetry.gate_centered = true;
+  telemetry.vio_prediction_error_age_s = 0.0;
+  telemetry.vio_prediction_error_ratio = 0.85;
+
+  mission.update(0.6, telemetry);
+  const auto held = mission.update(0.7, telemetry);
+  EXPECT_EQ(mission.state(), MissionState::GateAlign);
+  EXPECT_FALSE(held.continuous_trajectory_active);
+
+  telemetry.vio_prediction_error_ratio = 0.4;
+  const auto crossing = mission.update(0.8, telemetry);
+  EXPECT_EQ(mission.state(), MissionState::GateCross);
+  EXPECT_TRUE(crossing.continuous_trajectory_active);
+}
+
+TEST(MissionController, ContinuousTrajectorySlowsAsVioErrorRises)
+{
+  MissionConfig config{};
+  config.allow_mission_start = true;
+  config.enable_gate_alignment = true;
+  config.enable_gate_crossing = true;
+  config.enable_continuous_gate_trajectory = true;
+  config.vio_trajectory_slowdown_ratio = 0.5;
+  config.vio_trajectory_hold_ratio = 0.8;
+  config.vio_trajectory_min_speed_scale = 0.25;
+  config.hover_duration_s = 0.0;
+  config.warmup_duration_s = 0.0;
+  config.preflight_stable_s = 0.0;
+  config.alignment_hold_s = 0.0;
+  MissionController mission{config};
+  auto telemetry = valid_telemetry();
+  advance_gate_alignment_to_align(mission, telemetry);
+  telemetry.gate_guidance_valid = true;
+  telemetry.gate_guidance_age_s = 0.0;
+  telemetry.gate_forward_distance_m = 0.5;
+  telemetry.gate_horizontal_error_m = 0.0;
+  telemetry.gate_vertical_error_m = 0.0;
+  telemetry.gate_centered = true;
+  telemetry.vio_prediction_error_age_s = 0.0;
+  telemetry.vio_prediction_error_ratio = 0.65;
+
+  mission.update(0.6, telemetry);
+  const auto start = mission.update(0.7, telemetry);
+
+  ASSERT_EQ(mission.state(), MissionState::GateCross);
+  EXPECT_TRUE(start.continuous_trajectory_active);
+  EXPECT_NEAR(start.continuous_trajectory_speed_scale, 0.625, 1e-9);
+
+  const auto sample_a = mission.update(0.8, telemetry);
+  const auto sample_b = mission.update(0.801, telemetry);
+  const double dt_s = 0.001;
+  const double numerical_velocity_x =
+    (sample_b.target_x - sample_a.target_x) / dt_s;
+  const double numerical_acceleration_x =
+    (sample_b.target_velocity[0] - sample_a.target_velocity[0]) / dt_s;
+  EXPECT_NEAR(sample_b.target_velocity[0], numerical_velocity_x, 0.01);
+  EXPECT_NEAR(sample_b.target_acceleration[0], numerical_acceleration_x, 0.05);
+}
+
 TEST(MissionController, ContinuousGateTrajectoryRespectsDynamicLimits)
 {
   MissionConfig config{};

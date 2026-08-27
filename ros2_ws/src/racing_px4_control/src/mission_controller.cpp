@@ -259,7 +259,14 @@ MissionController::MissionController(MissionConfig config)
     config_.gate_trajectory_min_segment_s <= 0.0 ||
     config_.gate_trajectory_max_speed_m_s <= 0.0 ||
     config_.gate_trajectory_max_acceleration_m_s2 <= 0.0 ||
-    config_.gate_trajectory_crossing_speed_m_s > config_.gate_trajectory_max_speed_m_s))
+    config_.gate_trajectory_crossing_speed_m_s > config_.gate_trajectory_max_speed_m_s ||
+    !std::isfinite(config_.vio_trajectory_slowdown_ratio) ||
+    !std::isfinite(config_.vio_trajectory_hold_ratio) ||
+    !std::isfinite(config_.vio_trajectory_min_speed_scale) ||
+    config_.vio_trajectory_slowdown_ratio < 0.0 ||
+    config_.vio_trajectory_hold_ratio <= config_.vio_trajectory_slowdown_ratio ||
+    config_.vio_trajectory_min_speed_scale <= 0.0 ||
+    config_.vio_trajectory_min_speed_scale > 1.0))
   {
     throw std::invalid_argument("continuous gate trajectory configuration is invalid");
   }
@@ -562,6 +569,13 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
             alignment_centered_ = true;
             alignment_centered_since_s_ = now_s;
           } else if (now_s - alignment_centered_since_s_ >= config_.alignment_hold_s) {
+            if (config_.enable_gate_crossing &&
+              config_.enable_continuous_gate_trajectory &&
+              !vio_trajectory_allows_gate_cross(telemetry))
+            {
+              alignment_centered_since_s_ = now_s;
+              break;
+            }
             if (config_.enable_gate_crossing) {
               const double standoff = std::max(0.0, config_.gate_approach_standoff_m);
               const double approach_tolerance =
@@ -844,9 +858,9 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
   }
   auto output = output_for_state();
   if (state_ == MissionState::Takeoff && takeoff_trajectory_active_) {
-    apply_takeoff_trajectory(now_s, output);
+    apply_takeoff_trajectory(now_s, telemetry, output);
   } else if (state_ == MissionState::GateCross && gate_trajectory_active_) {
-    apply_gate_trajectory(now_s, output);
+    apply_gate_trajectory(now_s, telemetry, output);
   }
   return output;
 }
@@ -1087,24 +1101,34 @@ void MissionController::begin_takeoff_trajectory(
     config_.gate_trajectory_max_acceleration_m_s2);
 
   takeoff_trajectory_.emplace(start, finish, duration);
-  takeoff_trajectory_started_s_ = now_s;
+  takeoff_trajectory_elapsed_s_ = 0.0;
+  takeoff_trajectory_last_update_s_ = now_s;
   takeoff_trajectory_active_ = true;
 }
 
 void MissionController::apply_takeoff_trajectory(
-  const double now_s, MissionOutput & output) const
+  const double now_s, const Telemetry & telemetry, MissionOutput & output)
 {
   if (!takeoff_trajectory_) {
     return;
   }
-  const auto sample = takeoff_trajectory_->sample(
-    std::max(0.0, now_s - takeoff_trajectory_started_s_));
+  const double speed_scale = vio_trajectory_speed_scale(telemetry);
+  const double dt_s = std::clamp(
+    now_s - takeoff_trajectory_last_update_s_, 0.0, 0.5);
+  takeoff_trajectory_elapsed_s_ += dt_s * speed_scale;
+  takeoff_trajectory_last_update_s_ = now_s;
+  const auto sample = takeoff_trajectory_->sample(takeoff_trajectory_elapsed_s_);
   output.target_x = sample.position[0];
   output.target_y = sample.position[1];
   output.target_z = sample.position[2];
   output.publish_kinematic_feedforward = true;
-  output.target_velocity = sample.velocity;
-  output.target_acceleration = sample.acceleration;
+  output.continuous_trajectory_active = true;
+  output.continuous_trajectory_speed_scale = speed_scale;
+  for (std::size_t axis = 0; axis < sample.velocity.size(); ++axis) {
+    output.target_velocity[axis] = sample.velocity[axis] * speed_scale;
+    output.target_acceleration[axis] =
+      sample.acceleration[axis] * speed_scale * speed_scale;
+  }
 }
 
 void MissionController::begin_gate_trajectory(
@@ -1171,27 +1195,71 @@ void MissionController::begin_gate_trajectory(
 
   gate_entry_trajectory_.emplace(start, gate_plane, entry_duration);
   gate_exit_trajectory_.emplace(gate_plane, post_gate, exit_duration);
-  gate_trajectory_started_s_ = now_s;
+  gate_trajectory_elapsed_s_ = 0.0;
+  gate_trajectory_last_update_s_ = now_s;
   gate_trajectory_entry_duration_s_ = entry_duration;
   gate_trajectory_active_ = true;
 }
 
 void MissionController::apply_gate_trajectory(
-  const double now_s, MissionOutput & output) const
+  const double now_s, const Telemetry & telemetry, MissionOutput & output)
 {
   if (!gate_entry_trajectory_ || !gate_exit_trajectory_) {
     return;
   }
-  const double elapsed_s = std::max(0.0, now_s - gate_trajectory_started_s_);
-  const auto sample = elapsed_s <= gate_trajectory_entry_duration_s_ ?
-    gate_entry_trajectory_->sample(elapsed_s) :
-    gate_exit_trajectory_->sample(elapsed_s - gate_trajectory_entry_duration_s_);
+  const double speed_scale = vio_trajectory_speed_scale(telemetry);
+  const double dt_s = std::clamp(
+    now_s - gate_trajectory_last_update_s_, 0.0, 0.5);
+  gate_trajectory_elapsed_s_ += dt_s * speed_scale;
+  gate_trajectory_last_update_s_ = now_s;
+  const auto sample = gate_trajectory_elapsed_s_ <= gate_trajectory_entry_duration_s_ ?
+    gate_entry_trajectory_->sample(gate_trajectory_elapsed_s_) :
+    gate_exit_trajectory_->sample(
+    gate_trajectory_elapsed_s_ - gate_trajectory_entry_duration_s_);
   output.target_x = sample.position[0];
   output.target_y = sample.position[1];
   output.target_z = sample.position[2];
   output.publish_kinematic_feedforward = true;
-  output.target_velocity = sample.velocity;
-  output.target_acceleration = sample.acceleration;
+  output.continuous_trajectory_active = true;
+  output.continuous_trajectory_speed_scale = speed_scale;
+  for (std::size_t axis = 0; axis < sample.velocity.size(); ++axis) {
+    output.target_velocity[axis] = sample.velocity[axis] * speed_scale;
+    output.target_acceleration[axis] =
+      sample.acceleration[axis] * speed_scale * speed_scale;
+  }
+}
+
+bool MissionController::vio_trajectory_allows_gate_cross(
+  const Telemetry & telemetry) const
+{
+  return std::isfinite(telemetry.vio_prediction_error_ratio) &&
+         std::isfinite(telemetry.vio_prediction_error_age_s) &&
+         telemetry.vio_prediction_error_age_s >= 0.0 &&
+         telemetry.vio_prediction_error_age_s <= config_.vio_prediction_error_timeout_s &&
+         telemetry.vio_prediction_error_ratio < config_.vio_trajectory_hold_ratio;
+}
+
+double MissionController::vio_trajectory_speed_scale(const Telemetry & telemetry) const
+{
+  const double minimum = std::clamp(
+    config_.vio_trajectory_min_speed_scale, 0.0, 1.0);
+  if (!std::isfinite(telemetry.vio_prediction_error_ratio) ||
+    !std::isfinite(telemetry.vio_prediction_error_age_s) ||
+    telemetry.vio_prediction_error_age_s < 0.0 ||
+    telemetry.vio_prediction_error_age_s > config_.vio_prediction_error_timeout_s)
+  {
+    return minimum;
+  }
+  if (telemetry.vio_prediction_error_ratio <= config_.vio_trajectory_slowdown_ratio) {
+    return 1.0;
+  }
+  if (telemetry.vio_prediction_error_ratio >= config_.vio_trajectory_hold_ratio) {
+    return minimum;
+  }
+  const double healthy_fraction =
+    (config_.vio_trajectory_hold_ratio - telemetry.vio_prediction_error_ratio) /
+    (config_.vio_trajectory_hold_ratio - config_.vio_trajectory_slowdown_ratio);
+  return minimum + (1.0 - minimum) * healthy_fraction;
 }
 
 void MissionController::update_gate_cross_visual_target(const Telemetry & telemetry)
