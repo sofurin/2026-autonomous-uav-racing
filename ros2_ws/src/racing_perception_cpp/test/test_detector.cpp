@@ -167,6 +167,22 @@ TEST(ObsDetector, LowConfidenceDetectionIsDiagnosticsOnly) {
   EXPECT_TRUE(is_guidance_eligible(detection, 0.30));
 }
 
+TEST(ObsDetector, OneDepthClusterCannotCompeteAsTwoObstacleShapes) {
+  Obstacle square;
+  square.kind = ObstacleKind::SquareFrame;
+  square.quality = 0.31;
+  square.center = Eigen::Vector3d(0.0, 0.0, 1.5);
+
+  Obstacle aliased_ring = square;
+  aliased_ring.kind = ObstacleKind::CircularRing;
+  aliased_ring.quality = 0.90;
+
+  const auto selected =
+      arbitrate_cluster_hypotheses({aliased_ring, square});
+  ASSERT_TRUE(selected.has_value());
+  EXPECT_EQ(selected->kind, ObstacleKind::SquareFrame);
+}
+
 TEST(ObsDetector, CircularRingAcceptsFullArc) {
   // A complete annulus on one radius: points spread uniformly around the
   // fitted circle, so the radial-RMS, frame-score and angular-coverage gates

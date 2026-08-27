@@ -17,6 +17,7 @@ def test_live_config_preserves_flight_bag_gate_calibration() -> None:
     assert parameters["cluster_tolerance_m"] == pytest.approx(0.08)
     assert parameters["pixel_stride"] == 6
     assert parameters["locked_pixel_stride"] == 4
+    assert parameters["lookahead_detection_divisor"] == 2
     # Flight gate_alignment_20260811_175538: once the correct square was
     # locked, dense ROI samples measured up to 0.127 m plane RMS and 0.40
     # aspect error as the fabric and rear ring shared a depth cluster.

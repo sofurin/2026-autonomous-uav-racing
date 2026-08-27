@@ -167,6 +167,11 @@ public:
         declare_parameter<double>("locked_min_outer_opening_width_scale", 0.0);
     locked_cfg_.min_outer_opening_height_scale =
         declare_parameter<double>("locked_min_outer_opening_height_scale", 0.0);
+    lookahead_detection_divisor_ =
+        declare_parameter<int>("lookahead_detection_divisor", 2);
+    if (lookahead_detection_divisor_ < 1)
+      throw std::invalid_argument(
+          "lookahead_detection_divisor must be at least one");
 
     locked_roi_ = {
         declare_parameter<double>("locked_roi_x_min_fraction", 0.15),
@@ -285,7 +290,10 @@ private:
       CameraIntrinsics proc_intrinsics = *intrinsics_;
       DetectorConfig proc_cfg = detector_cfg_;
 
-      if (target_lock_.locked()) {
+      const bool target_locked = target_lock_.locked();
+      const bool square_locked =
+          target_lock_.locked_kind() == ObstacleKind::SquareFrame;
+      if (target_locked && square_locked) {
         auto [cropped, cropped_ci] =
             crop_depth_roi(depth_image_, *intrinsics_, locked_roi_[0],
                            locked_roi_[1], locked_roi_[2], locked_roi_[3]);
@@ -295,29 +303,36 @@ private:
       }
 
       detections_.clear();
-      // Keep both perception channels alive. The mission's expected shape is
-      // a selection constraint below, never a reason to stop observing the
-      // other shape before the next target epoch arrives.
-      detections_ = detect_obstacles(proc_depth, proc_intrinsics, proc_cfg,
-                                     {ObstacleKind::SquareFrame});
       rings_.clear();
-      if (enable_circle_detection_) {
-        // The rear ring sits behind the front square, so it is detected from
-        // the full, un-cropped view with the strict acquisition config.  The
-        // locked (relaxed + ROI-cropped) config is for tracking the front
-        // square only and would let background clutter through the ring check.
-        rings_ = detect_obstacles(depth_image_, *intrinsics_, detector_cfg_,
-                                  {ObstacleKind::CircularRing});
+      const bool run_lookahead =
+          processed_frames_ % static_cast<size_t>(lookahead_detection_divisor_) ==
+          0;
+      if (!target_locked) {
+        detections_ = enable_circle_detection_
+                          ? detect_obstacles(
+                                depth_image_, *intrinsics_, detector_cfg_,
+                                {ObstacleKind::SquareFrame,
+                                 ObstacleKind::CircularRing})
+                          : detect_obstacles(depth_image_, *intrinsics_,
+                                             detector_cfg_,
+                                             {ObstacleKind::SquareFrame});
+      } else if (square_locked) {
+        detections_ = detect_obstacles(proc_depth, proc_intrinsics, proc_cfg,
+                                       {ObstacleKind::SquareFrame});
+        if (enable_circle_detection_ && run_lookahead) {
+          rings_ = detect_obstacles(depth_image_, *intrinsics_, detector_cfg_,
+                                    {ObstacleKind::CircularRing});
+        }
+      } else if (enable_circle_detection_) {
+        detections_ = run_lookahead
+                          ? detect_obstacles(
+                                depth_image_, *intrinsics_, detector_cfg_,
+                                {ObstacleKind::SquareFrame,
+                                 ObstacleKind::CircularRing})
+                          : detect_obstacles(depth_image_, *intrinsics_,
+                                             detector_cfg_,
+                                             {ObstacleKind::CircularRing});
       }
-      // Merge both channels into one nearest-first list.  The main guidance
-      // stream selects from this list, so it auto-switches from the front
-      // square to the rear ring once the square is crossed and leaves the
-      // forward view: while the nearer square is locked the target lock's
-      // depth-jump gate rejects the ring behind it, and after the square is
-      // gone the tracker misses and the ring becomes the nearest target.  No
-      // explicit channel drop is needed — the ring's arcs are already visible
-      // through the square's opening before crossing, so dropping on ring
-      // appearance would abandon the square too early.
       obstacles_ = detections_;
       obstacles_.insert(obstacles_.end(), rings_.begin(), rings_.end());
       obstacles_.erase(std::remove_if(obstacles_.begin(), obstacles_.end(),
@@ -567,6 +582,7 @@ private:
   double min_guidance_confidence_ = 0.30;
   double ring_safety_margin_m_ = 0.05;
   int locked_pixel_stride_ = 4;
+  int lookahead_detection_divisor_ = 2;
   std::array<double, 4> locked_roi_ = {0.15, 0.85, 0.0, 0.90};
 
   DetectorConfig detector_cfg_;

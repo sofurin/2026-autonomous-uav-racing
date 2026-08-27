@@ -105,6 +105,7 @@ public:
   }
 
   bool locked() const { return locked_; }
+  std::optional<ObstacleKind> locked_kind() const { return locked_kind_; }
 
   void reset() {
     ref_center_.reset();

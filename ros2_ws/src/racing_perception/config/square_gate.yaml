@@ -28,6 +28,7 @@ square_gate_detector:
     # and supports and sample the retained region densely.  Offline replay of
     # gate_alignment_20260811_170507 recovered 88/204 frames at 89 ms mean.
     locked_pixel_stride: 4
+    lookahead_detection_divisor: 2
     # Flight gate_alignment_20260811_175538: the confirmed fabric frame stayed
     # fully visible, but dense depth samples reached 0.127 m plane RMS and
     # 0.40 aspect error when the rear ring shared its cluster.  Relax these

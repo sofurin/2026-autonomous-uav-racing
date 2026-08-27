@@ -144,6 +144,28 @@ inline const std::vector<ObstacleDetector> &detector_registry() {
   return registry;
 }
 
+inline std::optional<Obstacle>
+arbitrate_cluster_hypotheses(const std::vector<Obstacle> &hypotheses) {
+  if (hypotheses.empty())
+    return std::nullopt;
+
+  // A true ring is explicitly rejected by detect_square_frame's circular
+  // exclusion. Therefore, when both channels accept the same physical depth
+  // cluster, the ring result is the ambiguous alias and the square result is
+  // the more specific hypothesis. Independent obstacles remain independent
+  // clusters and are not affected by this arbitration.
+  const auto square = std::find_if(
+      hypotheses.begin(), hypotheses.end(), [](const Obstacle &obstacle) {
+        return obstacle.kind == ObstacleKind::SquareFrame;
+      });
+  if (square != hypotheses.end())
+    return *square;
+
+  return *std::max_element(
+      hypotheses.begin(), hypotheses.end(),
+      [](const Obstacle &a, const Obstacle &b) { return a.quality < b.quality; });
+}
+
 // ----------------------------------------------------------------
 // detect_obstacles — depth → clusters → Obstacles (nearest-first)
 // ----------------------------------------------------------------
@@ -162,7 +184,8 @@ inline std::vector<Obstacle> detect_obstacles(
                                             config.min_cluster_points,
                                             config.max_cluster_points);
 
-  // 3. Run each enabled detector over every cluster.
+  // 3. Run each enabled detector over every cluster, then emit at most one
+  // physical obstacle per cluster.
   std::vector<Obstacle> obstacles;
   for (const auto &cluster : clusters) {
     std::vector<Eigen::Vector3d> cluster_points;
@@ -170,13 +193,16 @@ inline std::vector<Obstacle> detect_obstacles(
     for (int idx : cluster)
       cluster_points.push_back(points[idx]);
 
+    std::vector<Obstacle> hypotheses;
     for (const auto &detector : detector_registry()) {
       if (std::find(enabled_kinds.begin(), enabled_kinds.end(),
                     detector.kind) == enabled_kinds.end())
         continue;
       if (auto obstacle = detector.detect(cluster_points, config))
-        obstacles.push_back(*obstacle);
+        hypotheses.push_back(*obstacle);
     }
+    if (auto obstacle = arbitrate_cluster_hypotheses(hypotheses))
+      obstacles.push_back(*obstacle);
   }
 
   // Arbitrate: nearest obstacle first (default arbitration policy).
