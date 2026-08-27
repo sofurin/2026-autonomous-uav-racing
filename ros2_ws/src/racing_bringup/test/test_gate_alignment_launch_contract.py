@@ -7,6 +7,25 @@ SRC_DIR = Path(__file__).resolve().parents[2]
 
 
 class GateAlignmentLaunchContractTest(unittest.TestCase):
+    def test_offboard_launch_forwards_continuous_trajectory_opt_in(self) -> None:
+        source = (
+            SRC_DIR
+            / "racing_px4_control"
+            / "launch"
+            / "offboard_mission.launch.py"
+        ).read_text(encoding="utf-8")
+
+        self.assertIn(
+            'DeclareLaunchArgument(\n'
+            '                "enable_continuous_gate_trajectory", default_value="false"',
+            source,
+        )
+        self.assertIn(
+            '"enable_continuous_gate_trajectory": LaunchConfiguration(\n'
+            '                            "enable_continuous_gate_trajectory"',
+            source,
+        )
+
     def test_bringup_declares_canonical_visual_odometry_bridge_dependency(
         self,
     ) -> None:
@@ -42,6 +61,15 @@ class GateAlignmentLaunchContractTest(unittest.TestCase):
             source,
         )
         self.assertIn('"enable_gate_crossing": enable_gate_crossing', source)
+        self.assertIn(
+            'DeclareLaunchArgument(\n'
+            '                "enable_continuous_gate_trajectory", default_value="false"',
+            source,
+        )
+        self.assertIn(
+            '"enable_continuous_gate_trajectory": enable_continuous_gate_trajectory',
+            source,
+        )
         self.assertIn('"auto_start": "false"', source)
         self.assertIn('"allow_arming_command": "false"', source)
         self.assertIn('"forward_distance_m": "0.0"', source)
@@ -189,6 +217,16 @@ class GateAlignmentLaunchContractTest(unittest.TestCase):
 
     def test_hardware_forwards_gate_search_parameters(self) -> None:
         source = (LAUNCH_DIR / "hardware.launch.py").read_text(encoding="utf-8")
+
+        self.assertIn(
+            'DeclareLaunchArgument(\n'
+            '                "enable_continuous_gate_trajectory", default_value="false"',
+            source,
+        )
+        self.assertIn(
+            '"enable_continuous_gate_trajectory": enable_continuous_gate_trajectory',
+            source,
+        )
 
         self.assertIn(
             'DeclareLaunchArgument("gate_search_hold_mode", default_value="false")',

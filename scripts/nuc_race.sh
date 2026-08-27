@@ -186,7 +186,15 @@ case "$action" in
       exit 0
     fi
 
-    launch_command="$source_chain && exec ros2 launch racing_bringup gate_alignment.launch.py gate_count:=4 enable_circle_detection:=true"
+    enable_continuous_gate_trajectory="${NUC_ENABLE_CONTINUOUS_GATE_TRAJECTORY:-false}"
+    case "$enable_continuous_gate_trajectory" in
+      true|false) ;;
+      *)
+        printf 'NUC_ENABLE_CONTINUOUS_GATE_TRAJECTORY must be true or false.\n' >&2
+        exit 2
+        ;;
+    esac
+    launch_command="$source_chain && exec ros2 launch racing_bringup gate_alignment.launch.py gate_count:=4 enable_circle_detection:=true enable_continuous_gate_trajectory:=$enable_continuous_gate_trajectory"
     printf -v quoted_launch '%q' "$launch_command"
     start_command="mkdir -p '$log_dir' '$(dirname -- "$pid_file")'; timestamp=\$(date +%Y%m%d_%H%M%S); log='$log_dir'/nuc_race_\${timestamp}.log; nohup setsid bash -lc $quoted_launch >\"\$log\" 2>&1 & pid=\$!; printf '%s\\n' \"\$pid\" >'$pid_file'; printf 'pid=%s log=%s\\n' \"\$pid\" \"\$log\""
     in_container "$start_command"

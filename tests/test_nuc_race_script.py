@@ -94,10 +94,22 @@ def test_start_uses_verified_underlay_and_cannot_start_or_arm_mission(tmp_path: 
     )
     assert "gate_count:=4" in calls
     assert "enable_circle_detection:=true" in calls
+    assert "enable_continuous_gate_trajectory:=false" in calls
     assert "/offboard_mission/start" not in calls
     assert "allow_arming_command:=true" not in calls
     assert "auto_start:=true" not in calls
     assert "nohup setsid bash -lc" in calls
+
+
+def test_start_can_explicitly_enable_continuous_gate_trajectory(tmp_path: Path) -> None:
+    result, calls = _run(
+        tmp_path,
+        "start",
+        NUC_ENABLE_CONTINUOUS_GATE_TRAJECTORY="true",
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert "enable_continuous_gate_trajectory:=true" in calls
 
 
 def test_start_derives_worktree_path_from_the_container_bind_mount(tmp_path: Path) -> None:

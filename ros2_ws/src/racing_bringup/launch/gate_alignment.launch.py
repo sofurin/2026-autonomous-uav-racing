@@ -172,6 +172,9 @@ def generate_launch_description():
     openvins_config_path = LaunchConfiguration("openvins_config_path")
     start_rviz = LaunchConfiguration("start_rviz")
     enable_gate_crossing = LaunchConfiguration("enable_gate_crossing")
+    enable_continuous_gate_trajectory = LaunchConfiguration(
+        "enable_continuous_gate_trajectory"
+    )
     gate_count = LaunchConfiguration("gate_count")
     task_sequence = LaunchConfiguration("task_sequence")
     gate_search_timeout_s = LaunchConfiguration("gate_search_timeout_s")
@@ -228,6 +231,9 @@ def generate_launch_description():
             ),
             DeclareLaunchArgument("start_rviz", default_value="false"),
             DeclareLaunchArgument("enable_gate_crossing", default_value="true"),
+            DeclareLaunchArgument(
+                "enable_continuous_gate_trajectory", default_value="false"
+            ),
             DeclareLaunchArgument("gate_count", default_value="1"),
             DeclareLaunchArgument("task_sequence", default_value=""),
             DeclareLaunchArgument("gate_search_timeout_s", default_value="24.0"),
@@ -320,6 +326,7 @@ def generate_launch_description():
                     "land_handoff_height_m": "0.10",
                     "enable_gate_alignment": "true",
                     "enable_gate_crossing": enable_gate_crossing,
+                    "enable_continuous_gate_trajectory": enable_continuous_gate_trajectory,
                     "gate_count": gate_count,
                     "task_sequence": task_sequence,
                     "inter_gate_settle_s": "0.5",

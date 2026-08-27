@@ -22,6 +22,9 @@ def generate_launch_description():
             DeclareLaunchArgument("phase_timeout_s", default_value="20.0"),
             DeclareLaunchArgument("enable_gate_alignment", default_value="false"),
             DeclareLaunchArgument("enable_gate_crossing", default_value="false"),
+            DeclareLaunchArgument(
+                "enable_continuous_gate_trajectory", default_value="false"
+            ),
             DeclareLaunchArgument("gate_count", default_value="1"),
             DeclareLaunchArgument("task_sequence", default_value=""),
             DeclareLaunchArgument("inter_gate_settle_s", default_value="0.5"),
@@ -115,6 +118,9 @@ def generate_launch_description():
                         ),
                         "enable_gate_crossing": LaunchConfiguration(
                             "enable_gate_crossing"
+                        ),
+                        "enable_continuous_gate_trajectory": LaunchConfiguration(
+                            "enable_continuous_gate_trajectory"
                         ),
                         "gate_count": LaunchConfiguration("gate_count"),
                         "task_sequence": task_sequence,
