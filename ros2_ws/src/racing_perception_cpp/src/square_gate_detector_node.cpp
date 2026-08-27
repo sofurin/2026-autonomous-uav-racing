@@ -3,6 +3,7 @@
 #include "racing_perception_cpp/obs_detector.hpp"
 #include "racing_perception_cpp/obs_guidance.hpp"
 #include "racing_perception_cpp/obs_tracker.hpp"
+#include "racing_perception_cpp/timing_stats.hpp"
 #include "racing_perception_cpp/types.hpp"
 
 #include <geometry_msgs/msg/pose_stamped.hpp>
@@ -15,6 +16,7 @@
 #include <std_msgs/msg/string.hpp>
 #include <std_msgs/msg/u_int32.hpp>
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cmath>
@@ -67,7 +69,8 @@ public:
     target_epoch_topic_ = declare_parameter<std::string>(
         "target_epoch_topic", "/offboard_mission/target_epoch");
 
-    const double rate_hz = declare_parameter<double>("processing_rate_hz", 5.0);
+    const double rate_hz =
+        declare_parameter<double>("processing_rate_hz", 30.0);
     if (rate_hz <= 0.0)
       throw std::invalid_argument("processing_rate_hz must be positive");
     period_ns_ = static_cast<int64_t>(1e9 / rate_hz);
@@ -361,13 +364,25 @@ private:
     ++processed_frames_;
     detected_frames_ += !obstacles_.empty() ? 1U : 0U;
     processing_total_s_ += processing_s;
+    processing_samples_ms_.push_back(1000.0 * processing_s);
+    constexpr size_t kLatencyWindowSize = 200;
+    if (processing_samples_ms_.size() > kLatencyWindowSize)
+      processing_samples_ms_.erase(processing_samples_ms_.begin());
     if (processed_frames_ == 1 || processed_frames_ % 25 == 0) {
+      const double p50_ms =
+          latency_percentile_ms(processing_samples_ms_, 0.50);
+      const double p95_ms =
+          latency_percentile_ms(processing_samples_ms_, 0.95);
+      const double max_ms = *std::max_element(processing_samples_ms_.begin(),
+                                              processing_samples_ms_.end());
       RCLCPP_INFO(
           get_logger(),
-          "Gate detector processed %zu frames; detections=%zu; mean=%.1f ms",
+          "Gate detector processed %zu frames; detections=%zu; mean=%.1f ms; "
+          "window_p50=%.1f ms; window_p95=%.1f ms; window_max=%.1f ms",
           processed_frames_, detected_frames_,
           1000.0 * processing_total_s_ /
-              static_cast<double>(processed_frames_));
+              static_cast<double>(processed_frames_),
+          p50_ms, p95_ms, max_ms);
     }
 
     publish_obs_measurement(msg->header, stamp_s);
@@ -601,6 +616,7 @@ private:
   size_t processed_frames_ = 0;
   size_t detected_frames_ = 0;
   double processing_total_s_ = 0.0;
+  std::vector<double> processing_samples_ms_;
   Eigen::Matrix<uint16_t, Eigen::Dynamic, Eigen::Dynamic> depth_image_;
   std::vector<Obstacle> detections_;
   std::vector<Obstacle> rings_;

@@ -548,7 +548,7 @@ class GateAlignmentLaunchContractTest(unittest.TestCase):
         self.assertIn('"cpp": "racing_perception_cpp"', launch)
         self.assertIn("Unsupported perception_backend", launch)
         self.assertIn(
-            'DeclareLaunchArgument("cpp_processing_rate_hz", default_value="15.0")',
+            'DeclareLaunchArgument("cpp_processing_rate_hz", default_value="30.0")',
             launch,
         )
         self.assertIn(

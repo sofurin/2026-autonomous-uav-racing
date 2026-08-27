@@ -2,6 +2,7 @@
 #include "racing_perception_cpp/obs_detector.hpp"
 #include "racing_perception_cpp/obs_guidance.hpp"
 #include "racing_perception_cpp/obs_tracker.hpp"
+#include "racing_perception_cpp/timing_stats.hpp"
 
 #include <gtest/gtest.h>
 
@@ -48,6 +49,12 @@ TEST(GateContract, ExplicitReleaseClearsTrackerConfirmations) {
   EXPECT_FALSE(reacquired.confirmed);
 }
 namespace {
+
+TEST(ObsDetector, LatencyPercentilesExposeTailProcessingCost) {
+  const std::vector<double> samples_ms{50.0, 10.0, 30.0, 20.0, 40.0};
+  EXPECT_DOUBLE_EQ(latency_percentile_ms(samples_ms, 0.50), 30.0);
+  EXPECT_DOUBLE_EQ(latency_percentile_ms(samples_ms, 0.95), 50.0);
+}
 
 TEST(ObsDetector, AcceptsCameraFacingFrameMatchingPrior) {
   SquareFrameEstimate estimate;

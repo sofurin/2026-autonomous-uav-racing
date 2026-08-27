@@ -302,7 +302,7 @@ def generate_launch_description():
                 "enable_circle_detection", default_value="false"
             ),
             DeclareLaunchArgument("perception_backend", default_value="cpp"),
-            DeclareLaunchArgument("cpp_processing_rate_hz", default_value="15.0"),
+            DeclareLaunchArgument("cpp_processing_rate_hz", default_value="30.0"),
             DeclareLaunchArgument(
                 "expected_circle_opening_diameter_m", default_value="1.0"
             ),
