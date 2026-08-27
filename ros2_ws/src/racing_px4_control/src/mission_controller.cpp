@@ -1047,10 +1047,7 @@ bool MissionController::gate_trajectory_can_start(const Telemetry & telemetry) c
          telemetry.gate_guidance_valid &&
          std::isfinite(telemetry.gate_guidance_age_s) &&
          telemetry.gate_guidance_age_s >= 0.0 &&
-         telemetry.gate_guidance_age_s <= config_.gate_guidance_timeout_s &&
-         std::isfinite(telemetry.gate_forward_distance_m) &&
-         telemetry.gate_forward_distance_m <=
-         std::max(0.0, config_.gate_cross_visual_servo_min_distance_m);
+         telemetry.gate_guidance_age_s <= config_.gate_guidance_timeout_s;
 }
 
 void MissionController::begin_gate_trajectory(

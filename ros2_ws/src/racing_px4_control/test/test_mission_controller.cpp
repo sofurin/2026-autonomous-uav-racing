@@ -2855,6 +2855,37 @@ TEST(MissionController, ContinuousGateTrajectoryCrossesPlaneWithNonzeroVelocity)
   EXPECT_NEAR(post_gate.target_acceleration[0], 0.0, 1e-6);
 }
 
+TEST(MissionController, ContinuousGateTrajectoryStartsBeyondVisualServoCutoff)
+{
+  MissionConfig config{};
+  config.allow_mission_start = true;
+  config.enable_gate_alignment = true;
+  config.enable_gate_crossing = true;
+  config.enable_continuous_gate_trajectory = true;
+  config.hover_duration_s = 0.0;
+  config.warmup_duration_s = 0.0;
+  config.preflight_stable_s = 0.0;
+  config.alignment_hold_s = 0.0;
+  config.gate_approach_standoff_m = 1.0;
+  config.gate_approach_tolerance_m = 0.10;
+  config.gate_cross_visual_servo_min_distance_m = 0.65;
+  MissionController mission{config};
+  auto telemetry = valid_telemetry();
+  advance_gate_alignment_to_align(mission, telemetry);
+  telemetry.gate_guidance_valid = true;
+  telemetry.gate_guidance_age_s = 0.0;
+  telemetry.gate_forward_distance_m = 0.9;
+  telemetry.gate_horizontal_error_m = 0.0;
+  telemetry.gate_vertical_error_m = 0.0;
+  telemetry.gate_centered = true;
+
+  mission.update(0.6, telemetry);
+  const auto trajectory_start = mission.update(0.7, telemetry);
+
+  ASSERT_EQ(mission.state(), MissionState::GateCross);
+  EXPECT_TRUE(trajectory_start.publish_kinematic_feedforward);
+}
+
 TEST(MissionController, ContinuousGateTrajectoryRespectsDynamicLimits)
 {
   MissionConfig config{};
