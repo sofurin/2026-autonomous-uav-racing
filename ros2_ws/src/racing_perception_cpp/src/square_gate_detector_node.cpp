@@ -112,6 +112,10 @@ public:
         declare_parameter<double>("min_outer_opening_height_scale", 0.0);
     detector_cfg_.min_facing_normal_z =
         declare_parameter<double>("min_facing_normal_z", 0.50);
+    detector_cfg_.min_partial_frame_post_length_m = declare_parameter<double>(
+        "min_partial_frame_post_length_m", 0.20);
+    detector_cfg_.min_partial_frame_crossbar_coverage =
+        declare_parameter<double>("min_partial_frame_crossbar_coverage", 0.60);
     detector_cfg_.min_ring_points =
         declare_parameter<int>("min_ring_points", 100);
     detector_cfg_.min_ring_radius_m =

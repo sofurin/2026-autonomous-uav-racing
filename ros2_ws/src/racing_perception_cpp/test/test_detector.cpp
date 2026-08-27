@@ -211,6 +211,22 @@ TEST(ObsDetector, OneDepthClusterCannotCompeteAsTwoObstacleShapes) {
   EXPECT_EQ(selected->kind, ObstacleKind::SquareFrame);
 }
 
+TEST(ObsDetector, StrictRingWinsOverPartialSquareOnTheSameCluster) {
+  Obstacle partial_square;
+  partial_square.kind = ObstacleKind::SquareFrame;
+  partial_square.partial = true;
+  partial_square.quality = 0.80;
+
+  Obstacle ring;
+  ring.kind = ObstacleKind::CircularRing;
+  ring.quality = 0.35;
+
+  const auto selected =
+      arbitrate_cluster_hypotheses({partial_square, ring});
+  ASSERT_TRUE(selected.has_value());
+  EXPECT_EQ(selected->kind, ObstacleKind::CircularRing);
+}
+
 TEST(ObsDetector, CrossClusterAliasDoesNotHideARealRearRing) {
   Obstacle square;
   square.kind = ObstacleKind::SquareFrame;
@@ -371,6 +387,34 @@ TEST(ObsDetector, PartialSquareRecoversOpeningCenterFromCrossbarAndTwoPosts) {
   EXPECT_NEAR(estimate->center.y(), 0.0, 0.08);
   EXPECT_NEAR(estimate->center.z(), 2.0, 1e-6);
   EXPECT_GT(estimate->frame_score, 0.30);
+}
+
+
+TEST(ObsDetector, DetectorFallsBackToPartialSquareGeometry) {
+  std::vector<Eigen::Vector3d> points;
+  for (int i = 0; i <= 80; ++i) {
+    const double x = -0.6 + 1.2 * i / 80.0;
+    points.emplace_back(x, -0.35, 2.0);
+  }
+  for (int i = 0; i <= 40; ++i) {
+    const double y = -0.35 + 0.35 * i / 40.0;
+    points.emplace_back(-0.6, y, 2.0);
+    points.emplace_back(0.6, y, 2.0);
+  }
+
+  DetectorConfig config;
+  config.expected_opening_width_m = 1.2;
+  config.expected_opening_height_m = 0.7;
+  config.max_aspect_ratio_log_error = 0.25;
+  config.min_outer_opening_scale = 1.10;
+  config.min_partial_frame_post_length_m = 0.20;
+  config.min_partial_frame_crossbar_coverage = 0.60;
+
+  const auto obstacle = detect_square_frame(points, config);
+  ASSERT_TRUE(obstacle.has_value());
+  EXPECT_EQ(obstacle->kind, ObstacleKind::SquareFrame);
+  EXPECT_TRUE(obstacle->partial);
+  EXPECT_GT(obstacle->quality, 0.30);
 }
 
 } // namespace

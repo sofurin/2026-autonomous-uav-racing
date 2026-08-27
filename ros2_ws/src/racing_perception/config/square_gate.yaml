@@ -53,6 +53,8 @@ square_gate_detector:
     # The fabric frame scored 0.18-0.24 in flight while remaining stable under
     # the facing-normal and opening-aspect priors.
     min_frame_score: 0.18
+    min_partial_frame_post_length_m: 0.20
+    min_partial_frame_crossbar_coverage: 0.60
     max_plane_rms_m: 0.08
     expected_opening_width_m: 1.2
     expected_opening_height_m: 0.7

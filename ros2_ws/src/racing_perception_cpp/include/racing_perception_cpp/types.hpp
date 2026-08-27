@@ -74,6 +74,8 @@ struct DetectorConfig {
   double min_outer_opening_width_scale = 0.0;
   double min_outer_opening_height_scale = 0.0;
   double min_facing_normal_z = 0.50;
+  double min_partial_frame_post_length_m = 0.20;
+  double min_partial_frame_crossbar_coverage = 0.60;
 
   // Circular-ring (annulus) detection, ported from the racing_perception
   // circle detector (multi-gate-runtime-3490c05).  The rear ring is a

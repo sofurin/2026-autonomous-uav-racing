@@ -82,22 +82,40 @@ detect_square_frame(const std::vector<Eigen::Vector3d> &points,
   auto estimate = estimate_square_frame(
       points, config.min_frame_size_m, config.max_frame_size_m,
       config.min_frame_score, config.max_plane_rms_m);
-  if (!estimate)
-    return std::nullopt;
+  if (estimate && std::get<0>(frame_matches_prior(*estimate, config))) {
+    return Obstacle{ObstacleKind::SquareFrame,
+                    estimate->center,
+                    estimate->normal,
+                    estimate->plane_rms,
+                    estimate->frame_score,
+                    static_cast<int>(points.size()),
+                    estimate->width,
+                    estimate->height,
+                    0.0,
+                    false};
+  }
 
-  const bool accepted = std::get<0>(frame_matches_prior(*estimate, config));
-  if (!accepted)
-    return std::nullopt;
-
-  return Obstacle{ObstacleKind::SquareFrame,
-                  estimate->center,
-                  estimate->normal,
-                  estimate->plane_rms,
-                  estimate->frame_score,
-                  static_cast<int>(points.size()),
-                  estimate->width,
-                  estimate->height,
-                  0.0};
+  if (config.expected_opening_width_m > 0.0 &&
+      config.expected_opening_height_m > 0.0) {
+    auto partial = estimate_partial_square_frame(
+        points, config.expected_opening_width_m,
+        config.expected_opening_height_m, config.max_plane_rms_m,
+        config.min_partial_frame_post_length_m,
+        config.min_partial_frame_crossbar_coverage);
+    if (partial && -partial->normal.z() >= config.min_facing_normal_z) {
+      return Obstacle{ObstacleKind::SquareFrame,
+                      partial->center,
+                      partial->normal,
+                      partial->plane_rms,
+                      partial->frame_score,
+                      static_cast<int>(points.size()),
+                      partial->width,
+                      partial->height,
+                      0.0,
+                      true};
+    }
+  }
+  return std::nullopt;
 }
 
 inline std::optional<Obstacle>
@@ -149,17 +167,23 @@ arbitrate_cluster_hypotheses(const std::vector<Obstacle> &hypotheses) {
   if (hypotheses.empty())
     return std::nullopt;
 
-  // A true ring is explicitly rejected by detect_square_frame's circular
-  // exclusion. Therefore, when both channels accept the same physical depth
-  // cluster, the ring result is the ambiguous alias and the square result is
-  // the more specific hypothesis. Independent obstacles remain independent
-  // clusters and are not affected by this arbitration.
-  const auto square = std::find_if(
+  const auto full_square = std::find_if(
       hypotheses.begin(), hypotheses.end(), [](const Obstacle &obstacle) {
-        return obstacle.kind == ObstacleKind::SquareFrame;
+        return obstacle.kind == ObstacleKind::SquareFrame && !obstacle.partial;
       });
-  if (square != hypotheses.end())
-    return *square;
+  if (full_square != hypotheses.end())
+    return *full_square;
+
+  const auto ring = std::find_if(
+      hypotheses.begin(), hypotheses.end(), [](const Obstacle &obstacle) {
+        return obstacle.kind == ObstacleKind::CircularRing;
+      });
+  const auto partial_square = std::find_if(
+      hypotheses.begin(), hypotheses.end(), [](const Obstacle &obstacle) {
+        return obstacle.kind == ObstacleKind::SquareFrame && obstacle.partial;
+      });
+  if (ring != hypotheses.end() && partial_square != hypotheses.end())
+    return *ring;
 
   return *std::max_element(
       hypotheses.begin(), hypotheses.end(),
@@ -181,7 +205,8 @@ inline std::vector<Obstacle> suppress_cross_shape_aliases(
                       [&obstacle, max_horizontal_delta_m,
                        max_vertical_delta_m,
                        max_depth_delta_m](const Obstacle &candidate) {
-                        if (candidate.kind != ObstacleKind::SquareFrame)
+                        if (candidate.kind != ObstacleKind::SquareFrame ||
+                            candidate.partial)
                           return false;
                         const Eigen::Vector3d delta =
                             (obstacle.center - candidate.center).cwiseAbs();
