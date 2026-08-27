@@ -32,6 +32,7 @@ struct SquareFrameEstimate {
   double height = 0.0;
   double plane_rms = 0.0;
   double frame_score = 0.0;
+  bool partial = false;
 };
 
 // ============================================================
@@ -118,6 +119,7 @@ struct Obstacle {
   double width = 0.0;  // SquareFrame only
   double height = 0.0; // SquareFrame only
   double radius = 0.0; // CircularRing only
+  bool partial = false;
 };
 
 // ============================================================

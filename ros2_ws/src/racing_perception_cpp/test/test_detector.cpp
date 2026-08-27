@@ -349,5 +349,29 @@ TEST(ObsDetector, SquareFrameRejectsCircularRing) {
   EXPECT_FALSE(estimate_square_frame(points).has_value());
 }
 
+TEST(ObsDetector, PartialSquareRecoversOpeningCenterFromCrossbarAndTwoPosts) {
+  std::vector<Eigen::Vector3d> points;
+  for (int i = 0; i <= 80; ++i) {
+    const double x = -0.6 + 1.2 * i / 80.0;
+    points.emplace_back(x, -0.35, 2.0);
+  }
+  for (int i = 0; i <= 40; ++i) {
+    const double y = -0.35 + 0.35 * i / 40.0;
+    points.emplace_back(-0.6, y, 2.0);
+    points.emplace_back(0.6, y, 2.0);
+  }
+
+  const auto estimate =
+      estimate_partial_square_frame(points, 1.2, 0.7, 0.08, 0.20, 0.60);
+  ASSERT_TRUE(estimate.has_value());
+  EXPECT_TRUE(estimate->partial);
+  EXPECT_GE(estimate->width, 1.2);
+  EXPECT_GE(estimate->height, 0.7);
+  EXPECT_NEAR(estimate->center.x(), 0.0, 0.08);
+  EXPECT_NEAR(estimate->center.y(), 0.0, 0.08);
+  EXPECT_NEAR(estimate->center.z(), 2.0, 1e-6);
+  EXPECT_GT(estimate->frame_score, 0.30);
+}
+
 } // namespace
 } // namespace racing_perception_cpp
