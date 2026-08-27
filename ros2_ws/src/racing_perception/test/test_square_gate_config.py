@@ -14,6 +14,9 @@ def test_live_config_preserves_flight_bag_gate_calibration() -> None:
     assert parameters["circle_max_radial_rms_m"] == pytest.approx(0.15)
     assert parameters["circle_min_frame_score"] == pytest.approx(0.25)
     assert parameters["circle_min_angular_coverage"] == pytest.approx(0.50)
+    assert parameters["cross_shape_alias_horizontal_m"] == pytest.approx(0.25)
+    assert parameters["cross_shape_alias_vertical_m"] == pytest.approx(0.25)
+    assert parameters["cross_shape_alias_depth_m"] == pytest.approx(0.25)
     assert parameters["cluster_tolerance_m"] == pytest.approx(0.08)
     assert parameters["pixel_stride"] == 6
     assert parameters["locked_pixel_stride"] == 4

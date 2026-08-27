@@ -211,6 +211,27 @@ TEST(ObsDetector, OneDepthClusterCannotCompeteAsTwoObstacleShapes) {
   EXPECT_EQ(selected->kind, ObstacleKind::SquareFrame);
 }
 
+TEST(ObsDetector, CrossClusterAliasDoesNotHideARealRearRing) {
+  Obstacle square;
+  square.kind = ObstacleKind::SquareFrame;
+  square.center = Eigen::Vector3d(0.0, 0.0, 1.5);
+
+  Obstacle aliased_ring;
+  aliased_ring.kind = ObstacleKind::CircularRing;
+  aliased_ring.center = Eigen::Vector3d(0.08, -0.05, 1.58);
+
+  Obstacle rear_ring = aliased_ring;
+  rear_ring.center = Eigen::Vector3d(0.02, 0.03, 2.0);
+
+  const auto filtered = suppress_cross_shape_aliases(
+      std::vector<Obstacle>{aliased_ring, rear_ring, square}, 0.25, 0.25,
+      0.25);
+  ASSERT_EQ(filtered.size(), 2U);
+  EXPECT_EQ(filtered[0].kind, ObstacleKind::SquareFrame);
+  EXPECT_EQ(filtered[1].kind, ObstacleKind::CircularRing);
+  EXPECT_NEAR(filtered[1].center.z(), 2.0, 1e-9);
+}
+
 TEST(ObsDetector, CircularRingAcceptsFullArc) {
   // A complete annulus on one radius: points spread uniformly around the
   // fitted circle, so the radial-RMS, frame-score and angular-coverage gates

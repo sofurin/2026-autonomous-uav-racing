@@ -12,6 +12,9 @@ square_gate_detector:
     circle_max_radial_rms_m: 0.15
     circle_min_frame_score: 0.25
     circle_min_angular_coverage: 0.50
+    cross_shape_alias_horizontal_m: 0.25
+    cross_shape_alias_vertical_m: 0.25
+    cross_shape_alias_depth_m: 0.25
     depth_topic: /camera/realsense2_camera/depth/image_rect_raw
     camera_info_topic: /camera/realsense2_camera/depth/camera_info
     # Flight bag gate_alignment_20260810_223508: 5 Hz was sampling-phase

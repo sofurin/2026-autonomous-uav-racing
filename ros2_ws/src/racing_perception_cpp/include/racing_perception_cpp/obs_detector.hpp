@@ -166,6 +166,41 @@ arbitrate_cluster_hypotheses(const std::vector<Obstacle> &hypotheses) {
       [](const Obstacle &a, const Obstacle &b) { return a.quality < b.quality; });
 }
 
+inline std::vector<Obstacle> suppress_cross_shape_aliases(
+    const std::vector<Obstacle> &obstacles, double max_horizontal_delta_m,
+    double max_vertical_delta_m, double max_depth_delta_m) {
+  if (max_horizontal_delta_m <= 0.0 || max_vertical_delta_m <= 0.0 ||
+      max_depth_delta_m <= 0.0)
+    throw std::invalid_argument("cross-shape alias thresholds must be positive");
+
+  std::vector<Obstacle> filtered;
+  for (const auto &obstacle : obstacles) {
+    if (obstacle.kind == ObstacleKind::CircularRing) {
+      const bool aliases_square =
+          std::any_of(obstacles.begin(), obstacles.end(),
+                      [&obstacle, max_horizontal_delta_m,
+                       max_vertical_delta_m,
+                       max_depth_delta_m](const Obstacle &candidate) {
+                        if (candidate.kind != ObstacleKind::SquareFrame)
+                          return false;
+                        const Eigen::Vector3d delta =
+                            (obstacle.center - candidate.center).cwiseAbs();
+                        return delta.x() <= max_horizontal_delta_m &&
+                               delta.y() <= max_vertical_delta_m &&
+                               delta.z() <= max_depth_delta_m;
+                      });
+      if (aliases_square)
+        continue;
+    }
+    filtered.push_back(obstacle);
+  }
+  std::sort(filtered.begin(), filtered.end(),
+            [](const Obstacle &a, const Obstacle &b) {
+              return a.center.z() < b.center.z();
+            });
+  return filtered;
+}
+
 // ----------------------------------------------------------------
 // detect_obstacles — depth → clusters → Obstacles (nearest-first)
 // ----------------------------------------------------------------
@@ -205,13 +240,9 @@ inline std::vector<Obstacle> detect_obstacles(
       obstacles.push_back(*obstacle);
   }
 
-  // Arbitrate: nearest obstacle first (default arbitration policy).
-  std::sort(obstacles.begin(), obstacles.end(),
-            [](const Obstacle &a, const Obstacle &b) {
-              return a.center.z() < b.center.z();
-            });
-
-  return obstacles;
+  return suppress_cross_shape_aliases(
+      obstacles, config.cross_shape_alias_horizontal_m,
+      config.cross_shape_alias_vertical_m, config.cross_shape_alias_depth_m);
 }
 
 } // namespace racing_perception_cpp

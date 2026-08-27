@@ -96,6 +96,11 @@ struct DetectorConfig {
   // under sensor noise is near-Gaussian (kurtosis ≈ 0).  More negative is more
   // permissive (a value far below -1.75 effectively disables the gate).
   double max_ring_kurtosis = -0.75;
+  // Spatial association used only to collapse square/ring aliases produced
+  // when one physical frame is fragmented into adjacent depth clusters.
+  double cross_shape_alias_horizontal_m = 0.25;
+  double cross_shape_alias_vertical_m = 0.25;
+  double cross_shape_alias_depth_m = 0.25;
 };
 
 // ============================================================

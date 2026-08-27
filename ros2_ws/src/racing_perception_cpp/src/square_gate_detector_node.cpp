@@ -126,6 +126,12 @@ public:
         declare_parameter<double>("circle_min_angular_coverage", 0.50);
     detector_cfg_.max_ring_kurtosis =
         declare_parameter<double>("max_ring_kurtosis", -0.75);
+    detector_cfg_.cross_shape_alias_horizontal_m =
+        declare_parameter<double>("cross_shape_alias_horizontal_m", 0.25);
+    detector_cfg_.cross_shape_alias_vertical_m =
+        declare_parameter<double>("cross_shape_alias_vertical_m", 0.25);
+    detector_cfg_.cross_shape_alias_depth_m =
+        declare_parameter<double>("cross_shape_alias_depth_m", 0.25);
     enable_circle_detection_ =
         declare_parameter<bool>("enable_circle_detection", false);
 
