@@ -303,10 +303,10 @@ inline std::optional<SquareFrameEstimate> estimate_partial_square_frame(
   const int low_index = std::max(0, static_cast<int>(count * 0.01));
   const int high_index =
       std::min(count - 1, static_cast<int>(count * 0.99) - 1);
+  std::vector<double> xs(count), ys(count);
   auto evaluate_angle = [&](double angle) {
     const double cosine = std::cos(angle);
     const double sine = std::sin(angle);
-    std::vector<double> xs(count), ys(count);
     for (int index = 0; index < count; ++index) {
       xs[index] = cosine * projected_u[index] + sine * projected_v[index];
       ys[index] = -sine * projected_u[index] + cosine * projected_v[index];
@@ -335,8 +335,9 @@ inline std::optional<SquareFrameEstimate> estimate_partial_square_frame(
     evaluate_angle(M_PI_2 * static_cast<double>(step) / kCoarseSteps);
   const double coarse_step = M_PI_2 / kCoarseSteps;
   constexpr int kFineSteps = 20;
+  const double coarse_best_angle = best_angle;
   for (int step = 0; step <= kFineSteps; ++step) {
-    const double angle = best_angle - coarse_step +
+    const double angle = coarse_best_angle - coarse_step +
                          2.0 * coarse_step * step / kFineSteps;
     if (angle >= 0.0 && angle <= M_PI_2)
       evaluate_angle(angle);
