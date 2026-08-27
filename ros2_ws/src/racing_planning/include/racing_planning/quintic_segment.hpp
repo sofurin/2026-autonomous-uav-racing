@@ -12,6 +12,11 @@ struct TrajectoryState
   std::array<double, 3> acceleration{};
 };
 
+double constrained_quintic_duration(
+  const TrajectoryState & start, const TrajectoryState & finish,
+  double initial_duration_s, double max_speed_m_s,
+  double max_acceleration_m_s2);
+
 class QuinticSegment
 {
 public:

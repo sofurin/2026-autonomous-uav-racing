@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <cmath>
 #include <limits>
 #include <stdexcept>
 
@@ -61,6 +62,44 @@ TEST(QuinticSegment, RejectsNonpositiveOrNonfiniteDuration)
   EXPECT_THROW(QuinticSegment(state, state, 0.0), std::invalid_argument);
   EXPECT_THROW(
     QuinticSegment(state, state, std::numeric_limits<double>::infinity()),
+    std::invalid_argument);
+}
+
+TEST(QuinticSegment, ExtendsDurationUntilSpeedAndAccelerationStayWithinLimits)
+{
+  const TrajectoryState start{{0.5, 0.0, 0.0}, {0.4, 0.0, 0.0}, {}};
+  const TrajectoryState finish{{1.0, 0.0, 0.0}, {}, {}};
+
+  const double duration = constrained_quintic_duration(
+    start, finish, 0.5, 1.0, 1.5);
+  const QuinticSegment segment{start, finish, duration};
+
+  EXPECT_GT(duration, 0.5);
+  for (std::size_t index = 0; index <= 1000; ++index) {
+    const auto state = segment.sample(duration * static_cast<double>(index) / 1000.0);
+    const double speed = std::sqrt(
+      state.velocity[0] * state.velocity[0] +
+      state.velocity[1] * state.velocity[1] +
+      state.velocity[2] * state.velocity[2]);
+    const double acceleration = std::sqrt(
+      state.acceleration[0] * state.acceleration[0] +
+      state.acceleration[1] * state.acceleration[1] +
+      state.acceleration[2] * state.acceleration[2]);
+    EXPECT_LE(speed, 1.0 + 1e-6);
+    EXPECT_LE(acceleration, 1.5 + 1e-6);
+  }
+}
+
+TEST(QuinticSegment, RejectsLimitsBelowBoundaryConditions)
+{
+  const TrajectoryState start{{}, {0.5, 0.0, 0.0}, {2.0, 0.0, 0.0}};
+  const TrajectoryState finish{};
+
+  EXPECT_THROW(
+    constrained_quintic_duration(start, finish, 1.0, 0.4, 3.0),
+    std::invalid_argument);
+  EXPECT_THROW(
+    constrained_quintic_duration(start, finish, 1.0, 1.0, 1.5),
     std::invalid_argument);
 }
 

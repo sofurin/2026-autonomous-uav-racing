@@ -7,6 +7,67 @@
 namespace racing_planning
 {
 
+namespace
+{
+
+double vector_norm(const std::array<double, 3> & vector)
+{
+  return std::sqrt(
+    vector[0] * vector[0] + vector[1] * vector[1] + vector[2] * vector[2]);
+}
+
+}  // namespace
+
+double constrained_quintic_duration(
+  const TrajectoryState & start, const TrajectoryState & finish,
+  const double initial_duration_s, const double max_speed_m_s,
+  const double max_acceleration_m_s2)
+{
+  if (!std::isfinite(initial_duration_s) || initial_duration_s <= 0.0 ||
+    !std::isfinite(max_speed_m_s) || max_speed_m_s <= 0.0 ||
+    !std::isfinite(max_acceleration_m_s2) || max_acceleration_m_s2 <= 0.0)
+  {
+    throw std::invalid_argument("quintic trajectory limits must be finite and positive");
+  }
+  if (vector_norm(start.velocity) > max_speed_m_s ||
+    vector_norm(finish.velocity) > max_speed_m_s ||
+    vector_norm(start.acceleration) > max_acceleration_m_s2 ||
+    vector_norm(finish.acceleration) > max_acceleration_m_s2)
+  {
+    throw std::invalid_argument("quintic boundary state exceeds trajectory limits");
+  }
+
+  constexpr std::size_t sample_count = 1000U;
+  constexpr std::size_t maximum_iterations = 64U;
+  double duration_s = initial_duration_s;
+  for (std::size_t iteration = 0; iteration < maximum_iterations; ++iteration) {
+    const QuinticSegment segment{start, finish, duration_s};
+    double peak_speed = 0.0;
+    double peak_acceleration = 0.0;
+    for (std::size_t index = 0; index <= sample_count; ++index) {
+      const auto state = segment.sample(
+        duration_s * static_cast<double>(index) / static_cast<double>(sample_count));
+      peak_speed = std::max(peak_speed, vector_norm(state.velocity));
+      peak_acceleration = std::max(
+        peak_acceleration, vector_norm(state.acceleration));
+    }
+    if (peak_speed <= max_speed_m_s &&
+      peak_acceleration <= max_acceleration_m_s2)
+    {
+      return duration_s;
+    }
+
+    const double speed_scale = peak_speed / max_speed_m_s;
+    const double acceleration_scale = std::sqrt(
+      peak_acceleration / max_acceleration_m_s2);
+    duration_s *= 1.02 * std::max({1.05, speed_scale, acceleration_scale});
+    if (!std::isfinite(duration_s) || duration_s > 60.0) {
+      break;
+    }
+  }
+  throw std::runtime_error("could not satisfy quintic trajectory limits");
+}
+
 QuinticSegment::QuinticSegment(
   const TrajectoryState & start, const TrajectoryState & finish,
   const double duration_s)
