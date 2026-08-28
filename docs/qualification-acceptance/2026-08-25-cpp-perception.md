@@ -47,10 +47,26 @@ outputs; C++ shortens the worst interval between valid observations by about
 latency is below 120 ms. This satisfies the migration performance and
 no-regression gates without changing geometry thresholds.
 
-The nodes currently report cumulative mean processing latency rather than a
-per-frame histogram, so a processing-latency P95 is not claimed here. The
-recorded output stream provides the directly mission-relevant worst valid
-observation interval instead.
+## Recovered flight-segment acceptance
+
+The partial-frame detector and subsequent performance work were replayed on
+the same 80-second window (165 seconds from the beginning) of the recovered
+2026-08-28 multi-gate flight bag. Playback was at recorded speed on the NUC;
+only depth decompression, the C++ detector, and an output recorder ran. No
+flight-control, Offboard, XRCE, or hardware process was started.
+
+| Revision | Output rate | Valid poses | Guidance-valid | Rectangle / circle | P50 / P95 processing | Maximum pose gap |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `103dc0f`, partial frame baseline | 11.31 Hz | 582 | 303 | 570 / 12 | 66.4 / 176.4 ms | 1.266 s |
+| `54edb7b`, optimized | 16.32 Hz | 695 | 491 | 684 / 11 | 44.2 / 131.2 ms | 0.963 s |
+
+Stage timing before the shared lookahead change attributed the 71.7 ms mean
+to point-cloud conversion (1.1 ms), clustering (33.8 ms), square geometry
+(18.6 ms), ring geometry (2.2 ms), and other work (16.0 ms). The tail cost was
+not the circle fit; it was a second full-frame point-cloud and clustering pass
+on lookahead frames. Sharing one full-frame pass for both shapes reduced mean
+clustering cost to 21.6 ms while preserving the locked square ROI on ordinary
+frames. Geometry and mission safety thresholds were not relaxed.
 
 ## Contract and regression verification
 
@@ -61,9 +77,11 @@ observation interval instead.
 - Expected-shape and target-epoch changes reset the tracker and target lock.
 - The launch file exposes `perception_backend:=python|cpp`; C++ is the default
   and Python remains an explicit rollback.
-- The C++ launch rate is 15 Hz while the shared geometry configuration remains
+- The C++ launch rate is 30 Hz while the shared geometry configuration remains
   unchanged.
 - ROS regression: 250 tests, 0 errors, 0 failures, 0 skipped.
+- Current five-package regression: 213 tests, 0 errors, 0 failures, 0 skipped
+  (`racing_planning`, both perception backends, PX4 control, and bringup).
 
 ## Remaining qualification boundary
 
