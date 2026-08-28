@@ -68,6 +68,22 @@ on lookahead frames. Sharing one full-frame pass for both shapes reduced mean
 clustering cost to 21.6 ms while preserving the locked square ROI on ordinary
 frames. Geometry and mission safety thresholds were not relaxed.
 
+## Live no-arm camera smoke test
+
+On 2026-08-28 the NUC ran only the D435 driver and C++ detector in an isolated
+ROS domain. PX4, XRCE, Offboard, OpenVINS, the IMU bridge, point-cloud output,
+and the mission controller were not started. The D435 published 848 x 480
+depth frames at 29.98 Hz; the detector published at 24.42 Hz with 40.0 ms P50,
+43.0 ms P95, and 44.5 ms maximum processing latency. Neither process logged an
+error. Stage means were 0.6 ms for point-cloud conversion, 8.7 ms for
+clustering, 12.8 ms for square geometry, 1.3 ms for ring geometry, and 16.7 ms
+for decode and other work.
+
+The uncontrolled camera scene produced candidates in 376 of 700 processed
+frames. That confirms live topic and detector operation only; it is not an
+accuracy measurement because the scene was not annotated and the presence of
+a competition gate was not controlled.
+
 ## Contract and regression verification
 
 - Both square and circle channels remain active when the expected shape is
