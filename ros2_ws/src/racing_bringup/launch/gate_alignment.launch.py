@@ -376,6 +376,10 @@ def generate_launch_description():
                     "initial_alignment_guidance_dropout_grace_s": "1.5",
                     "post_approach_guidance_dropout_grace_s": "1.0",
                     "alignment_centered_dropout_grace_s": "0.2",
+                    "alignment_evidence_window_s": "1.0",
+                    "alignment_evidence_min_observations": "5",
+                    "alignment_evidence_max_horizontal_error_m": "0.30",
+                    "alignment_evidence_max_vertical_error_m": "0.12",
                     # Flight 010808 saw the second circle continuously but its
                     # center required about 0.21 m climb from a 1.55 m hold.
                     # Keep the course below 1.9 m while allowing that correction.

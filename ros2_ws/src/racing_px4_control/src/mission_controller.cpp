@@ -324,6 +324,8 @@ bool MissionController::start(const double now_s)
   home_captured_ = false;
   alignment_centered_ = false;
   alignment_centered_dropout_active_ = false;
+  alignment_evidence_last_observation_s_ = -1.0;
+  alignment_evidence_observation_times_s_.clear();
   post_approach_alignment_ = false;
   completed_gate_count_ = 0;
   active_gate_lock_valid_ = false;
@@ -493,6 +495,8 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
           alignment_target_updated_s_ = now_s;
           alignment_centered_ = false;
           alignment_centered_dropout_active_ = false;
+          alignment_evidence_last_observation_s_ = -1.0;
+          alignment_evidence_observation_times_s_.clear();
           transition(MissionState::GateAlign, now_s);
         } else {
           transition(MissionState::Forward, now_s);
@@ -552,8 +556,63 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
             alignment_target_z_, desired_target_z,
             vertical_target_speed * alignment_target_dt_s) : desired_target_z;
 
-        const bool centered_for_phase = telemetry.gate_centered &&
+        bool centered_for_phase = telemetry.gate_centered &&
           (!config_.enable_gate_crossing || gate_cross_is_ready(telemetry));
+        const bool evidence_mode = config_.enable_gate_crossing &&
+          config_.alignment_evidence_window_s > 0.0 &&
+          config_.alignment_evidence_min_observations > 0U;
+        if (evidence_mode) {
+          const double evidence_window_s =
+            std::max(0.0, config_.alignment_evidence_window_s);
+          while (!alignment_evidence_observation_times_s_.empty() &&
+            now_s - alignment_evidence_observation_times_s_.front() > evidence_window_s)
+          {
+            alignment_evidence_observation_times_s_.pop_front();
+          }
+
+          const double horizontal_speed = std::hypot(telemetry.vx, telemetry.vy);
+          const bool finite_evidence = std::isfinite(horizontal_speed) &&
+            std::isfinite(telemetry.vz) &&
+            std::isfinite(telemetry.gate_horizontal_error_m) &&
+            std::isfinite(telemetry.gate_vertical_error_m);
+          const bool within_evidence_error = finite_evidence &&
+            std::abs(telemetry.gate_horizontal_error_m) <=
+            std::max(0.0, config_.alignment_evidence_max_horizontal_error_m) &&
+            std::abs(telemetry.gate_vertical_error_m) <=
+            std::max(0.0, config_.alignment_evidence_max_vertical_error_m);
+          const bool clearly_unsafe_error = !finite_evidence ||
+            std::abs(telemetry.gate_horizontal_error_m) >
+            2.0 * std::max(0.0, config_.alignment_evidence_max_horizontal_error_m) ||
+            std::abs(telemetry.gate_vertical_error_m) >
+            2.0 * std::max(0.0, config_.alignment_evidence_max_vertical_error_m);
+          const bool settled_for_crossing = finite_evidence &&
+            horizontal_speed <=
+            std::max(0.0, config_.gate_cross_max_horizontal_speed_m_s) &&
+            std::abs(telemetry.vz) <=
+            std::max(0.0, config_.gate_cross_max_vertical_speed_m_s);
+
+          if (clearly_unsafe_error || !settled_for_crossing) {
+            alignment_evidence_observation_times_s_.clear();
+          } else if (telemetry.gate_centered && within_evidence_error) {
+            const double observation_s = now_s - telemetry.gate_guidance_age_s;
+            if (std::isfinite(observation_s) &&
+              now_s - observation_s <= evidence_window_s &&
+              observation_s > alignment_evidence_last_observation_s_ + 1e-4)
+            {
+              alignment_evidence_observation_times_s_.push_back(observation_s);
+              alignment_evidence_last_observation_s_ = observation_s;
+            }
+          }
+
+          if (telemetry.gate_centered && within_evidence_error && settled_for_crossing &&
+            alignment_evidence_observation_times_s_.size() >=
+            config_.alignment_evidence_min_observations)
+          {
+            centered_for_phase = true;
+            alignment_centered_ = true;
+            alignment_centered_since_s_ = now_s - std::max(0.0, config_.alignment_hold_s);
+          }
+        }
         if (centered_for_phase) {
           if (alignment_centered_dropout_active_) {
             const double centered_dropout_duration_s =
@@ -716,6 +775,7 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
         if (dropout_expired) {
           alignment_centered_ = false;
           alignment_centered_dropout_active_ = false;
+          alignment_evidence_observation_times_s_.clear();
         }
         const double reacquire_timeout_s =
           std::max(0.0, config_.gate_alignment_reacquire_timeout_s);
@@ -1791,6 +1851,8 @@ void MissionController::begin_gate_alignment(
   alignment_target_updated_s_ = now_s;
   alignment_centered_ = false;
   alignment_centered_dropout_active_ = false;
+  alignment_evidence_last_observation_s_ = -1.0;
+  alignment_evidence_observation_times_s_.clear();
   post_approach_alignment_ = post_approach;
   transition(MissionState::GateAlign, now_s);
 }
@@ -1834,6 +1896,8 @@ void MissionController::begin_gate_reacquisition(
   gate_acquire_started_ = false;
   preserve_gate_lock_during_acquisition_ = true;
   alignment_centered_ = false;
+  alignment_evidence_last_observation_s_ = -1.0;
+  alignment_evidence_observation_times_s_.clear();
   alignment_centered_dropout_active_ = false;
   transition(MissionState::GateSearchHold, now_s);
 }

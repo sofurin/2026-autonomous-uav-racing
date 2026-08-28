@@ -72,6 +72,14 @@ offboard_mission:
     # Ignore one 10 Hz centered-boundary flicker only while the measured
     # alignment error and vehicle speed remain inside crossing limits.
     alignment_centered_dropout_grace_s: 0.2
+    # Detector truth flickers at frame rate near the centered boundary. Accept
+    # five distinct, low-speed centered observations in a rolling one-second
+    # window. Only in-window samples count; clearly unsafe (>2x) errors or
+    # excess speed clear accumulated evidence.
+    alignment_evidence_window_s: 1.0
+    alignment_evidence_min_observations: 5
+    alignment_evidence_max_horizontal_error_m: 0.30
+    alignment_evidence_max_vertical_error_m: 0.12
     # The last flight measured the gate plane at 1.51-1.61 m. Continue 0.50 m
     # beyond that plane, with a hard cap on the commanded crossing distance.
     gate_cross_clearance_m: 0.50

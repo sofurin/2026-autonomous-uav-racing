@@ -171,6 +171,10 @@ class GateAlignmentLaunchContractTest(unittest.TestCase):
         self.assertIn(
             '"alignment_centered_dropout_grace_s": "0.2"', source
         )
+        self.assertIn('"alignment_evidence_window_s": "1.0"', source)
+        self.assertIn(
+            '"alignment_evidence_min_observations": "5"', source
+        )
         self.assertIn(
             'DeclareLaunchArgument("gate_count", default_value="1")', source
         )
@@ -328,6 +332,16 @@ class GateAlignmentLaunchContractTest(unittest.TestCase):
             '                "alignment_centered_dropout_grace_s", default_value="0.2"',
             source,
         )
+        self.assertIn(
+            'DeclareLaunchArgument(\n'
+            '                "alignment_evidence_window_s", default_value="0.0"',
+            source,
+        )
+        self.assertIn(
+            'DeclareLaunchArgument(\n'
+            '                "alignment_evidence_min_observations", default_value="0"',
+            source,
+        )
         self.assertRegex(
             source,
             r'"alignment_centered_dropout_grace_s":\s+'
@@ -380,6 +394,14 @@ class GateAlignmentLaunchContractTest(unittest.TestCase):
         ).read_text(encoding="utf-8")
         self.assertIn(
             '"alignment_centered_dropout_grace_s": LaunchConfiguration(',
+            controller_launch,
+        )
+        self.assertIn(
+            '"alignment_evidence_window_s": LaunchConfiguration(',
+            controller_launch,
+        )
+        self.assertIn(
+            '"alignment_evidence_min_observations": LaunchConfiguration(',
             controller_launch,
         )
         self.assertIn(

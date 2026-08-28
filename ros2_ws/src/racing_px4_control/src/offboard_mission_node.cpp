@@ -111,6 +111,19 @@ public:
       "post_approach_guidance_dropout_grace_s", 0.5);
     config.alignment_centered_dropout_grace_s = declare_parameter(
       "alignment_centered_dropout_grace_s", 0.2);
+    config.alignment_evidence_window_s = declare_parameter(
+      "alignment_evidence_window_s", 0.0);
+    const auto alignment_evidence_min_observations = declare_parameter<int64_t>(
+      "alignment_evidence_min_observations", 0);
+    if (alignment_evidence_min_observations < 0) {
+      throw std::invalid_argument("alignment_evidence_min_observations cannot be negative");
+    }
+    config.alignment_evidence_min_observations =
+      static_cast<std::size_t>(alignment_evidence_min_observations);
+    config.alignment_evidence_max_horizontal_error_m = declare_parameter(
+      "alignment_evidence_max_horizontal_error_m", 0.30);
+    config.alignment_evidence_max_vertical_error_m = declare_parameter(
+      "alignment_evidence_max_vertical_error_m", 0.12);
     config.alignment_gain = declare_parameter("alignment_gain", 0.7);
     config.gate_approach_standoff_m = declare_parameter(
       "gate_approach_standoff_m", 1.0);

@@ -3,6 +3,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <optional>
 #include <string>
 #include <vector>
@@ -182,6 +183,10 @@ struct MissionConfig
   double max_alignment_vertical_target_speed_m_s{0.0};
   double alignment_hold_s{2.0};
   double alignment_centered_dropout_grace_s{0.2};
+  double alignment_evidence_window_s{0.0};
+  std::size_t alignment_evidence_min_observations{0U};
+  double alignment_evidence_max_horizontal_error_m{0.30};
+  double alignment_evidence_max_vertical_error_m{0.12};
   double planned_descent_rate_m_s{0.15};
   double land_handoff_height_m{0.10};
   bool use_landing_target{false};
@@ -378,6 +383,8 @@ private:
   bool post_approach_alignment_{false};
   double alignment_centered_since_s_{0.0};
   double alignment_centered_dropout_since_s_{0.0};
+  double alignment_evidence_last_observation_s_{-1.0};
+  std::deque<double> alignment_evidence_observation_times_s_{};
   double last_gate_vertical_error_m_{0.0};
   std::size_t completed_gate_count_{0};
   double inter_gate_ready_s_{0.0};

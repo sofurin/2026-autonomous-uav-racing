@@ -126,6 +126,18 @@ def generate_launch_description():
     alignment_centered_dropout_grace_s = LaunchConfiguration(
         "alignment_centered_dropout_grace_s"
     )
+    alignment_evidence_window_s = LaunchConfiguration(
+        "alignment_evidence_window_s"
+    )
+    alignment_evidence_min_observations = LaunchConfiguration(
+        "alignment_evidence_min_observations"
+    )
+    alignment_evidence_max_horizontal_error_m = LaunchConfiguration(
+        "alignment_evidence_max_horizontal_error_m"
+    )
+    alignment_evidence_max_vertical_error_m = LaunchConfiguration(
+        "alignment_evidence_max_vertical_error_m"
+    )
     max_altitude_m = LaunchConfiguration("max_altitude_m")
     max_horizontal_distance_m = LaunchConfiguration(
         "max_horizontal_distance_m"
@@ -258,6 +270,16 @@ def generate_launch_description():
             "alignment_centered_dropout_grace_s": (
                 alignment_centered_dropout_grace_s
             ),
+            "alignment_evidence_window_s": alignment_evidence_window_s,
+            "alignment_evidence_min_observations": (
+                alignment_evidence_min_observations
+            ),
+            "alignment_evidence_max_horizontal_error_m": (
+                alignment_evidence_max_horizontal_error_m
+            ),
+            "alignment_evidence_max_vertical_error_m": (
+                alignment_evidence_max_vertical_error_m
+            ),
             "max_altitude_m": max_altitude_m,
             "max_horizontal_distance_m": max_horizontal_distance_m,
             "arena_polygon_forward_right_m": arena_polygon_forward_right_m,
@@ -384,6 +406,18 @@ def generate_launch_description():
             ),
             DeclareLaunchArgument(
                 "alignment_centered_dropout_grace_s", default_value="0.2"
+            ),
+            DeclareLaunchArgument(
+                "alignment_evidence_window_s", default_value="0.0"
+            ),
+            DeclareLaunchArgument(
+                "alignment_evidence_min_observations", default_value="0"
+            ),
+            DeclareLaunchArgument(
+                "alignment_evidence_max_horizontal_error_m", default_value="0.30"
+            ),
+            DeclareLaunchArgument(
+                "alignment_evidence_max_vertical_error_m", default_value="0.12"
             ),
             DeclareLaunchArgument("max_altitude_m", default_value="2.0"),
             DeclareLaunchArgument(

@@ -74,6 +74,18 @@ def generate_launch_description():
             DeclareLaunchArgument(
                 "alignment_centered_dropout_grace_s", default_value="0.2"
             ),
+            DeclareLaunchArgument(
+                "alignment_evidence_window_s", default_value="0.0"
+            ),
+            DeclareLaunchArgument(
+                "alignment_evidence_min_observations", default_value="0"
+            ),
+            DeclareLaunchArgument(
+                "alignment_evidence_max_horizontal_error_m", default_value="0.30"
+            ),
+            DeclareLaunchArgument(
+                "alignment_evidence_max_vertical_error_m", default_value="0.12"
+            ),
             DeclareLaunchArgument("planned_descent_rate_m_s", default_value="0.15"),
             DeclareLaunchArgument("land_handoff_height_m", default_value="0.10"),
             DeclareLaunchArgument("max_altitude_m", default_value="2.0"),
@@ -202,6 +214,18 @@ def generate_launch_description():
                         ),
                         "alignment_centered_dropout_grace_s": LaunchConfiguration(
                             "alignment_centered_dropout_grace_s"
+                        ),
+                        "alignment_evidence_window_s": LaunchConfiguration(
+                            "alignment_evidence_window_s"
+                        ),
+                        "alignment_evidence_min_observations": LaunchConfiguration(
+                            "alignment_evidence_min_observations"
+                        ),
+                        "alignment_evidence_max_horizontal_error_m": LaunchConfiguration(
+                            "alignment_evidence_max_horizontal_error_m"
+                        ),
+                        "alignment_evidence_max_vertical_error_m": LaunchConfiguration(
+                            "alignment_evidence_max_vertical_error_m"
                         ),
                         "planned_descent_rate_m_s": LaunchConfiguration(
                             "planned_descent_rate_m_s"

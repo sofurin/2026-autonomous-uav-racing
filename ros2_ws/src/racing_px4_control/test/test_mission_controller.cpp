@@ -1382,6 +1382,152 @@ TEST(MissionController, GateAlignmentResetsHoldWhenCenteredDropoutExpires)
   EXPECT_EQ(mission.state(), MissionState::GateAlign);
 }
 
+TEST(MissionController, GateAlignmentAcceptsFiveSafeCenteredSamplesInOneSecond)
+{
+  MissionConfig config{};
+  config.allow_mission_start = true;
+  config.allow_arming_command = true;
+  config.warmup_duration_s = 0.0;
+  config.hover_duration_s = 0.0;
+  config.enable_gate_alignment = true;
+  config.enable_gate_crossing = true;
+  config.preflight_stable_s = 0.0;
+  config.alignment_hold_s = 1.5;
+  config.alignment_evidence_window_s = 1.0;
+  config.alignment_evidence_min_observations = 5U;
+  MissionController mission{config};
+  auto telemetry = valid_telemetry();
+
+  advance_gate_alignment_to_align(mission, telemetry);
+  telemetry.gate_guidance_valid = true;
+  telemetry.gate_guidance_age_s = 0.0;
+  telemetry.gate_forward_distance_m = 1.0;
+  telemetry.gate_horizontal_error_m = 0.18;
+  telemetry.gate_vertical_error_m = 0.09;
+
+  for (int sample = 0; sample < 9; ++sample) {
+    telemetry.gate_centered = sample % 2 == 0;
+    mission.update(0.6 + 0.1 * sample, telemetry);
+  }
+
+  EXPECT_EQ(mission.state(), MissionState::GateCross);
+}
+
+TEST(MissionController, GateAlignmentEvidenceResetsForClearlyUnsafeError)
+{
+  MissionConfig config{};
+  config.allow_mission_start = true;
+  config.allow_arming_command = true;
+  config.warmup_duration_s = 0.0;
+  config.hover_duration_s = 0.0;
+  config.enable_gate_alignment = true;
+  config.enable_gate_crossing = true;
+  config.preflight_stable_s = 0.0;
+  config.alignment_evidence_window_s = 1.0;
+  config.alignment_evidence_min_observations = 5U;
+  MissionController mission{config};
+  auto telemetry = valid_telemetry();
+
+  advance_gate_alignment_to_align(mission, telemetry);
+  telemetry.gate_guidance_valid = true;
+  telemetry.gate_guidance_age_s = 0.0;
+  telemetry.gate_forward_distance_m = 1.0;
+  telemetry.gate_horizontal_error_m = 0.18;
+  telemetry.gate_vertical_error_m = 0.09;
+  telemetry.gate_centered = true;
+  mission.update(0.6, telemetry);
+  mission.update(0.7, telemetry);
+  mission.update(0.8, telemetry);
+  mission.update(0.9, telemetry);
+
+  telemetry.gate_centered = false;
+  telemetry.gate_horizontal_error_m = 0.61;
+  mission.update(1.0, telemetry);
+
+  telemetry.gate_centered = true;
+  telemetry.gate_horizontal_error_m = 0.18;
+  mission.update(1.1, telemetry);
+
+  EXPECT_EQ(mission.state(), MissionState::GateAlign);
+}
+
+TEST(MissionController, GateAlignmentEvidenceResetsForUnsafeSpeed)
+{
+  MissionConfig config{};
+  config.allow_mission_start = true;
+  config.allow_arming_command = true;
+  config.warmup_duration_s = 0.0;
+  config.hover_duration_s = 0.0;
+  config.enable_gate_alignment = true;
+  config.enable_gate_crossing = true;
+  config.preflight_stable_s = 0.0;
+  config.alignment_evidence_window_s = 1.0;
+  config.alignment_evidence_min_observations = 5U;
+  MissionController mission{config};
+  auto telemetry = valid_telemetry();
+
+  advance_gate_alignment_to_align(mission, telemetry);
+  telemetry.gate_guidance_valid = true;
+  telemetry.gate_guidance_age_s = 0.0;
+  telemetry.gate_forward_distance_m = 1.0;
+  telemetry.gate_horizontal_error_m = 0.18;
+  telemetry.gate_vertical_error_m = 0.09;
+  telemetry.gate_centered = true;
+  mission.update(0.6, telemetry);
+  mission.update(0.7, telemetry);
+  mission.update(0.8, telemetry);
+  mission.update(0.9, telemetry);
+
+  telemetry.vx = 0.20;
+  mission.update(1.0, telemetry);
+
+  telemetry.vx = 0.0;
+  mission.update(1.1, telemetry);
+
+  EXPECT_EQ(mission.state(), MissionState::GateAlign);
+}
+
+TEST(MissionController, GateAlignmentEvidenceResetsAfterLongGuidanceLoss)
+{
+  MissionConfig config{};
+  config.allow_mission_start = true;
+  config.allow_arming_command = true;
+  config.warmup_duration_s = 0.0;
+  config.hover_duration_s = 0.0;
+  config.enable_gate_alignment = true;
+  config.enable_gate_crossing = true;
+  config.preflight_stable_s = 0.0;
+  config.initial_alignment_guidance_dropout_grace_s = 0.5;
+  config.alignment_evidence_window_s = 2.0;
+  config.alignment_evidence_min_observations = 5U;
+  MissionController mission{config};
+  auto telemetry = valid_telemetry();
+
+  advance_gate_alignment_to_align(mission, telemetry);
+  telemetry.gate_guidance_valid = true;
+  telemetry.gate_guidance_age_s = 0.0;
+  telemetry.gate_forward_distance_m = 1.0;
+  telemetry.gate_horizontal_error_m = 0.18;
+  telemetry.gate_vertical_error_m = 0.09;
+  telemetry.gate_centered = true;
+  mission.update(0.6, telemetry);
+  mission.update(0.7, telemetry);
+  mission.update(0.8, telemetry);
+  mission.update(0.9, telemetry);
+
+  telemetry.gate_guidance_valid = false;
+  telemetry.gate_guidance_age_s = 0.6;
+  telemetry.gate_centered = false;
+  mission.update(1.0, telemetry);
+
+  telemetry.gate_guidance_valid = true;
+  telemetry.gate_guidance_age_s = 0.0;
+  telemetry.gate_centered = true;
+  mission.update(1.1, telemetry);
+
+  EXPECT_EQ(mission.state(), MissionState::GateAlign);
+}
+
 TEST(MissionController, InitialCrossingAlignmentToleratesConfiguredDetectionGaps)
 {
   MissionConfig config{};
