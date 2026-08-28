@@ -167,6 +167,62 @@ TEST(ObsDetector, LostTrackReleasesTargetLockForReacquisition) {
   EXPECT_EQ(*lock.select_index(replacement), 0);
 }
 
+TEST(ObsDetector, InitialSelectionScoresConfidenceAndCameraBearing) {
+  ObsTargetLock lock{TargetLockConfig{0.35, 0.75, 0.35}};
+
+  Obstacle near_clutter;
+  near_clutter.kind = ObstacleKind::SquareFrame;
+  near_clutter.center = Eigen::Vector3d(0.75, 0.45, 1.0);
+  near_clutter.quality = 0.35;
+
+  Obstacle stable_gate;
+  stable_gate.kind = ObstacleKind::SquareFrame;
+  stable_gate.center = Eigen::Vector3d(0.10, 0.05, 1.5);
+  stable_gate.quality = 0.75;
+
+  const auto selected =
+      lock.select_index(std::vector<Obstacle>{near_clutter, stable_gate});
+  ASSERT_TRUE(selected.has_value());
+  EXPECT_EQ(*selected, 1);
+}
+
+TEST(ObsDetector, PendingTargetIdentityRejectsAnUnrelatedNearestCandidate) {
+  ObsTargetLock lock{TargetLockConfig{0.35, 0.75, 0.35}};
+
+  Obstacle candidate;
+  candidate.kind = ObstacleKind::SquareFrame;
+  candidate.center = Eigen::Vector3d(0.0, 0.0, 1.5);
+  candidate.quality = 0.70;
+  lock.observe(candidate, false);
+  ASSERT_FALSE(lock.locked());
+
+  Obstacle unrelated = candidate;
+  unrelated.center = Eigen::Vector3d(1.0, -0.8, 1.1);
+  unrelated.quality = 0.90;
+
+  EXPECT_FALSE(
+      lock.select_index(std::vector<Obstacle>{unrelated}).has_value());
+}
+
+TEST(ObsDetector, ConfirmedTrackRejectsTeleportUntilTimeout) {
+  ObsCenterTracker tracker{TrackerConfig{0.35, 0.45, 2, 0.5}};
+  const Eigen::Vector3d target(0.0, 0.0, 1.5);
+  EXPECT_FALSE(tracker.update(target, 0.0).confirmed);
+  ASSERT_TRUE(tracker.update(target, 0.1).confirmed);
+
+  const auto rejected =
+      tracker.update(Eigen::Vector3d(0.34, 0.70, 1.80), 0.2);
+  EXPECT_TRUE(rejected.confirmed);
+  EXPECT_NEAR(rejected.center.x(), target.x(), 1e-9);
+  EXPECT_NEAR(rejected.center.y(), target.y(), 1e-9);
+  EXPECT_NEAR(rejected.center.z(), target.z(), 1e-9);
+
+  const auto reacquired =
+      tracker.update(Eigen::Vector3d(0.34, 0.70, 1.80), 0.7);
+  EXPECT_FALSE(reacquired.confirmed);
+  EXPECT_EQ(reacquired.confirmations, 1);
+}
+
 TEST(ObsDetector, LockedTargetKindCannotBeStolenByAnAliasedShape) {
   ObsTargetLock lock{TargetLockConfig{0.35, 0.75, 0.35}};
 

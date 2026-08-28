@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cmath>
 #include <iterator>
+#include <limits>
 #include <optional>
 #include <stdexcept>
 #include <vector>
@@ -44,6 +45,13 @@ public:
         last_obs_s_ && (stamp_s - *last_obs_s_ > cfg_.timeout_s);
     const bool jumped =
         center_ && ((center - *center_).norm() > cfg_.max_center_jump_m);
+
+    const bool was_confirmed = confirmations_ >= cfg_.min_confirmations;
+    if (jumped && was_confirmed && !expired) {
+      // A confirmed gate cannot teleport to another contour.  Keep the last
+      // accepted estimate until its normal timeout permits reacquisition.
+      return state();
+    }
 
     if (!center_ || expired || jumped) {
       center_ = center;
@@ -159,13 +167,20 @@ public:
     if (obstacles.empty())
       return std::nullopt;
     if (!ref_center_) {
-      const auto candidate = std::find_if(
-          obstacles.begin(), obstacles.end(), [this](const Obstacle &obstacle) {
-            return !locked_kind_ || obstacle.kind == *locked_kind_;
-          });
-      if (candidate == obstacles.end())
+      std::optional<int> best_index;
+      double best_score = -std::numeric_limits<double>::infinity();
+      for (int i = 0; i < static_cast<int>(obstacles.size()); ++i) {
+        if (locked_kind_ && obstacles[i].kind != *locked_kind_)
+          continue;
+        const double score = initial_candidate_score(obstacles[i]);
+        if (!best_index || score > best_score) {
+          best_index = i;
+          best_score = score;
+        }
+      }
+      if (!best_index)
         return std::nullopt;
-      return static_cast<int>(std::distance(obstacles.begin(), candidate));
+      return best_index;
     }
 
     const Eigen::Vector3d &ref = *ref_center_;
@@ -196,7 +211,10 @@ public:
                               })
           ->index;
     }
-    return locked_ ? std::optional<int>{} : 0;
+    // The reference represents a pending identity even before confirmation.
+    // Do not jump to an unrelated nearest contour; miss() will release this
+    // reference after the configured timeout if the candidate does not return.
+    return std::nullopt;
   }
 
   void observe(const Eigen::Vector3d &center, bool confirmed) {
@@ -214,6 +232,19 @@ public:
   }
 
 private:
+  static double initial_candidate_score(const Obstacle &obstacle) {
+    // Detector quality remains the primary signal.  A bounded bearing penalty
+    // breaks near-equal ties in favour of gates closer to the camera axis,
+    // without making the nearest depth candidate win by construction.
+    constexpr double kBearingPenalty = 0.20;
+    constexpr double kHalfPi = 1.5707963267948966;
+    const double lateral = std::hypot(obstacle.center.x(), obstacle.center.y());
+    const double forward = std::max(0.0, obstacle.center.z());
+    const double normalized_bearing =
+        std::clamp(std::atan2(lateral, forward) / kHalfPi, 0.0, 1.0);
+    return obstacle.quality - kBearingPenalty * normalized_bearing;
+  }
+
   TargetLockConfig cfg_;
   std::optional<Eigen::Vector3d> ref_center_;
   std::optional<ObstacleKind> locked_kind_;

@@ -587,7 +587,9 @@ private:
     }
 
     auto track = tracker_.update(est.center, stamp_s);
-    target_lock_.observe(est, track.confirmed);
+    Obstacle tracked_estimate = est;
+    tracked_estimate.center = track.center;
+    target_lock_.observe(tracked_estimate, track.confirmed);
 
     if (!track.confirmed) {
       centered_pub_->publish(centered);
