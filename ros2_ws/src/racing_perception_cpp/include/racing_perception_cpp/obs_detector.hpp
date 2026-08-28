@@ -28,6 +28,13 @@ struct DetectorTiming {
   size_t cluster_count = 0;
 };
 
+inline bool use_shared_full_frame_lookahead(
+    bool target_locked, std::optional<ObstacleKind> locked_kind,
+    bool circle_detection_enabled, bool run_lookahead) {
+  return target_locked && locked_kind == ObstacleKind::SquareFrame &&
+         circle_detection_enabled && run_lookahead;
+}
+
 // ----------------------------------------------------------------
 // frame_matches_prior — check estimate against camera-facing / course priors
 // ----------------------------------------------------------------

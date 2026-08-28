@@ -121,6 +121,17 @@ TEST(ObsDetector, ReportsPipelineStageTimingAndWorkload) {
   EXPECT_DOUBLE_EQ(timing.ring_ms, 0.0);
 }
 
+TEST(ObsDetector, SquareLookaheadSharesOneFullFrameDetectionPass) {
+  EXPECT_TRUE(use_shared_full_frame_lookahead(
+      true, ObstacleKind::SquareFrame, true, true));
+  EXPECT_FALSE(use_shared_full_frame_lookahead(
+      true, ObstacleKind::SquareFrame, true, false));
+  EXPECT_FALSE(use_shared_full_frame_lookahead(
+      true, ObstacleKind::CircularRing, true, true));
+  EXPECT_FALSE(use_shared_full_frame_lookahead(
+      false, std::nullopt, true, true));
+}
+
 TEST(ObsDetector, GuidanceUsesAirframeClearance) {
   const PassageEnvelope passage{1.20, 0.70, 0.40, 0.30, 0.05};
   EXPECT_NEAR(passage.safe_half_width_m(), 0.35, 1e-9);

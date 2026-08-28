@@ -316,7 +316,6 @@ private:
       }
 
       detections_.clear();
-      rings_.clear();
       const bool run_lookahead =
           processed_frames_ % static_cast<size_t>(lookahead_detection_divisor_) ==
           0;
@@ -332,14 +331,18 @@ private:
                                              {ObstacleKind::SquareFrame},
                                              &frame_timing);
       } else if (square_locked) {
-        detections_ = detect_obstacles(proc_depth, proc_intrinsics, proc_cfg,
-                                       {ObstacleKind::SquareFrame},
-                                       &frame_timing);
-        if (enable_circle_detection_ && run_lookahead) {
-          rings_ = detect_obstacles(depth_image_, *intrinsics_, detector_cfg_,
-                                    {ObstacleKind::CircularRing},
-                                    &frame_timing);
-        }
+        detections_ = use_shared_full_frame_lookahead(
+                          target_locked, target_lock_.locked_kind(),
+                          enable_circle_detection_, run_lookahead)
+                          ? detect_obstacles(
+                                depth_image_, *intrinsics_, detector_cfg_,
+                                {ObstacleKind::SquareFrame,
+                                 ObstacleKind::CircularRing},
+                                &frame_timing)
+                          : detect_obstacles(proc_depth, proc_intrinsics,
+                                             proc_cfg,
+                                             {ObstacleKind::SquareFrame},
+                                             &frame_timing);
       } else if (enable_circle_detection_) {
         detections_ = run_lookahead
                           ? detect_obstacles(
@@ -353,7 +356,6 @@ private:
                                              &frame_timing);
       }
       obstacles_ = detections_;
-      obstacles_.insert(obstacles_.end(), rings_.begin(), rings_.end());
       obstacles_.erase(std::remove_if(obstacles_.begin(), obstacles_.end(),
                                       [this](const Obstacle &obstacle) {
                                         return !gate_matches_expected_shape(
@@ -661,7 +663,6 @@ private:
   std::vector<double> processing_samples_ms_;
   Eigen::Matrix<uint16_t, Eigen::Dynamic, Eigen::Dynamic> depth_image_;
   std::vector<Obstacle> detections_;
-  std::vector<Obstacle> rings_;
   std::vector<Obstacle> obstacles_;
 
   // --- ROS handles -----------------------------------------------------
