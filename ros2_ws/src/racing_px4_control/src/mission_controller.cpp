@@ -223,11 +223,13 @@ MissionController::MissionController(MissionConfig config)
   if (!std::isfinite(config_.gate_search_vertical_min_altitude_m) ||
     !std::isfinite(config_.gate_search_vertical_rate_m_s) ||
     !std::isfinite(config_.gate_acquire_hold_s) ||
+    !std::isfinite(config_.gate_acquire_dropout_grace_s) ||
     !std::isfinite(config_.gate_alignment_reacquire_timeout_s) ||
     !std::isfinite(config_.gate_reacquire_vertical_half_span_m) ||
     config_.gate_search_vertical_min_altitude_m < 0.0 ||
     config_.gate_search_vertical_rate_m_s < 0.0 ||
     config_.gate_acquire_hold_s < 0.0 ||
+    config_.gate_acquire_dropout_grace_s < 0.0 ||
     config_.gate_alignment_reacquire_timeout_s < 0.0 ||
     config_.gate_reacquire_vertical_half_span_m < 0.0 ||
     config_.gate_search_vertical_min_altitude_m > config_.max_altitude_m)
@@ -1635,7 +1637,17 @@ bool MissionController::gate_guidance_is_fresh(
 bool MissionController::gate_acquisition_confirmed(
   const Telemetry & telemetry, const double now_s)
 {
-  if (!gate_guidance_is_fresh(telemetry, now_s)) {
+  const bool guidance_is_fresh = gate_guidance_is_fresh(telemetry, now_s);
+  const double dropout_grace_s = std::min(
+    std::max(0.0, config_.gate_acquire_dropout_grace_s),
+    std::max(0.0, config_.gate_guidance_timeout_s));
+  const bool brief_dropout =
+    !guidance_is_fresh && gate_acquire_started_ && target_memory_.candidate_valid &&
+    std::isfinite(telemetry.gate_guidance_age_s) &&
+    telemetry.gate_guidance_age_s >= 0.0 &&
+    telemetry.gate_guidance_age_s <= dropout_grace_s;
+
+  if (!guidance_is_fresh && !brief_dropout) {
     gate_acquire_started_ = false;
     if (!preserve_gate_lock_during_acquisition_) {
       active_gate_lock_valid_ = false;
@@ -1645,9 +1657,12 @@ bool MissionController::gate_acquisition_confirmed(
   }
   const double hold_s = std::max(0.0, config_.gate_acquire_hold_s);
   if (hold_s <= 0.0) {
-    return true;
+    return guidance_is_fresh;
   }
   if (!gate_acquire_started_) {
+    if (!guidance_is_fresh) {
+      return false;
+    }
     gate_acquire_started_ = true;
     gate_acquire_started_s_ = now_s;
     return false;

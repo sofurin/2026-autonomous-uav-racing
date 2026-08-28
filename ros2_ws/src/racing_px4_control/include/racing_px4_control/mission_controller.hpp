@@ -141,6 +141,7 @@ struct MissionConfig
   double gate_search_vertical_min_altitude_m{0.0};
   double gate_search_vertical_rate_m_s{0.0};
   double gate_acquire_hold_s{0.0};
+  double gate_acquire_dropout_grace_s{0.15};
   double gate_alignment_reacquire_timeout_s{0.0};
   double gate_reacquire_vertical_half_span_m{0.25};
   double vio_search_slowdown_ratio{0.5};

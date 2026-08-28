@@ -610,6 +610,7 @@ TEST(MissionController, GateSearchRequiresStableGuidanceBeforeAlignment)
   config.takeoff_altitude_m = 1.5;
   config.max_altitude_m = 3.0;
   config.gate_acquire_hold_s = 0.4;
+  config.gate_acquire_dropout_grace_s = 0.15;
   MissionController mission{config};
   auto telemetry = valid_telemetry();
 
@@ -626,6 +627,39 @@ TEST(MissionController, GateSearchRequiresStableGuidanceBeforeAlignment)
   EXPECT_EQ(mission.state(), MissionState::GateAlign);
 }
 
+TEST(MissionController, GateSearchToleratesABriefDetectionDropoutAtConfirmation)
+{
+  MissionConfig config{};
+  config.allow_mission_start = true;
+  config.enable_gate_alignment = true;
+  config.gate_search_hold_mode = true;
+  config.preflight_stable_s = 0.0;
+  config.warmup_duration_s = 0.0;
+  config.takeoff_altitude_m = 1.5;
+  config.max_altitude_m = 3.0;
+  config.gate_acquire_hold_s = 0.4;
+  config.gate_acquire_dropout_grace_s = 0.15;
+  MissionController mission{config};
+  auto telemetry = valid_telemetry();
+
+  advance_gate_search_to_takeoff(mission, telemetry);
+  telemetry.z = -1.5;
+  telemetry.gate_guidance_valid = true;
+  telemetry.gate_guidance_age_s = 0.0;
+
+  mission.update(0.4, telemetry);
+  mission.update(0.5, telemetry);
+  mission.update(0.6, telemetry);
+  mission.update(0.7, telemetry);
+  ASSERT_EQ(mission.state(), MissionState::GateSearchHold);
+
+  telemetry.gate_guidance_valid = false;
+  telemetry.gate_guidance_age_s = 0.05;
+  mission.update(0.81, telemetry);
+
+  EXPECT_EQ(mission.state(), MissionState::GateAlign);
+}
+
 TEST(MissionController, GateSearchReleasesAnUnconfirmedSpuriousTargetLock)
 {
   MissionConfig config{};
@@ -637,6 +671,7 @@ TEST(MissionController, GateSearchReleasesAnUnconfirmedSpuriousTargetLock)
   config.takeoff_altitude_m = 1.5;
   config.max_altitude_m = 3.0;
   config.gate_acquire_hold_s = 0.4;
+  config.gate_acquire_dropout_grace_s = 0.15;
   config.active_gate_lock_radius_m = 0.8;
   MissionController mission{config};
   auto telemetry = valid_telemetry();

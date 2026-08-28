@@ -39,6 +39,8 @@ offboard_mission:
     gate_search_vertical_rate_m_s: 0.15
     # Reject one-frame contours and reacquire when alignment loses the target.
     gate_acquire_hold_s: 0.4
+    # Bridge only short detector dropouts; longer gaps still reset acquisition.
+    gate_acquire_dropout_grace_s: 0.15
     gate_alignment_reacquire_timeout_s: 1.0
     # Same-gate reacquisition stays near its last observed center. Unknown
     # next-gate search still uses the full configured altitude envelope.

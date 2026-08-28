@@ -87,6 +87,8 @@ public:
     config.gate_search_vertical_rate_m_s = declare_parameter(
       "gate_search_vertical_rate_m_s", 0.0);
     config.gate_acquire_hold_s = declare_parameter("gate_acquire_hold_s", 0.0);
+    config.gate_acquire_dropout_grace_s =
+      declare_parameter("gate_acquire_dropout_grace_s", 0.15);
     config.gate_alignment_reacquire_timeout_s = declare_parameter(
       "gate_alignment_reacquire_timeout_s", 0.0);
     config.gate_reacquire_vertical_half_span_m = declare_parameter(
