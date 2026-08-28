@@ -100,6 +100,27 @@ TEST(ObsDetector, EmptyDepthImageProducesNoDetection) {
           .empty());
 }
 
+TEST(ObsDetector, ReportsPipelineStageTimingAndWorkload) {
+  Eigen::Matrix<uint16_t, Eigen::Dynamic, Eigen::Dynamic> depth(24, 32);
+  depth.setZero();
+
+  CameraIntrinsics intrinsics{100.0, 100.0, 16.0, 12.0};
+  DetectorConfig config;
+  config.pixel_stride = 2;
+  config.min_cluster_points = 3;
+  DetectorTiming timing;
+
+  EXPECT_TRUE(detect_obstacles(depth, intrinsics, config,
+                               {ObstacleKind::SquareFrame}, &timing)
+                  .empty());
+  EXPECT_EQ(timing.point_count, 0U);
+  EXPECT_EQ(timing.cluster_count, 0U);
+  EXPECT_GE(timing.point_cloud_ms, 0.0);
+  EXPECT_GE(timing.clustering_ms, 0.0);
+  EXPECT_DOUBLE_EQ(timing.square_ms, 0.0);
+  EXPECT_DOUBLE_EQ(timing.ring_ms, 0.0);
+}
+
 TEST(ObsDetector, GuidanceUsesAirframeClearance) {
   const PassageEnvelope passage{1.20, 0.70, 0.40, 0.30, 0.05};
   EXPECT_NEAR(passage.safe_half_width_m(), 0.35, 1e-9);

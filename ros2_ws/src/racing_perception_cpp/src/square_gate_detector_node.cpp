@@ -290,6 +290,7 @@ private:
     const double stamp_s =
         msg->header.stamp.sec + msg->header.stamp.nanosec * 1e-9;
     const auto processing_started = std::chrono::steady_clock::now();
+    DetectorTiming frame_timing;
 
     try {
       if (msg->encoding != "16UC1" && msg->encoding != "mono16")
@@ -297,7 +298,6 @@ private:
                                  msg->encoding);
 
       depth_image_ = decode_depth(*msg);
-
       Eigen::Matrix<uint16_t, Eigen::Dynamic, Eigen::Dynamic> proc_depth =
           depth_image_;
       CameraIntrinsics proc_intrinsics = *intrinsics_;
@@ -325,26 +325,32 @@ private:
                           ? detect_obstacles(
                                 depth_image_, *intrinsics_, detector_cfg_,
                                 {ObstacleKind::SquareFrame,
-                                 ObstacleKind::CircularRing})
+                                 ObstacleKind::CircularRing},
+                                &frame_timing)
                           : detect_obstacles(depth_image_, *intrinsics_,
                                              detector_cfg_,
-                                             {ObstacleKind::SquareFrame});
+                                             {ObstacleKind::SquareFrame},
+                                             &frame_timing);
       } else if (square_locked) {
         detections_ = detect_obstacles(proc_depth, proc_intrinsics, proc_cfg,
-                                       {ObstacleKind::SquareFrame});
+                                       {ObstacleKind::SquareFrame},
+                                       &frame_timing);
         if (enable_circle_detection_ && run_lookahead) {
           rings_ = detect_obstacles(depth_image_, *intrinsics_, detector_cfg_,
-                                    {ObstacleKind::CircularRing});
+                                    {ObstacleKind::CircularRing},
+                                    &frame_timing);
         }
       } else if (enable_circle_detection_) {
         detections_ = run_lookahead
                           ? detect_obstacles(
                                 depth_image_, *intrinsics_, detector_cfg_,
                                 {ObstacleKind::SquareFrame,
-                                 ObstacleKind::CircularRing})
+                                 ObstacleKind::CircularRing},
+                                &frame_timing)
                           : detect_obstacles(depth_image_, *intrinsics_,
                                              detector_cfg_,
-                                             {ObstacleKind::CircularRing});
+                                             {ObstacleKind::CircularRing},
+                                             &frame_timing);
       }
       obstacles_ = detections_;
       obstacles_.insert(obstacles_.end(), rings_.begin(), rings_.end());
@@ -374,6 +380,12 @@ private:
     ++processed_frames_;
     detected_frames_ += !obstacles_.empty() ? 1U : 0U;
     processing_total_s_ += processing_s;
+    detector_timing_total_.point_cloud_ms += frame_timing.point_cloud_ms;
+    detector_timing_total_.clustering_ms += frame_timing.clustering_ms;
+    detector_timing_total_.square_ms += frame_timing.square_ms;
+    detector_timing_total_.ring_ms += frame_timing.ring_ms;
+    detector_timing_total_.point_count += frame_timing.point_count;
+    detector_timing_total_.cluster_count += frame_timing.cluster_count;
     processing_samples_ms_.push_back(1000.0 * processing_s);
     constexpr size_t kLatencyWindowSize = 200;
     if (processing_samples_ms_.size() > kLatencyWindowSize)
@@ -391,8 +403,27 @@ private:
           "window_p50=%.1f ms; window_p95=%.1f ms; window_max=%.1f ms",
           processed_frames_, detected_frames_,
           1000.0 * processing_total_s_ /
-              static_cast<double>(processed_frames_),
+          static_cast<double>(processed_frames_),
           p50_ms, p95_ms, max_ms);
+      const double frame_count = static_cast<double>(processed_frames_);
+      const double measured_stage_total_ms =
+          detector_timing_total_.point_cloud_ms +
+          detector_timing_total_.clustering_ms +
+          detector_timing_total_.square_ms + detector_timing_total_.ring_ms;
+      RCLCPP_INFO(
+          get_logger(),
+          "Gate detector stage means: cloud=%.1f ms; cluster=%.1f ms; "
+          "square=%.1f ms; ring=%.1f ms; other=%.1f ms; points=%.0f; "
+          "clusters=%.1f",
+          detector_timing_total_.point_cloud_ms / frame_count,
+          detector_timing_total_.clustering_ms / frame_count,
+          detector_timing_total_.square_ms / frame_count,
+          detector_timing_total_.ring_ms / frame_count,
+          (1000.0 * processing_total_s_ - measured_stage_total_ms) /
+              frame_count,
+          static_cast<double>(detector_timing_total_.point_count) / frame_count,
+          static_cast<double>(detector_timing_total_.cluster_count) /
+              frame_count);
     }
 
     publish_obs_measurement(msg->header, stamp_s);
@@ -626,6 +657,7 @@ private:
   size_t processed_frames_ = 0;
   size_t detected_frames_ = 0;
   double processing_total_s_ = 0.0;
+  DetectorTiming detector_timing_total_;
   std::vector<double> processing_samples_ms_;
   Eigen::Matrix<uint16_t, Eigen::Dynamic, Eigen::Dynamic> depth_image_;
   std::vector<Obstacle> detections_;

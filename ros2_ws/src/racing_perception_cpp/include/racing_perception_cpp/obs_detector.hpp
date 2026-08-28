@@ -10,6 +10,7 @@
 #include "racing_perception_cpp/types.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <initializer_list>
 #include <optional>
@@ -17,6 +18,15 @@
 #include <vector>
 
 namespace racing_perception_cpp {
+
+struct DetectorTiming {
+  double point_cloud_ms = 0.0;
+  double clustering_ms = 0.0;
+  double square_ms = 0.0;
+  double ring_ms = 0.0;
+  size_t point_count = 0;
+  size_t cluster_count = 0;
+};
 
 // ----------------------------------------------------------------
 // frame_matches_prior — check estimate against camera-facing / course priors
@@ -233,16 +243,35 @@ inline std::vector<Obstacle> detect_obstacles(
     const Eigen::Matrix<uint16_t, Eigen::Dynamic, Eigen::Dynamic> &depth,
     const CameraIntrinsics &intrinsics, const DetectorConfig &config = {},
     std::initializer_list<ObstacleKind> enabled_kinds = {
-        ObstacleKind::SquareFrame, ObstacleKind::CircularRing}) {
+        ObstacleKind::SquareFrame, ObstacleKind::CircularRing},
+    DetectorTiming *timing = nullptr) {
+  using Clock = std::chrono::steady_clock;
+  const auto point_cloud_started = Clock::now();
   // 1. Depth → point cloud
   auto [points, pixels] =
       depth_to_point_cloud(depth, intrinsics, config.min_depth_m,
                            config.max_depth_m, config.pixel_stride);
+  const auto clustering_started = Clock::now();
+  if (timing) {
+    timing->point_cloud_ms +=
+        1000.0 * std::chrono::duration<double>(clustering_started -
+                                               point_cloud_started)
+                     .count();
+    timing->point_count += points.size();
+  }
 
   // 2. Euclidean clustering
   auto clusters = euclidean_cluster_indices(points, config.cluster_tolerance_m,
                                             config.min_cluster_points,
                                             config.max_cluster_points);
+  const auto detection_started = Clock::now();
+  if (timing) {
+    timing->clustering_ms +=
+        1000.0 * std::chrono::duration<double>(detection_started -
+                                               clustering_started)
+                     .count();
+    timing->cluster_count += clusters.size();
+  }
 
   // 3. Run each enabled detector over every cluster, then emit at most one
   // physical obstacle per cluster.
@@ -258,7 +287,18 @@ inline std::vector<Obstacle> detect_obstacles(
       if (std::find(enabled_kinds.begin(), enabled_kinds.end(),
                     detector.kind) == enabled_kinds.end())
         continue;
-      if (auto obstacle = detector.detect(cluster_points, config))
+      const auto shape_started = Clock::now();
+      auto obstacle = detector.detect(cluster_points, config);
+      if (timing) {
+        const double elapsed_ms =
+            1000.0 *
+            std::chrono::duration<double>(Clock::now() - shape_started).count();
+        if (detector.kind == ObstacleKind::SquareFrame)
+          timing->square_ms += elapsed_ms;
+        else
+          timing->ring_ms += elapsed_ms;
+      }
+      if (obstacle)
         hypotheses.push_back(*obstacle);
     }
     if (auto obstacle = arbitrate_cluster_hypotheses(hypotheses))
