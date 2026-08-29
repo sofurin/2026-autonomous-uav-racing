@@ -152,8 +152,16 @@ public:
     body_cy_ = declare_parameter<double>("body_center_y_in_camera_m", 0.0);
     min_guidance_confidence_ =
         declare_parameter<double>("min_guidance_confidence", 0.30);
-    if (min_guidance_confidence_ < 0.0 || min_guidance_confidence_ > 1.0)
+    if (!std::isfinite(min_guidance_confidence_) ||
+        min_guidance_confidence_ < 0.0 || min_guidance_confidence_ > 1.0)
       throw std::invalid_argument("min_guidance_confidence must be in [0, 1]");
+    target_lock_min_initial_quality_ = declare_parameter<double>(
+        "target_lock_min_initial_quality", 0.18);
+    if (!std::isfinite(target_lock_min_initial_quality_) ||
+        target_lock_min_initial_quality_ < 0.0 ||
+        target_lock_min_initial_quality_ > 1.0)
+      throw std::invalid_argument(
+          "target_lock_min_initial_quality must be in [0, 1]");
 
     tracker_ = ObsCenterTracker(TrackerConfig{
         declare_parameter<double>("tracker_smoothing_alpha", 0.35),
@@ -166,7 +174,7 @@ public:
         declare_parameter<double>("target_lock_max_horizontal_jump_m", 0.35),
         declare_parameter<double>("target_lock_max_vertical_jump_m", 0.75),
         declare_parameter<double>("target_lock_max_depth_jump_m", 0.35),
-        min_guidance_confidence_});
+        target_lock_min_initial_quality_});
 
     locked_pixel_stride_ = declare_parameter<int>("locked_pixel_stride", 4);
     if (locked_pixel_stride_ < 1)
@@ -515,7 +523,9 @@ private:
       if (idx && *idx >= 0 && *idx < static_cast<int>(obstacles_.size()))
         sel = &obstacles_[*idx];
     }
-    valid.data = (sel != nullptr);
+    const auto selection_validity =
+        observation_validity(sel != nullptr, false, false);
+    valid.data = selection_validity.valid;
 
     publish_diagnostics(header, sel ? std::optional<ObstacleKind>(sel->kind)
                                     : std::nullopt);
@@ -590,20 +600,20 @@ private:
     shape.data = gate_shape_name(est.kind);
     shape_pub_->publish(shape);
 
-    if (!is_guidance_eligible(est, min_guidance_confidence_)) {
-      if (tracker_.miss(stamp_s))
-        target_lock_.release_tracking_reference();
-      centered_pub_->publish(centered);
-      guidance_valid_pub_->publish(gv);
-      return;
-    }
-
     auto track = tracker_.update(est.center, stamp_s);
     Obstacle tracked_estimate = est;
     tracked_estimate.center = track.center;
     target_lock_.observe(tracked_estimate, track.confirmed);
 
-    if (!track.confirmed) {
+    // A detector-level target can be tracked before its confidence is high
+    // enough for guidance.  Keep valid=true and the target identity alive, but
+    // keep guidance_valid=false until both tracking confirmation and the
+    // conservative guidance threshold are satisfied.
+    const bool guidance_eligible =
+        is_guidance_eligible(est, min_guidance_confidence_);
+    const auto publication_validity =
+        observation_validity(true, track.confirmed, guidance_eligible);
+    if (!publication_validity.guidance_valid) {
       centered_pub_->publish(centered);
       guidance_valid_pub_->publish(gv);
       return;
@@ -621,7 +631,7 @@ private:
     gerr.vector.z = guidance.forward_distance_m;
     guidance_error_pub_->publish(gerr);
 
-    gv.data = true;
+    gv.data = publication_validity.guidance_valid;
     guidance_valid_pub_->publish(gv);
     centered.data = guidance.centered;
     centered_pub_->publish(centered);
@@ -652,6 +662,7 @@ private:
   double expected_center_height_m_ = 1.5;
   double body_cx_ = 0.0, body_cy_ = 0.0;
   double min_guidance_confidence_ = 0.30;
+  double target_lock_min_initial_quality_ = 0.18;
   double ring_safety_margin_m_ = 0.05;
   int locked_pixel_stride_ = 4;
   int lookahead_detection_divisor_ = 2;

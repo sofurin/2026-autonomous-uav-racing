@@ -558,6 +558,38 @@ class GateAlignmentLaunchContractTest(unittest.TestCase):
             launch,
         )
 
+    def test_cpp_target_lock_quality_is_independent_from_guidance_confidence(self) -> None:
+        detector = (
+            SRC_DIR
+            / "racing_perception_cpp"
+            / "src"
+            / "square_gate_detector_node.cpp"
+        ).read_text(encoding="utf-8")
+        config = (
+            SRC_DIR / "racing_perception" / "config" / "square_gate.yaml"
+        ).read_text(encoding="utf-8")
+
+        self.assertIn(
+            '"target_lock_min_initial_quality", 0.18',
+            detector,
+        )
+        self.assertIn("target_lock_min_initial_quality_});", detector)
+        self.assertIn(
+            "observation_validity(sel != nullptr, false, false)",
+            detector,
+        )
+        self.assertIn(
+            "if (!publication_validity.guidance_valid)",
+            detector,
+        )
+        self.assertNotIn(
+            'declare_parameter<double>("target_lock_max_depth_jump_m", 0.35),\n'
+            "        min_guidance_confidence_});",
+            detector,
+        )
+        self.assertIn("target_lock_min_initial_quality: 0.18", config)
+        self.assertIn("min_guidance_confidence: 0.30", config)
+
     def test_gate_detector_backend_is_explicit_and_mutually_exclusive(self) -> None:
         launch = (LAUNCH_DIR / "gate_alignment.launch.py").read_text(
             encoding="utf-8"

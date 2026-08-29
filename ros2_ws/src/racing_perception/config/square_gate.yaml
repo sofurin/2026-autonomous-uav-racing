@@ -75,6 +75,10 @@ square_gate_detector:
     target_lock_max_horizontal_jump_m: 0.35
     target_lock_max_vertical_jump_m: 0.75
     target_lock_max_depth_jump_m: 0.35
+    # Detector-accepted fabric frames score 0.18-0.24 in the flight bags.
+    # This gate controls entry into target association, independently of the
+    # stricter confidence required to publish control guidance.
+    target_lock_min_initial_quality: 0.18
     min_guidance_confidence: 0.30
     # Flight gate_alignment_20260811_170507: the front square frame measured
     # 1.42-1.68 x 0.85-1.06 m.  Rear-ring/support candidates were at most

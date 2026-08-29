@@ -42,4 +42,5 @@ def test_live_config_preserves_flight_bag_gate_calibration() -> None:
     assert parameters["target_lock_max_horizontal_jump_m"] == pytest.approx(0.35)
     assert parameters["target_lock_max_vertical_jump_m"] == pytest.approx(0.75)
     assert parameters["target_lock_max_depth_jump_m"] == pytest.approx(0.35)
+    assert parameters["target_lock_min_initial_quality"] == pytest.approx(0.18)
     assert parameters["min_guidance_confidence"] == pytest.approx(0.30)

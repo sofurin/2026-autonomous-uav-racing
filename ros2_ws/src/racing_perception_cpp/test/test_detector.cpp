@@ -187,7 +187,7 @@ TEST(ObsDetector, InitialSelectionRejectsLowConfidenceClutterBeforeRanking) {
 }
 
 TEST(ObsDetector, InitialSelectionPrefersNearestEligibleForwardGate) {
-  ObsTargetLock lock{TargetLockConfig{0.35, 0.75, 0.35, 0.50}};
+  ObsTargetLock lock{TargetLockConfig{0.35, 0.75, 0.35, 0.18}};
 
   Obstacle nearer_gate;
   nearer_gate.kind = ObstacleKind::SquareFrame;
@@ -206,6 +206,73 @@ TEST(ObsDetector, InitialSelectionPrefersNearestEligibleForwardGate) {
   EXPECT_EQ(*selected, 1);
 }
 
+TEST(ObsDetector, DetectorQualityCanEnterTargetLockBelowGuidanceThreshold) {
+  ObsTargetLock lock{TargetLockConfig{0.35, 0.75, 0.35, 0.18}};
+  Obstacle gate;
+  gate.kind = ObstacleKind::SquareFrame;
+  gate.center = Eigen::Vector3d(0.0, 0.0, 1.5);
+  gate.quality = 0.20;
+
+  EXPECT_TRUE(is_target_candidate_eligible(gate, 0.18));
+  EXPECT_FALSE(is_guidance_eligible(gate, 0.30));
+  const auto selected = lock.select_index(std::vector<Obstacle>{gate});
+  ASSERT_TRUE(selected.has_value());
+  EXPECT_EQ(*selected, 0);
+
+  ObsCenterTracker tracker{TrackerConfig{0.35, 0.45, 3, 0.7}};
+  for (int i = 0; i < 3; ++i) {
+    const auto track = tracker.update(gate.center, 0.1 * i);
+    lock.observe(gate, track.confirmed);
+    if (i < 2)
+      EXPECT_FALSE(lock.locked());
+  }
+  EXPECT_TRUE(lock.locked());
+
+  const auto publication = observation_validity(
+      selected.has_value(), lock.locked(), is_guidance_eligible(gate, 0.30));
+  EXPECT_TRUE(publication.valid);
+  EXPECT_FALSE(publication.guidance_valid);
+}
+
+TEST(ObsDetector, DefaultTargetLockQualityMatchesDetectorAcquisitionThreshold) {
+  EXPECT_DOUBLE_EQ(TargetLockConfig{}.min_initial_quality, 0.18);
+}
+
+TEST(ObsDetector, DetectorQualityBelowTargetLockThresholdIsRejected) {
+  ObsTargetLock lock{TargetLockConfig{0.35, 0.75, 0.35, 0.18}};
+  Obstacle noise;
+  noise.kind = ObstacleKind::SquareFrame;
+  noise.center = Eigen::Vector3d(0.0, 0.0, 1.5);
+  noise.quality = 0.17;
+
+  EXPECT_FALSE(is_target_candidate_eligible(noise, 0.18));
+  EXPECT_FALSE(lock.select_index(std::vector<Obstacle>{noise}).has_value());
+}
+
+TEST(ObsDetector, NearestIneligibleCandidateDoesNotHideEligibleForwardGate) {
+  ObsTargetLock lock{TargetLockConfig{0.35, 0.75, 0.35, 0.18}};
+  Obstacle near_noise;
+  near_noise.kind = ObstacleKind::SquareFrame;
+  near_noise.center = Eigen::Vector3d(0.0, 0.0, 0.8);
+  near_noise.quality = 0.17;
+
+  Obstacle eligible_gate = near_noise;
+  eligible_gate.center.z() = 1.5;
+  eligible_gate.quality = 0.20;
+
+  const auto selected =
+      lock.select_index(std::vector<Obstacle>{near_noise, eligible_gate});
+  ASSERT_TRUE(selected.has_value());
+  EXPECT_EQ(*selected, 1);
+}
+
+TEST(ObsDetector, TargetLockRejectsInvalidInitialQualityConfiguration) {
+  EXPECT_THROW(ObsTargetLock(TargetLockConfig{0.35, 0.75, 0.35, -0.01}),
+               std::invalid_argument);
+  EXPECT_THROW(ObsTargetLock(TargetLockConfig{0.35, 0.75, 0.35, 1.01}),
+               std::invalid_argument);
+}
+
 TEST(ObsDetector, PendingTargetIdentityRejectsAnUnrelatedNearestCandidate) {
   ObsTargetLock lock{TargetLockConfig{0.35, 0.75, 0.35}};
 
@@ -222,6 +289,28 @@ TEST(ObsDetector, PendingTargetIdentityRejectsAnUnrelatedNearestCandidate) {
 
   EXPECT_FALSE(
       lock.select_index(std::vector<Obstacle>{unrelated}).has_value());
+}
+
+TEST(ObsDetector, ConfirmedTargetLockRejectsSpatialJumpToAnotherCandidate) {
+  ObsTargetLock lock{TargetLockConfig{0.35, 0.75, 0.35, 0.18}};
+  Obstacle target;
+  target.kind = ObstacleKind::SquareFrame;
+  target.center = Eigen::Vector3d(0.0, 0.0, 1.5);
+  target.quality = 0.20;
+  lock.observe(target, true);
+
+  Obstacle unrelated = target;
+  unrelated.center = Eigen::Vector3d(0.8, 0.0, 1.5);
+  unrelated.quality = 0.95;
+  EXPECT_FALSE(
+      lock.select_index(std::vector<Obstacle>{unrelated}).has_value());
+
+  Obstacle continuation = target;
+  continuation.center.x() = 0.10;
+  const auto selected =
+      lock.select_index(std::vector<Obstacle>{unrelated, continuation});
+  ASSERT_TRUE(selected.has_value());
+  EXPECT_EQ(*selected, 1);
 }
 
 TEST(ObsDetector, ConfirmedTrackRejectsTeleportUntilTimeout) {
@@ -249,12 +338,14 @@ TEST(ObsDetector, LockedTargetKindCannotBeStolenByAnAliasedShape) {
   Obstacle square;
   square.kind = ObstacleKind::SquareFrame;
   square.center = Eigen::Vector3d(0.0, 0.0, 1.5);
+  square.quality = 0.70;
   lock.observe(square, true);
   ASSERT_TRUE(lock.locked());
 
   Obstacle aliased_ring;
   aliased_ring.kind = ObstacleKind::CircularRing;
   aliased_ring.center = square.center;
+  aliased_ring.quality = 0.70;
   Obstacle continued_square = square;
   continued_square.center.x() = 0.08;
 
@@ -279,6 +370,7 @@ TEST(ObsDetector, TrackingTimeoutKeepsGateKindUntilTargetEpochRelease) {
   Obstacle square;
   square.kind = ObstacleKind::SquareFrame;
   square.center = Eigen::Vector3d(0.0, 0.0, 1.5);
+  square.quality = 0.70;
   lock.observe(square, true);
   lock.release_tracking_reference();
   ASSERT_FALSE(lock.locked());
@@ -308,7 +400,7 @@ TEST(ObsDetector, MissionStateTransitionsReleaseStaleTargetIdentity) {
       mission_state_requires_target_reset("gate_search_hold", "gate_align"));
 }
 
-TEST(ObsDetector, LowConfidenceDetectionIsDiagnosticsOnly) {
+TEST(ObsDetector, LowConfidenceDetectionDoesNotProduceGuidance) {
   Obstacle detection;
   detection.quality = 0.29;
   EXPECT_FALSE(is_guidance_eligible(detection, 0.30));
@@ -331,6 +423,25 @@ TEST(ObsDetector, OneDepthClusterCannotCompeteAsTwoObstacleShapes) {
       arbitrate_cluster_hypotheses({aliased_ring, square});
   ASSERT_TRUE(selected.has_value());
   EXPECT_EQ(selected->kind, ObstacleKind::SquareFrame);
+}
+
+TEST(ObsDetector, FullSquareHypothesisWinsOverPartialSquareHypothesis) {
+  Obstacle partial_square;
+  partial_square.kind = ObstacleKind::SquareFrame;
+  partial_square.partial = true;
+  partial_square.center = Eigen::Vector3d(0.0, 0.0, 1.0);
+  partial_square.quality = 0.95;
+
+  Obstacle full_square = partial_square;
+  full_square.partial = false;
+  full_square.center.z() = 1.1;
+  full_square.quality = 0.20;
+
+  const auto selected =
+      arbitrate_cluster_hypotheses({partial_square, full_square});
+  ASSERT_TRUE(selected.has_value());
+  EXPECT_FALSE(selected->partial);
+  EXPECT_NEAR(selected->quality, 0.20, 1e-9);
 }
 
 TEST(ObsDetector, StrictRingWinsOverPartialSquareOnTheSameCluster) {

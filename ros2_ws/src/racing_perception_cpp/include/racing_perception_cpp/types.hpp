@@ -138,7 +138,9 @@ struct TargetLockConfig {
   double max_horizontal_jump_m = 0.35;
   double max_vertical_jump_m = 0.75;
   double max_depth_jump_m = 0.35;
-  double min_initial_quality = 0.0;
+  // Minimum detector quality for a new target association.  This is
+  // deliberately independent from the confidence needed for guidance.
+  double min_initial_quality = 0.18;
 };
 
 struct TrackState {

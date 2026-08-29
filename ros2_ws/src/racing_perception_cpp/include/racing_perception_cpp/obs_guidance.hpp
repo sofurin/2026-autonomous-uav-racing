@@ -7,7 +7,32 @@
 
 #include <Eigen/Dense>
 
+#include <cmath>
+
 namespace racing_perception_cpp {
+
+struct ObservationValidity {
+  bool valid = false;
+  bool guidance_valid = false;
+};
+
+inline ObservationValidity observation_validity(bool target_selected,
+                                                 bool track_confirmed,
+                                                 bool confidence_sufficient) {
+  return {target_selected,
+          target_selected && track_confirmed && confidence_sufficient};
+}
+
+// Detector geometry and target association have a lower quality gate than
+// guidance/control.  A geometrically plausible frame may be worth tracking
+// while its confidence is still too low to steer through it safely.
+inline bool is_target_candidate_eligible(const Obstacle &obstacle,
+                                          double min_quality) {
+  return std::isfinite(min_quality) && min_quality >= 0.0 &&
+         min_quality <= 1.0 && obstacle.center.allFinite() &&
+         obstacle.center.z() > 0.0 && std::isfinite(obstacle.quality) &&
+         obstacle.quality >= min_quality;
+}
 
 inline bool is_guidance_eligible(const Obstacle &obstacle,
                                  double min_confidence) {

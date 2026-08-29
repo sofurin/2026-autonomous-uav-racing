@@ -3,6 +3,7 @@
 /// @file obs_tracker.hpp
 /// @brief EMA center tracker with jump rejection, timeout, and target lock.
 
+#include "racing_perception_cpp/obs_guidance.hpp"
 #include "racing_perception_cpp/types.hpp"
 
 #include <Eigen/Dense>
@@ -119,7 +120,8 @@ public:
       throw std::invalid_argument("max_vertical_jump_m must be positive");
     if (cfg_.max_depth_jump_m <= 0.0)
       throw std::invalid_argument("max_depth_jump_m must be positive");
-    if (cfg_.min_initial_quality < 0.0 || cfg_.min_initial_quality > 1.0)
+    if (!std::isfinite(cfg_.min_initial_quality) ||
+        cfg_.min_initial_quality < 0.0 || cfg_.min_initial_quality > 1.0)
       throw std::invalid_argument("min_initial_quality must be in [0, 1]");
   }
 
@@ -184,8 +186,8 @@ public:
         if (locked_kind_ && obstacles[i].kind != *locked_kind_)
           continue;
         const double forward = obstacles[i].center.z();
-        if (!obstacles[i].center.allFinite() || forward <= 0.0 ||
-            obstacles[i].quality < cfg_.min_initial_quality)
+        if (!is_target_candidate_eligible(obstacles[i],
+                                           cfg_.min_initial_quality))
           continue;
         if (!best_index || forward < best_forward ||
             (forward == best_forward && obstacles[i].quality > best_quality)) {
