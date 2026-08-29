@@ -202,7 +202,7 @@ private:
   bool gate_cross_reached(const Telemetry & telemetry) const;
   bool gate_cross_is_ready(const Telemetry & telemetry) const;
   void update_gate_cross_visual_target(const Telemetry & telemetry);
-  void update_gate_approach_visual_target(const Telemetry & telemetry);
+  void update_gate_approach_visual_target(const Telemetry & telemetry, double dt_s);
   void update_active_gate_heading(const Telemetry & telemetry);
   void update_search_heading(double now_s);
   bool flight_boundary_exceeded(const Telemetry & telemetry) const;
@@ -254,6 +254,7 @@ private:
   double gate_approach_start_x_{0.0};
   double gate_approach_start_y_{0.0};
   double gate_approach_distance_m_{0.0};
+  double gate_approach_target_updated_s_{0.0};
   double gate_cross_target_x_{0.0};
   double gate_cross_target_y_{0.0};
   double gate_cross_target_z_{0.0};

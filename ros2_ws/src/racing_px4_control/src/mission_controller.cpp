@@ -466,6 +466,7 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
                 gate_approach_target_y_ = gate_approach_start_y_ +
                   gate_approach_distance_m_ * std::sin(active_gate_heading_);
                 gate_approach_target_z_ = alignment_target_z_;
+                gate_approach_target_updated_s_ = now_s;
                 transition(MissionState::GateApproach, now_s);
                 break;
               }
@@ -546,14 +547,29 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
       break;
     }
     case MissionState::GateApproach:
-      if (gate_guidance_is_fresh(telemetry) &&
-        telemetry.gate_forward_distance_m >
-        std::max(0.0, config_.gate_cross_visual_servo_min_distance_m))
       {
-        update_gate_approach_visual_target(telemetry);
-      }
-      if (gate_approach_reached(telemetry)) {
-        begin_gate_alignment(telemetry, now_s, true);
+        const double approach_target_dt_s = std::max(
+          0.0, now_s - gate_approach_target_updated_s_);
+        gate_approach_target_updated_s_ = now_s;
+        const bool guidance_fresh = gate_guidance_is_fresh(telemetry);
+        if (!guidance_fresh) {
+          // Never continue chasing a target derived from stale visual data.
+          // Re-anchor alignment at the measured vehicle position so a later
+          // detection can safely reacquire the same gate.
+          gate_approach_target_x_ = telemetry.x;
+          gate_approach_target_y_ = telemetry.y;
+          gate_approach_target_z_ = telemetry.z;
+          begin_gate_alignment(telemetry, now_s, true);
+          break;
+        }
+        if (telemetry.gate_forward_distance_m >
+          std::max(0.0, config_.gate_cross_visual_servo_min_distance_m))
+        {
+          update_gate_approach_visual_target(telemetry, approach_target_dt_s);
+        }
+        if (gate_approach_reached(telemetry)) {
+          begin_gate_alignment(telemetry, now_s, true);
+        }
       }
       break;
     case MissionState::GateCross:
@@ -814,7 +830,8 @@ void MissionController::update_gate_cross_visual_target(const Telemetry & teleme
     min_z, max_z);
 }
 
-void MissionController::update_gate_approach_visual_target(const Telemetry & telemetry)
+void MissionController::update_gate_approach_visual_target(
+  const Telemetry & telemetry, const double dt_s)
 {
   const double forward_x = std::cos(active_gate_heading_);
   const double forward_y = std::sin(active_gate_heading_);
@@ -829,16 +846,37 @@ void MissionController::update_gate_approach_visual_target(const Telemetry & tel
     current_lateral + config_.alignment_gain * telemetry.gate_horizontal_error_m,
     start_lateral - std::max(0.0, config_.max_alignment_horizontal_step_m),
     start_lateral + std::max(0.0, config_.max_alignment_horizontal_step_m));
-  gate_approach_target_x_ = target_forward * forward_x + desired_lateral * right_x;
-  gate_approach_target_y_ = target_forward * forward_y + desired_lateral * right_y;
+  const double desired_target_x = target_forward * forward_x + desired_lateral * right_x;
+  const double desired_target_y = target_forward * forward_y + desired_lateral * right_y;
+  const double horizontal_target_speed =
+    std::max(0.0, config_.max_alignment_horizontal_target_speed_m_s);
+  if (horizontal_target_speed > 0.0) {
+    const double dx = desired_target_x - gate_approach_target_x_;
+    const double dy = desired_target_y - gate_approach_target_y_;
+    const double distance = std::hypot(dx, dy);
+    const double maximum_delta = horizontal_target_speed * std::max(0.0, dt_s);
+    const double scale = distance > maximum_delta && distance > 1e-9 ?
+      maximum_delta / distance : 1.0;
+    gate_approach_target_x_ += dx * scale;
+    gate_approach_target_y_ += dy * scale;
+  } else {
+    gate_approach_target_x_ = desired_target_x;
+    gate_approach_target_y_ = desired_target_y;
+  }
 
   const double vertical_limit = std::max(0.0, config_.max_alignment_vertical_step_m);
   const double min_z = std::max(
     home_z_ - config_.max_altitude_m, alignment_anchor_z_ - vertical_limit);
   const double max_z = std::min(home_z_ + 0.5, alignment_anchor_z_ + vertical_limit);
-  gate_approach_target_z_ = std::clamp(
+  const double desired_target_z = std::clamp(
     telemetry.z + config_.alignment_gain * telemetry.gate_vertical_error_m,
     min_z, max_z);
+  const double vertical_target_speed =
+    std::max(0.0, config_.max_alignment_vertical_target_speed_m_s);
+  gate_approach_target_z_ = vertical_target_speed > 0.0 ?
+    moved_towards(
+      gate_approach_target_z_, desired_target_z,
+      vertical_target_speed * std::max(0.0, dt_s)) : desired_target_z;
 }
 
 void MissionController::update_active_gate_heading(const Telemetry & telemetry)
