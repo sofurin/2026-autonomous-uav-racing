@@ -37,6 +37,14 @@ double moved_towards(
   return current + std::clamp(target - current, -maximum_delta, maximum_delta);
 }
 
+double moved_angle_towards(
+  const double current, const double target, const double maximum_delta)
+{
+  const double error = wrapped_angle(target - current);
+  return wrapped_angle(
+    current + std::clamp(error, -maximum_delta, maximum_delta));
+}
+
 bool point_is_inside_polygon(
   const double forward_m, const double right_m,
   const std::vector<ArenaVertex> & polygon)
@@ -524,7 +532,11 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
       alignment_target_updated_s_ = now_s;
       if (gate_guidance_is_fresh(telemetry, now_s)) {
         last_gate_vertical_error_m_ = telemetry.gate_vertical_error_m;
-        update_active_gate_heading(telemetry);
+        const double maximum_yaw_delta_rad =
+          std::max(0.0, config_.gate_search_yaw_rate_rad_s) *
+          vio_search_rate_scale(telemetry) *
+          std::clamp(alignment_target_dt_s, 0.0, 0.5);
+        update_active_gate_heading(telemetry, maximum_yaw_delta_rad);
         const double right_x = -std::sin(active_gate_heading_);
         const double right_y = std::cos(active_gate_heading_);
         const double current_horizontal_offset =
@@ -1470,7 +1482,8 @@ void MissionController::update_gate_approach_visual_target(const Telemetry & tel
     min_z, max_z);
 }
 
-void MissionController::update_active_gate_heading(const Telemetry & telemetry)
+void MissionController::update_active_gate_heading(
+  const Telemetry & telemetry, const double maximum_yaw_delta_rad)
 {
   active_gate_normal_valid_ = false;
   if (!config_.enable_per_gate_heading) {
@@ -1495,8 +1508,10 @@ void MissionController::update_active_gate_heading(const Telemetry & telemetry)
   // sight, and a noisy edge-on fit must never turn the camera away from a
   // visible gate.  The normal still defines the pre/cross/post trajectory
   // direction below; it no longer overrides the centring command.
-  active_gate_heading_ = wrapped_angle(
+  const double desired_heading = wrapped_angle(
     telemetry.heading + std::clamp(bearing_error, -maximum_step, maximum_step));
+  active_gate_heading_ = moved_angle_towards(
+    active_gate_heading_, desired_heading, std::max(0.0, maximum_yaw_delta_rad));
   if (config_.enable_gate_normal_path && gate_normal_is_fresh(telemetry)) {
     const double down = std::clamp(telemetry.gate_normal_down, -1.0, 1.0);
     const double horizontal = std::sqrt(std::max(0.0, 1.0 - down * down));
@@ -1529,12 +1544,8 @@ bool MissionController::gate_normal_is_fresh(const Telemetry & telemetry) const
          telemetry.gate_normal_forward > 0.0;
 }
 
-void MissionController::update_search_heading(
-  const double now_s, const Telemetry & telemetry)
+double MissionController::vio_search_rate_scale(const Telemetry & telemetry) const
 {
-  const double rate = std::max(0.0, config_.gate_search_yaw_rate_rad_s);
-  const double previous_update_s = search_last_update_s_;
-  search_last_update_s_ = now_s;
   double rate_scale = 1.0;
   const bool prediction_error_is_fresh =
     std::isfinite(telemetry.vio_prediction_error_ratio) &&
@@ -1551,6 +1562,16 @@ void MissionController::update_search_heading(
         (config_.vio_search_hold_ratio - config_.vio_search_slowdown_ratio);
     }
   }
+  return std::clamp(rate_scale, 0.0, 1.0);
+}
+
+void MissionController::update_search_heading(
+  const double now_s, const Telemetry & telemetry)
+{
+  const double rate = std::max(0.0, config_.gate_search_yaw_rate_rad_s);
+  const double previous_update_s = search_last_update_s_;
+  search_last_update_s_ = now_s;
+  const double rate_scale = vio_search_rate_scale(telemetry);
   const double observation_hold_s = search_is_reacquisition_ ?
     std::max(0.0, config_.gate_alignment_reacquire_timeout_s) : 0.0;
   const double yaw_dt_s = std::max(
@@ -1904,7 +1925,13 @@ void MissionController::begin_gate_alignment(
     active_gate_lock_valid_ = guidance_world_center(
       telemetry, active_gate_lock_center_);
   }
-  update_active_gate_heading(telemetry);
+  // Keep the acquisition transition continuous.  Subsequent fresh visual
+  // observations slew this target at the same VIO-aware bounded rate used by
+  // search instead of commanding an immediate heading step.
+  if (config_.enable_per_gate_heading && std::isfinite(telemetry.heading)) {
+    active_gate_heading_ = wrapped_angle(telemetry.heading);
+  }
+  update_active_gate_heading(telemetry, 0.0);
   alignment_anchor_x_ = telemetry.x;
   alignment_anchor_y_ = telemetry.y;
   alignment_anchor_z_ = telemetry.z;

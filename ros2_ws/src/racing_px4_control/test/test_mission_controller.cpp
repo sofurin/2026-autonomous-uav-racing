@@ -2549,16 +2549,38 @@ TEST(MissionController, QualificationGateUsesPerLegHeadingForCrossing)
   auto alignment = mission.update(0.4, telemetry);
 
   ASSERT_EQ(mission.state(), MissionState::GateAlign);
-  EXPECT_NEAR(alignment.target_yaw, std::acos(-1.0) / 3.0, 1e-6);
+  EXPECT_NEAR(alignment.target_yaw, 0.0, 1e-6);
 
-  telemetry.heading = std::acos(-1.0) / 3.0;
+  const double desired_heading = std::acos(-1.0) / 3.0;
+  const double observed_gate_range = std::hypot(
+    telemetry.gate_forward_distance_m, telemetry.gate_horizontal_error_m);
+  double commanded_heading = alignment.target_yaw;
+  double now_s = 0.5;
+  for (std::size_t step = 0; step < 40U; ++step) {
+    const double heading_error = std::atan2(
+      std::sin(desired_heading - commanded_heading),
+      std::cos(desired_heading - commanded_heading));
+    if (std::abs(heading_error) <= 1e-6) {
+      break;
+    }
+    telemetry.heading = commanded_heading;
+    telemetry.gate_forward_distance_m = observed_gate_range * std::cos(heading_error);
+    telemetry.gate_horizontal_error_m = observed_gate_range * std::sin(heading_error);
+    telemetry.gate_centered = false;
+    commanded_heading = mission.update(now_s, telemetry).target_yaw;
+    now_s += 0.1;
+  }
+  EXPECT_NEAR(commanded_heading, desired_heading, 1e-6);
+
+  telemetry.heading = desired_heading;
   telemetry.x = 0.75;
   telemetry.y = 0.75 * std::sqrt(3.0);
   telemetry.gate_horizontal_error_m = 0.0;
   telemetry.gate_forward_distance_m = 0.5;
   telemetry.gate_centered = true;
-  mission.update(0.5, telemetry);
-  const auto crossing = mission.update(0.6, telemetry);
+  mission.update(now_s, telemetry);
+  now_s += 0.1;
+  const auto crossing = mission.update(now_s, telemetry);
 
   ASSERT_EQ(mission.state(), MissionState::GateCross);
   EXPECT_NEAR(crossing.target_yaw, std::acos(-1.0) / 3.0, 1e-6);
@@ -2599,11 +2621,108 @@ TEST(MissionController, GateAlignmentTurnsTowardVisibleCenterWhenNormalDisagrees
   const auto alignment = mission.update(0.4, telemetry);
 
   ASSERT_EQ(mission.state(), MissionState::GateAlign);
-  EXPECT_NEAR(
-    alignment.target_yaw,
-    std::atan2(telemetry.gate_horizontal_error_m, telemetry.gate_forward_distance_m),
-    1e-6);
-  EXPECT_LT(alignment.target_yaw, 0.0);
+  EXPECT_NEAR(alignment.target_yaw, 0.0, 1e-6);
+
+  const auto following = mission.update(0.5, telemetry);
+  EXPECT_NEAR(following.target_yaw, -0.035, 1e-6);
+  EXPECT_LT(following.target_yaw, 0.0);
+}
+
+TEST(MissionController, GateAlignmentYawTargetDoesNotJumpAtVisualAcquisition)
+{
+  MissionConfig config{};
+  config.allow_mission_start = true;
+  config.allow_arming_command = true;
+  config.warmup_duration_s = 0.0;
+  config.enable_gate_alignment = true;
+  config.enable_gate_crossing = true;
+  config.gate_search_hold_mode = true;
+  config.preflight_stable_s = 0.0;
+  config.enable_per_gate_heading = true;
+  config.max_gate_heading_step_rad = 1.0;
+  config.gate_search_yaw_rate_rad_s = 0.35;
+  MissionController mission{config};
+  auto telemetry = valid_telemetry();
+
+  advance_gate_search_to_takeoff(mission, telemetry);
+  telemetry.z = -1.0;
+  telemetry.heading = 0.0;
+  telemetry.gate_guidance_valid = true;
+  telemetry.gate_guidance_age_s = 0.0;
+  telemetry.gate_forward_distance_m = 2.0;
+  telemetry.gate_horizontal_error_m = -2.0;
+
+  const auto acquired = mission.update(0.4, telemetry);
+  ASSERT_EQ(mission.state(), MissionState::GateAlign);
+  EXPECT_NEAR(acquired.target_yaw, 0.0, 1e-6);
+
+  const auto following = mission.update(0.5, telemetry);
+  EXPECT_NEAR(following.target_yaw, -0.035, 1e-6);
+}
+
+TEST(MissionController, GateAlignmentYawTargetStartsAtCurrentHeadingAfterSearchRotation)
+{
+  MissionConfig config{};
+  config.allow_mission_start = true;
+  config.allow_arming_command = true;
+  config.warmup_duration_s = 0.0;
+  config.enable_gate_alignment = true;
+  config.enable_gate_crossing = true;
+  config.gate_search_hold_mode = true;
+  config.preflight_stable_s = 0.0;
+  config.enable_per_gate_heading = true;
+  config.max_gate_heading_step_rad = 1.0;
+  config.gate_search_yaw_rate_rad_s = 0.35;
+  MissionController mission{config};
+  auto telemetry = valid_telemetry();
+
+  advance_gate_search_to_takeoff(mission, telemetry);
+  telemetry.z = -1.0;
+  telemetry.heading = 0.4;
+  telemetry.gate_guidance_valid = true;
+  telemetry.gate_guidance_age_s = 0.0;
+  telemetry.gate_forward_distance_m = 2.0;
+  telemetry.gate_horizontal_error_m = -2.0;
+
+  const auto acquired = mission.update(0.4, telemetry);
+  ASSERT_EQ(mission.state(), MissionState::GateAlign);
+  EXPECT_NEAR(acquired.target_yaw, telemetry.heading, 1e-6);
+}
+
+TEST(MissionController, GateAlignmentYawTargetHoldsWhenVioPredictionErrorIsHigh)
+{
+  MissionConfig config{};
+  config.allow_mission_start = true;
+  config.allow_arming_command = true;
+  config.warmup_duration_s = 0.0;
+  config.enable_gate_alignment = true;
+  config.enable_gate_crossing = true;
+  config.gate_search_hold_mode = true;
+  config.preflight_stable_s = 0.0;
+  config.enable_per_gate_heading = true;
+  config.max_gate_heading_step_rad = 1.0;
+  config.gate_search_yaw_rate_rad_s = 0.35;
+  config.vio_search_slowdown_ratio = 0.5;
+  config.vio_search_hold_ratio = 0.8;
+  MissionController mission{config};
+  auto telemetry = valid_telemetry();
+
+  advance_gate_search_to_takeoff(mission, telemetry);
+  telemetry.z = -1.0;
+  telemetry.heading = 0.0;
+  telemetry.gate_guidance_valid = true;
+  telemetry.gate_guidance_age_s = 0.0;
+  telemetry.gate_forward_distance_m = 2.0;
+  telemetry.gate_horizontal_error_m = -2.0;
+  telemetry.vio_prediction_error_ratio = 0.8;
+  telemetry.vio_prediction_error_age_s = 0.0;
+
+  const auto acquired = mission.update(0.4, telemetry);
+  ASSERT_EQ(mission.state(), MissionState::GateAlign);
+  EXPECT_NEAR(acquired.target_yaw, 0.0, 1e-6);
+
+  const auto held = mission.update(0.5, telemetry);
+  EXPECT_NEAR(held.target_yaw, 0.0, 1e-6);
 }
 
 TEST(MissionController, GateNormalBuildsPreAndPostGateWaypoints)
@@ -3104,14 +3223,34 @@ TEST(MissionController, SeededRandomizedQualificationCompletesAndLands)
     telemetry.gate_horizontal_error_m = 0.5 * std::tan(turn);
     telemetry.gate_vertical_error_m = 0.0;
     telemetry.gate_centered = false;
+    const double observed_gate_range = std::hypot(
+      telemetry.gate_forward_distance_m, telemetry.gate_horizontal_error_m);
 
     const auto aligning = mission.update(now_s, telemetry);
     now_s += 0.1;
     ASSERT_EQ(mission.state(), MissionState::GateAlign);
-    EXPECT_NEAR(aligning.target_yaw, desired_heading, 1e-6);
+    EXPECT_NEAR(aligning.target_yaw, heading, 1e-6);
+
+    double commanded_heading = aligning.target_yaw;
+    for (std::size_t step = 0; step < 30U; ++step) {
+      const double heading_error = std::atan2(
+        std::sin(desired_heading - commanded_heading),
+        std::cos(desired_heading - commanded_heading));
+      if (std::abs(heading_error) <= 1e-6) {
+        break;
+      }
+      telemetry.heading = commanded_heading;
+      telemetry.gate_forward_distance_m = observed_gate_range * std::cos(heading_error);
+      telemetry.gate_horizontal_error_m = observed_gate_range * std::sin(heading_error);
+      telemetry.gate_centered = false;
+      commanded_heading = mission.update(now_s, telemetry).target_yaw;
+      now_s += 0.1;
+    }
+    EXPECT_NEAR(commanded_heading, desired_heading, 1e-6);
 
     heading = desired_heading;
     telemetry.heading = heading;
+    telemetry.gate_forward_distance_m = observed_gate_range;
     telemetry.gate_horizontal_error_m = 0.0;
     telemetry.gate_centered = true;
     mission.update(now_s, telemetry);

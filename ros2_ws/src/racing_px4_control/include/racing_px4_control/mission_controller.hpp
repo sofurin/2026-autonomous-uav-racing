@@ -286,7 +286,9 @@ private:
   double vio_trajectory_speed_scale(const Telemetry & telemetry) const;
   void update_gate_cross_visual_target(const Telemetry & telemetry);
   void update_gate_approach_visual_target(const Telemetry & telemetry);
-  void update_active_gate_heading(const Telemetry & telemetry);
+  void update_active_gate_heading(
+    const Telemetry & telemetry, double maximum_yaw_delta_rad);
+  double vio_search_rate_scale(const Telemetry & telemetry) const;
   bool gate_normal_is_fresh(const Telemetry & telemetry) const;
   void update_search_heading(double now_s, const Telemetry & telemetry);
   bool flight_boundary_exceeded(const Telemetry & telemetry) const;
