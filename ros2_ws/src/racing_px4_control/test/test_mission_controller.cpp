@@ -2435,6 +2435,46 @@ TEST(MissionController, QualificationGateUsesPerLegHeadingForCrossing)
   EXPECT_GT(crossing.target_x, 0.0);
 }
 
+TEST(MissionController, GateAlignmentTurnsTowardVisibleCenterWhenNormalDisagrees)
+{
+  MissionConfig config{};
+  config.allow_mission_start = true;
+  config.allow_arming_command = true;
+  config.warmup_duration_s = 0.0;
+  config.enable_gate_alignment = true;
+  config.enable_gate_crossing = true;
+  config.gate_search_hold_mode = true;
+  config.preflight_stable_s = 0.0;
+  config.enable_per_gate_heading = true;
+  config.enable_gate_normal_path = true;
+  config.max_gate_heading_step_rad = 1.0;
+  MissionController mission{config};
+  auto telemetry = valid_telemetry();
+
+  advance_gate_search_to_takeoff(mission, telemetry);
+  telemetry.z = -1.0;
+  telemetry.heading = 0.0;
+  telemetry.gate_guidance_valid = true;
+  telemetry.gate_guidance_age_s = 0.0;
+  telemetry.gate_forward_distance_m = 2.59;
+  telemetry.gate_horizontal_error_m = -2.09;
+  telemetry.gate_vertical_error_m = -0.08;
+  telemetry.gate_normal_valid = true;
+  telemetry.gate_normal_age_s = 0.0;
+  telemetry.gate_normal_forward = 0.717;
+  telemetry.gate_normal_right = 0.695;
+  telemetry.gate_normal_down = 0.043;
+
+  const auto alignment = mission.update(0.4, telemetry);
+
+  ASSERT_EQ(mission.state(), MissionState::GateAlign);
+  EXPECT_NEAR(
+    alignment.target_yaw,
+    std::atan2(telemetry.gate_horizontal_error_m, telemetry.gate_forward_distance_m),
+    1e-6);
+  EXPECT_LT(alignment.target_yaw, 0.0);
+}
+
 TEST(MissionController, GateNormalBuildsPreAndPostGateWaypoints)
 {
   MissionConfig config{};
@@ -2467,7 +2507,7 @@ TEST(MissionController, GateNormalBuildsPreAndPostGateWaypoints)
   telemetry.gate_normal_down = 0.0;
   const auto alignment = mission.update(0.4, telemetry);
   ASSERT_EQ(mission.state(), MissionState::GateAlign);
-  EXPECT_NEAR(alignment.target_yaw, std::acos(-1.0) / 6.0, 1e-6);
+  EXPECT_NEAR(alignment.target_yaw, 0.0, 1e-6);
 
   telemetry.gate_centered = true;
   mission.update(0.5, telemetry);

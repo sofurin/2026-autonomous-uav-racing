@@ -1475,22 +1475,26 @@ void MissionController::update_active_gate_heading(const Telemetry & telemetry)
     telemetry.gate_horizontal_error_m,
     std::max(1e-3, telemetry.gate_forward_distance_m));
   const double maximum_step = std::max(0.0, config_.max_gate_heading_step_rad);
+  // Yaw is a visual-servoing command: keep the gate opening centred in the
+  // camera.  A fitted plane normal can legitimately differ from the line of
+  // sight, and a noisy edge-on fit must never turn the camera away from a
+  // visible gate.  The normal still defines the pre/cross/post trajectory
+  // direction below; it no longer overrides the centring command.
+  active_gate_heading_ = wrapped_angle(
+    telemetry.heading + std::clamp(bearing_error, -maximum_step, maximum_step));
   if (config_.enable_gate_normal_path && gate_normal_is_fresh(telemetry)) {
+    const double down = std::clamp(telemetry.gate_normal_down, -1.0, 1.0);
+    const double horizontal = std::sqrt(std::max(0.0, 1.0 - down * down));
     const double normal_bearing = std::atan2(
       telemetry.gate_normal_right,
       std::max(1e-6, telemetry.gate_normal_forward));
-    active_gate_heading_ = wrapped_angle(
-      telemetry.heading + std::clamp(normal_bearing, -maximum_step, maximum_step));
-    const double down = std::clamp(telemetry.gate_normal_down, -1.0, 1.0);
-    const double horizontal = std::sqrt(std::max(0.0, 1.0 - down * down));
-    active_gate_direction_x_ = horizontal * std::cos(active_gate_heading_);
-    active_gate_direction_y_ = horizontal * std::sin(active_gate_heading_);
+    const double normal_heading = wrapped_angle(telemetry.heading + normal_bearing);
+    active_gate_direction_x_ = horizontal * std::cos(normal_heading);
+    active_gate_direction_y_ = horizontal * std::sin(normal_heading);
     active_gate_direction_z_ = down;
     active_gate_normal_valid_ = true;
     return;
   }
-  active_gate_heading_ = wrapped_angle(
-    telemetry.heading + std::clamp(bearing_error, -maximum_step, maximum_step));
   active_gate_direction_x_ = std::cos(active_gate_heading_);
   active_gate_direction_y_ = std::sin(active_gate_heading_);
   active_gate_direction_z_ = 0.0;
