@@ -167,8 +167,8 @@ TEST(ObsDetector, LostTrackReleasesTargetLockForReacquisition) {
   EXPECT_EQ(*lock.select_index(replacement), 0);
 }
 
-TEST(ObsDetector, InitialSelectionScoresConfidenceAndCameraBearing) {
-  ObsTargetLock lock{TargetLockConfig{0.35, 0.75, 0.35}};
+TEST(ObsDetector, InitialSelectionRejectsLowConfidenceClutterBeforeRanking) {
+  ObsTargetLock lock{TargetLockConfig{0.35, 0.75, 0.35, 0.50}};
 
   Obstacle near_clutter;
   near_clutter.kind = ObstacleKind::SquareFrame;
@@ -182,6 +182,26 @@ TEST(ObsDetector, InitialSelectionScoresConfidenceAndCameraBearing) {
 
   const auto selected =
       lock.select_index(std::vector<Obstacle>{near_clutter, stable_gate});
+  ASSERT_TRUE(selected.has_value());
+  EXPECT_EQ(*selected, 1);
+}
+
+TEST(ObsDetector, InitialSelectionPrefersNearestEligibleForwardGate) {
+  ObsTargetLock lock{TargetLockConfig{0.35, 0.75, 0.35, 0.50}};
+
+  Obstacle nearer_gate;
+  nearer_gate.kind = ObstacleKind::SquareFrame;
+  nearer_gate.center = Eigen::Vector3d(0.15, 0.05, 1.2);
+  nearer_gate.quality = 0.65;
+
+  Obstacle farther_gate;
+  farther_gate.kind = ObstacleKind::SquareFrame;
+  farther_gate.center = Eigen::Vector3d(0.0, 0.0, 2.4);
+  farther_gate.quality = 0.85;
+
+  const auto selected =
+      lock.select_index(std::vector<Obstacle>{farther_gate, nearer_gate});
+
   ASSERT_TRUE(selected.has_value());
   EXPECT_EQ(*selected, 1);
 }

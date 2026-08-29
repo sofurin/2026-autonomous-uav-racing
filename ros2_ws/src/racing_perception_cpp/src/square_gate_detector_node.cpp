@@ -163,7 +163,8 @@ public:
     target_lock_ = ObsTargetLock(TargetLockConfig{
         declare_parameter<double>("target_lock_max_horizontal_jump_m", 0.35),
         declare_parameter<double>("target_lock_max_vertical_jump_m", 0.75),
-        declare_parameter<double>("target_lock_max_depth_jump_m", 0.35)});
+        declare_parameter<double>("target_lock_max_depth_jump_m", 0.35),
+        min_guidance_confidence_});
 
     locked_pixel_stride_ = declare_parameter<int>("locked_pixel_stride", 4);
     if (locked_pixel_stride_ < 1)

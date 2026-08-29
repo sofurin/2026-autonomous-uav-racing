@@ -111,6 +111,8 @@ public:
       throw std::invalid_argument("max_vertical_jump_m must be positive");
     if (cfg_.max_depth_jump_m <= 0.0)
       throw std::invalid_argument("max_depth_jump_m must be positive");
+    if (cfg_.min_initial_quality < 0.0 || cfg_.min_initial_quality > 1.0)
+      throw std::invalid_argument("min_initial_quality must be in [0, 1]");
   }
 
   bool locked() const { return locked_; }
@@ -168,14 +170,20 @@ public:
       return std::nullopt;
     if (!ref_center_) {
       std::optional<int> best_index;
-      double best_score = -std::numeric_limits<double>::infinity();
+      double best_forward = std::numeric_limits<double>::infinity();
+      double best_quality = -std::numeric_limits<double>::infinity();
       for (int i = 0; i < static_cast<int>(obstacles.size()); ++i) {
         if (locked_kind_ && obstacles[i].kind != *locked_kind_)
           continue;
-        const double score = initial_candidate_score(obstacles[i]);
-        if (!best_index || score > best_score) {
+        const double forward = obstacles[i].center.z();
+        if (!obstacles[i].center.allFinite() || forward <= 0.0 ||
+            obstacles[i].quality < cfg_.min_initial_quality)
+          continue;
+        if (!best_index || forward < best_forward ||
+            (forward == best_forward && obstacles[i].quality > best_quality)) {
           best_index = i;
-          best_score = score;
+          best_forward = forward;
+          best_quality = obstacles[i].quality;
         }
       }
       if (!best_index)
@@ -232,19 +240,6 @@ public:
   }
 
 private:
-  static double initial_candidate_score(const Obstacle &obstacle) {
-    // Detector quality remains the primary signal.  A bounded bearing penalty
-    // breaks near-equal ties in favour of gates closer to the camera axis,
-    // without making the nearest depth candidate win by construction.
-    constexpr double kBearingPenalty = 0.20;
-    constexpr double kHalfPi = 1.5707963267948966;
-    const double lateral = std::hypot(obstacle.center.x(), obstacle.center.y());
-    const double forward = std::max(0.0, obstacle.center.z());
-    const double normalized_bearing =
-        std::clamp(std::atan2(lateral, forward) / kHalfPi, 0.0, 1.0);
-    return obstacle.quality - kBearingPenalty * normalized_bearing;
-  }
-
   TargetLockConfig cfg_;
   std::optional<Eigen::Vector3d> ref_center_;
   std::optional<ObstacleKind> locked_kind_;
