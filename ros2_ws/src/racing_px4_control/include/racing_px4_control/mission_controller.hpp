@@ -285,7 +285,7 @@ private:
   bool vio_trajectory_allows_gate_cross(const Telemetry & telemetry) const;
   double vio_trajectory_speed_scale(const Telemetry & telemetry) const;
   void update_gate_cross_visual_target(const Telemetry & telemetry);
-  void update_gate_approach_visual_target(const Telemetry & telemetry);
+  void update_gate_approach_visual_target(const Telemetry & telemetry, double dt_s);
   void update_active_gate_heading(
     const Telemetry & telemetry, double maximum_yaw_delta_rad);
   double vio_search_rate_scale(const Telemetry & telemetry) const;
@@ -361,6 +361,7 @@ private:
   double gate_approach_start_y_{0.0};
   double gate_approach_start_z_{0.0};
   double gate_approach_distance_m_{0.0};
+  double gate_approach_target_updated_s_{0.0};
   double gate_cross_target_x_{0.0};
   double gate_cross_target_y_{0.0};
   double gate_cross_target_z_{0.0};
