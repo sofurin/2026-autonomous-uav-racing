@@ -627,6 +627,41 @@ TEST(MissionController, GateSearchRequiresStableGuidanceBeforeAlignment)
   EXPECT_EQ(mission.state(), MissionState::GateAlign);
 }
 
+TEST(MissionController, GateSearchFreezesAtFirstCredibleVisualObservation)
+{
+  MissionConfig config{};
+  config.allow_mission_start = true;
+  config.enable_gate_alignment = true;
+  config.gate_search_hold_mode = true;
+  config.preflight_stable_s = 0.0;
+  config.warmup_duration_s = 0.0;
+  config.takeoff_altitude_m = 1.5;
+  config.max_altitude_m = 3.0;
+  config.gate_acquire_hold_s = 0.4;
+  config.gate_search_yaw_amplitude_rad = 1.0;
+  config.gate_search_yaw_rate_rad_s = 0.5;
+  MissionController mission{config};
+  auto telemetry = valid_telemetry();
+
+  advance_gate_search_to_takeoff(mission, telemetry);
+  telemetry.z = -1.5;
+  mission.update(0.4, telemetry);
+  ASSERT_EQ(mission.state(), MissionState::GateSearchHold);
+
+  const auto scanning = mission.update(0.6, telemetry);
+  ASSERT_GT(scanning.target_yaw, telemetry.heading);
+  telemetry.heading = scanning.target_yaw;
+  telemetry.gate_guidance_valid = true;
+  telemetry.gate_guidance_age_s = 0.0;
+  telemetry.gate_forward_distance_m = 1.5;
+
+  const auto acquiring = mission.update(0.7, telemetry);
+
+  ASSERT_EQ(mission.state(), MissionState::GateSearchHold);
+  EXPECT_NEAR(acquiring.target_yaw, telemetry.heading, 1e-6);
+  EXPECT_NEAR(acquiring.target_z, telemetry.z, 1e-6);
+}
+
 TEST(MissionController, GateSearchToleratesABriefDetectionDropoutAtConfirmation)
 {
   MissionConfig config{};

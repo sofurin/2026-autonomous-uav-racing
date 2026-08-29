@@ -479,6 +479,13 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
         begin_gate_alignment(telemetry, now_s);
       } else if (now_s - phase_started_s_ > std::max(0.0, config_.gate_search_timeout_s)) {
         return fail(now_s, telemetry, "gate search timed out without valid guidance");
+      } else if (gate_acquire_started_) {
+        // The first credible visual observation changes the task from search
+        // to confirmation.  Freeze at the measured pose instead of sweeping
+        // the candidate out of the camera while the hold timer accumulates.
+        search_heading_ = telemetry.heading;
+        gate_search_hold_z_ = telemetry.z;
+        search_last_update_s_ = now_s;
       } else {
         update_search_heading(now_s, telemetry);
       }
