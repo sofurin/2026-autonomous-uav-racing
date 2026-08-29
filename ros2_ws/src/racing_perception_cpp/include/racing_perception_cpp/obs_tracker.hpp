@@ -17,6 +17,14 @@
 
 namespace racing_perception_cpp {
 
+inline bool mission_state_requires_target_reset(
+    const std::string &previous_state, const std::string &current_state) {
+  if (previous_state == current_state)
+    return false;
+  return current_state == "standby" || current_state == "takeoff" ||
+         current_state == "gate_search_hold";
+}
+
 // ================================================================
 // ObsCenterTracker
 // ================================================================

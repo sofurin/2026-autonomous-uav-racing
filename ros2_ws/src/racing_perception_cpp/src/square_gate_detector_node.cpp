@@ -68,6 +68,8 @@ public:
         "expected_shape_topic", "/offboard_mission/expected_gate_shape");
     target_epoch_topic_ = declare_parameter<std::string>(
         "target_epoch_topic", "/offboard_mission/target_epoch");
+    mission_state_topic_ = declare_parameter<std::string>(
+        "mission_state_topic", "/offboard_mission/state");
 
     const double rate_hz =
         declare_parameter<double>("processing_rate_hz", 30.0);
@@ -239,6 +241,9 @@ public:
     target_epoch_sub_ = create_subscription<std_msgs::msg::UInt32>(
         target_epoch_topic_, task_qos,
         std::bind(&SquareGateDetectorNode::target_epoch_callback, this, _1));
+    mission_state_sub_ = create_subscription<std_msgs::msg::String>(
+        mission_state_topic_, task_qos,
+        std::bind(&SquareGateDetectorNode::mission_state_callback, this, _1));
 
     RCLCPP_INFO(
         get_logger(),
@@ -271,6 +276,12 @@ private:
       target_epoch_ = msg->data;
       release_target();
     }
+  }
+
+  void mission_state_callback(const std_msgs::msg::String::SharedPtr msg) {
+    if (mission_state_requires_target_reset(mission_state_, msg->data))
+      release_target();
+    mission_state_ = msg->data;
   }
 
   void camera_info_callback(const sensor_msgs::msg::CameraInfo::SharedPtr msg) {
@@ -633,7 +644,7 @@ private:
       size_topic_, opening_size_topic_, confidence_topic_, shape_topic_,
       valid_topic_, guidance_error_topic_, safe_half_topic_,
       geometry_passable_topic_, centered_topic_, guidance_valid_topic_;
-  std::string expected_shape_topic_, target_epoch_topic_;
+  std::string expected_shape_topic_, target_epoch_topic_, mission_state_topic_;
   bool enable_circle_detection_ = false;
   int64_t period_ns_ = 0;
   double expected_opening_w_ = 1.2, expected_opening_h_ = 0.7;
@@ -656,6 +667,7 @@ private:
   std::optional<CameraIntrinsics> intrinsics_;
   std::optional<ObstacleKind> expected_gate_shape_;
   uint32_t target_epoch_ = 0;
+  std::string mission_state_;
   std::string frame_id_;
   std::optional<int64_t> last_processed_ns_;
   int errors_ = 0;
@@ -674,6 +686,7 @@ private:
   rclcpp::Subscription<sensor_msgs::msg::Image>::SharedPtr depth_sub_;
   rclcpp::Subscription<std_msgs::msg::String>::SharedPtr expected_shape_sub_;
   rclcpp::Subscription<std_msgs::msg::UInt32>::SharedPtr target_epoch_sub_;
+  rclcpp::Subscription<std_msgs::msg::String>::SharedPtr mission_state_sub_;
   rclcpp::Publisher<geometry_msgs::msg::PoseStamped>::SharedPtr pose_pub_;
   rclcpp::Publisher<geometry_msgs::msg::Vector3Stamped>::SharedPtr normal_pub_;
   rclcpp::Publisher<geometry_msgs::msg::Vector3Stamped>::SharedPtr size_pub_;

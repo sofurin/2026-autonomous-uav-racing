@@ -294,6 +294,20 @@ TEST(ObsDetector, TrackingTimeoutKeepsGateKindUntilTargetEpochRelease) {
   EXPECT_EQ(*selected, 1);
 }
 
+TEST(ObsDetector, MissionStateTransitionsReleaseStaleTargetIdentity) {
+  EXPECT_TRUE(mission_state_requires_target_reset("", "standby"));
+  EXPECT_FALSE(mission_state_requires_target_reset("standby", "standby"));
+  EXPECT_FALSE(
+      mission_state_requires_target_reset("wait_for_arm", "warmup"));
+  EXPECT_TRUE(mission_state_requires_target_reset("warmup", "takeoff"));
+  EXPECT_FALSE(mission_state_requires_target_reset("takeoff", "takeoff"));
+  EXPECT_FALSE(mission_state_requires_target_reset("takeoff", "gate_align"));
+  EXPECT_TRUE(
+      mission_state_requires_target_reset("gate_align", "gate_search_hold"));
+  EXPECT_FALSE(
+      mission_state_requires_target_reset("gate_search_hold", "gate_align"));
+}
+
 TEST(ObsDetector, LowConfidenceDetectionIsDiagnosticsOnly) {
   Obstacle detection;
   detection.quality = 0.29;
