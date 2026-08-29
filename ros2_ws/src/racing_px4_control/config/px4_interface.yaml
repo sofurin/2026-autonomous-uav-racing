@@ -41,6 +41,11 @@ offboard_mission:
     gate_acquire_hold_s: 0.4
     # Bridge only short detector dropouts; longer gaps still reset acquisition.
     gate_acquire_dropout_grace_s: 0.15
+    # Confirm a target with several distinct frames and reject candidates whose
+    # VIO-world center drifts like the false near-frame lock seen in flight.
+    gate_acquire_evidence_window_s: 0.6
+    gate_acquire_min_observations: 4
+    gate_acquire_max_center_drift_m: 0.25
     gate_alignment_reacquire_timeout_s: 1.0
     # Same-gate reacquisition stays near its last observed center. Unknown
     # next-gate search still uses the full configured altitude envelope.

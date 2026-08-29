@@ -89,6 +89,17 @@ public:
     config.gate_acquire_hold_s = declare_parameter("gate_acquire_hold_s", 0.0);
     config.gate_acquire_dropout_grace_s =
       declare_parameter("gate_acquire_dropout_grace_s", 0.15);
+    config.gate_acquire_evidence_window_s = declare_parameter(
+      "gate_acquire_evidence_window_s", 0.0);
+    const auto gate_acquire_min_observations = declare_parameter<int64_t>(
+      "gate_acquire_min_observations", 0);
+    if (gate_acquire_min_observations < 0) {
+      throw std::invalid_argument("gate_acquire_min_observations cannot be negative");
+    }
+    config.gate_acquire_min_observations =
+      static_cast<std::size_t>(gate_acquire_min_observations);
+    config.gate_acquire_max_center_drift_m = declare_parameter(
+      "gate_acquire_max_center_drift_m", 0.0);
     config.gate_alignment_reacquire_timeout_s = declare_parameter(
       "gate_alignment_reacquire_timeout_s", 0.0);
     config.gate_reacquire_vertical_half_span_m = declare_parameter(

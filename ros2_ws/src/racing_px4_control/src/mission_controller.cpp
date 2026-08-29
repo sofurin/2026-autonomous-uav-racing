@@ -224,12 +224,16 @@ MissionController::MissionController(MissionConfig config)
     !std::isfinite(config_.gate_search_vertical_rate_m_s) ||
     !std::isfinite(config_.gate_acquire_hold_s) ||
     !std::isfinite(config_.gate_acquire_dropout_grace_s) ||
+    !std::isfinite(config_.gate_acquire_evidence_window_s) ||
+    !std::isfinite(config_.gate_acquire_max_center_drift_m) ||
     !std::isfinite(config_.gate_alignment_reacquire_timeout_s) ||
     !std::isfinite(config_.gate_reacquire_vertical_half_span_m) ||
     config_.gate_search_vertical_min_altitude_m < 0.0 ||
     config_.gate_search_vertical_rate_m_s < 0.0 ||
     config_.gate_acquire_hold_s < 0.0 ||
     config_.gate_acquire_dropout_grace_s < 0.0 ||
+    config_.gate_acquire_evidence_window_s < 0.0 ||
+    config_.gate_acquire_max_center_drift_m < 0.0 ||
     config_.gate_alignment_reacquire_timeout_s < 0.0 ||
     config_.gate_reacquire_vertical_half_span_m < 0.0 ||
     config_.gate_search_vertical_min_altitude_m > config_.max_altitude_m)
@@ -329,6 +333,10 @@ bool MissionController::start(const double now_s)
   post_approach_alignment_ = false;
   completed_gate_count_ = 0;
   active_gate_lock_valid_ = false;
+  gate_acquire_started_ = false;
+  gate_acquire_anchor_valid_ = false;
+  gate_acquire_last_observation_s_ = -1.0;
+  gate_acquire_observation_times_s_.clear();
   target_memory_ = GateTargetMemory{};
   completed_gate_centers_.clear();
   inter_gate_ready_s_ = 0.0;
@@ -1720,25 +1728,66 @@ bool MissionController::gate_acquisition_confirmed(
 
   if (!guidance_is_fresh && !brief_dropout) {
     gate_acquire_started_ = false;
+    gate_acquire_anchor_valid_ = false;
+    gate_acquire_last_observation_s_ = -1.0;
+    gate_acquire_observation_times_s_.clear();
     if (!preserve_gate_lock_during_acquisition_) {
       active_gate_lock_valid_ = false;
       target_memory_.candidate_valid = false;
     }
     return false;
   }
+
+  const double evidence_window_s =
+    std::max(0.0, config_.gate_acquire_evidence_window_s);
+  const bool evidence_mode = evidence_window_s > 0.0 &&
+    config_.gate_acquire_min_observations > 0U;
+  if (evidence_mode) {
+    while (!gate_acquire_observation_times_s_.empty() &&
+      now_s - gate_acquire_observation_times_s_.front() > evidence_window_s)
+    {
+      gate_acquire_observation_times_s_.pop_front();
+    }
+  }
+  if (guidance_is_fresh) {
+    const GateWorldCenter candidate = target_memory_.candidate_center;
+    const double maximum_drift_m =
+      std::max(0.0, config_.gate_acquire_max_center_drift_m);
+    const bool candidate_drifted = gate_acquire_anchor_valid_ &&
+      maximum_drift_m > 0.0 &&
+      std::hypot(
+        candidate.x_m - gate_acquire_anchor_.x_m,
+        candidate.y_m - gate_acquire_anchor_.y_m) > maximum_drift_m;
+    if (!gate_acquire_started_ || candidate_drifted) {
+      gate_acquire_started_ = true;
+      gate_acquire_started_s_ = now_s;
+      gate_acquire_anchor_ = candidate;
+      gate_acquire_anchor_valid_ = true;
+      gate_acquire_last_observation_s_ = -1.0;
+      gate_acquire_observation_times_s_.clear();
+    }
+
+    if (evidence_mode) {
+      const double observation_s = now_s - telemetry.gate_guidance_age_s;
+      if (std::isfinite(observation_s) &&
+        now_s - observation_s <= evidence_window_s &&
+        observation_s > gate_acquire_last_observation_s_ + 1e-4)
+      {
+        gate_acquire_observation_times_s_.push_back(observation_s);
+        gate_acquire_last_observation_s_ = observation_s;
+      }
+    }
+  }
+
+  const bool enough_evidence = !evidence_mode ||
+    gate_acquire_observation_times_s_.size() >=
+    config_.gate_acquire_min_observations;
   const double hold_s = std::max(0.0, config_.gate_acquire_hold_s);
   if (hold_s <= 0.0) {
-    return guidance_is_fresh;
+    return guidance_is_fresh && enough_evidence;
   }
-  if (!gate_acquire_started_) {
-    if (!guidance_is_fresh) {
-      return false;
-    }
-    gate_acquire_started_ = true;
-    gate_acquire_started_s_ = now_s;
-    return false;
-  }
-  return now_s - gate_acquire_started_s_ >= hold_s;
+  return gate_acquire_started_ && enough_evidence &&
+    now_s - gate_acquire_started_s_ >= hold_s;
 }
 
 bool MissionController::guidance_world_center(
@@ -1847,6 +1896,9 @@ void MissionController::begin_gate_alignment(
 {
   search_is_reacquisition_ = false;
   gate_acquire_started_ = false;
+  gate_acquire_anchor_valid_ = false;
+  gate_acquire_last_observation_s_ = -1.0;
+  gate_acquire_observation_times_s_.clear();
   preserve_gate_lock_during_acquisition_ = false;
   if (!post_approach) {
     active_gate_lock_valid_ = guidance_world_center(
@@ -1905,6 +1957,9 @@ void MissionController::begin_gate_reacquisition(
   }
   search_is_reacquisition_ = true;
   gate_acquire_started_ = false;
+  gate_acquire_anchor_valid_ = false;
+  gate_acquire_last_observation_s_ = -1.0;
+  gate_acquire_observation_times_s_.clear();
   preserve_gate_lock_during_acquisition_ = true;
   alignment_centered_ = false;
   alignment_evidence_last_observation_s_ = -1.0;

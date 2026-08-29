@@ -143,6 +143,9 @@ struct MissionConfig
   double gate_search_vertical_rate_m_s{0.0};
   double gate_acquire_hold_s{0.0};
   double gate_acquire_dropout_grace_s{0.15};
+  double gate_acquire_evidence_window_s{0.0};
+  std::size_t gate_acquire_min_observations{0};
+  double gate_acquire_max_center_drift_m{0.0};
   double gate_alignment_reacquire_timeout_s{0.0};
   double gate_reacquire_vertical_half_span_m{0.25};
   double vio_search_slowdown_ratio{0.5};
@@ -335,6 +338,10 @@ private:
   double search_vertical_max_altitude_m_{0.0};
   bool gate_acquire_started_{false};
   double gate_acquire_started_s_{0.0};
+  GateWorldCenter gate_acquire_anchor_{};
+  bool gate_acquire_anchor_valid_{false};
+  double gate_acquire_last_observation_s_{-1.0};
+  std::deque<double> gate_acquire_observation_times_s_{};
   bool preserve_gate_lock_during_acquisition_{false};
   bool preflight_stability_started_{false};
   double preflight_stable_since_s_{0.0};

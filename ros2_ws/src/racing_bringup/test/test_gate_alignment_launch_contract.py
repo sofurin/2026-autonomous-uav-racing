@@ -445,6 +445,9 @@ class GateAlignmentLaunchContractTest(unittest.TestCase):
         self.assertIn("gate_search_vertical_rate_m_s: 0.15", config)
         self.assertIn("gate_acquire_hold_s: 0.4", config)
         self.assertIn("gate_acquire_dropout_grace_s: 0.15", config)
+        self.assertIn("gate_acquire_evidence_window_s: 0.6", config)
+        self.assertIn("gate_acquire_min_observations: 4", config)
+        self.assertIn("gate_acquire_max_center_drift_m: 0.25", config)
         self.assertIn("gate_alignment_reacquire_timeout_s: 1.0", config)
         self.assertIn("gate_reacquire_vertical_half_span_m: 0.25", config)
 
