@@ -194,7 +194,10 @@ public:
     std::vector<Candidate> admissible;
 
     for (int i = 0; i < static_cast<int>(obstacles.size()); ++i) {
-      if (!cfg_.allow_partial_targets && obstacles[i].partial)
+      // Partial geometry cannot acquire or provisionally replace a target,
+      // but it may continue an already-confirmed identity when it passes the
+      // same spatial and kind association gates as a full frame.
+      if (!cfg_.allow_partial_targets && obstacles[i].partial && !locked_)
         continue;
       if (locked_kind_ && obstacles[i].kind != *locked_kind_)
         continue;

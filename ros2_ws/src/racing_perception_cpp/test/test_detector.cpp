@@ -255,7 +255,7 @@ TEST(ObsDetector, PartialFrameTargetLockRequiresExplicitOptIn) {
   EXPECT_EQ(selection->index, 0);
 }
 
-TEST(ObsDetector, ConfirmedTargetLockIgnoresAdmissiblePartialFrame) {
+TEST(ObsDetector, ConfirmedTargetLockAcceptsAdmissiblePartialContinuation) {
   ObsTargetLock lock{TargetLockConfig{0.35, 0.75, 0.35, 0.18}};
   Obstacle target;
   target.kind = ObstacleKind::SquareFrame;
@@ -268,7 +268,10 @@ TEST(ObsDetector, ConfirmedTargetLockIgnoresAdmissiblePartialFrame) {
   partial_continuation.partial = true;
   partial_continuation.quality = 0.95;
 
-  EXPECT_FALSE(lock.select_target({partial_continuation}).has_value());
+  const auto selection = lock.select_target({partial_continuation});
+  ASSERT_TRUE(selection.has_value());
+  EXPECT_EQ(selection->index, 0);
+  EXPECT_FALSE(selection->restart_confirmation);
 }
 
 TEST(ObsDetector, DetectorQualityCanEnterTargetLockBelowGuidanceThreshold) {
