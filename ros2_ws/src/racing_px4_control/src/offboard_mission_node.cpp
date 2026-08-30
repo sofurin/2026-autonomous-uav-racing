@@ -332,6 +332,11 @@ public:
         telemetry_.gate_forward_distance_m = msg->vector.z;
         last_gate_guidance_rx_ = now();
         gate_guidance_received_ = true;
+        ++telemetry_.gate_guidance_observation_sequence;
+        const GateShape expected_shape = mission_->expected_gate_shape();
+        telemetry_.gate_guidance_observation_shape =
+          expected_shape == GateShape::Unknown ?
+          telemetry_.gate_shape : expected_shape;
       });
     gate_guidance_valid_sub_ = create_subscription<std_msgs::msg::Bool>(
       gate_guidance_valid_topic, 10,

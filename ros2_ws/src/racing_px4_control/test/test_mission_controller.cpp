@@ -657,6 +657,116 @@ TEST(MissionController, GateSearchRequiresEnoughFreshObservations)
   EXPECT_EQ(mission.state(), MissionState::GateAlign);
 }
 
+TEST(MissionController, GateSearchCountsValidGuidanceEventsHiddenByLatestInvalidFrame)
+{
+  MissionConfig config{};
+  config.allow_mission_start = true;
+  config.enable_gate_alignment = true;
+  config.gate_search_hold_mode = true;
+  config.preflight_stable_s = 0.0;
+  config.warmup_duration_s = 0.0;
+  config.takeoff_altitude_m = 1.5;
+  config.max_altitude_m = 3.0;
+  config.gate_acquire_hold_s = 0.0;
+  config.gate_acquire_dropout_grace_s = 0.15;
+  config.gate_acquire_evidence_window_s = 0.6;
+  config.gate_acquire_min_observations = 4;
+  config.task_sequence = {GateShape::Rectangle};
+  MissionController mission{config};
+  auto telemetry = valid_telemetry();
+
+  advance_gate_search_to_takeoff(mission, telemetry);
+  telemetry.z = -1.5;
+  telemetry.gate_guidance_valid = false;
+  mission.update(0.4, telemetry);
+  ASSERT_EQ(mission.state(), MissionState::GateSearchHold);
+
+  for (std::uint64_t sequence = 1; sequence <= 4; ++sequence) {
+    telemetry.gate_guidance_observation_sequence = sequence;
+    telemetry.gate_guidance_observation_shape = GateShape::Rectangle;
+    telemetry.gate_guidance_age_s = 0.03;
+    mission.update(0.4 + 0.1 * static_cast<double>(sequence), telemetry);
+  }
+
+  EXPECT_EQ(mission.state(), MissionState::GateAlign);
+}
+
+TEST(MissionController, GateSearchCountsEachGuidanceEventOnlyOnce)
+{
+  MissionConfig config{};
+  config.allow_mission_start = true;
+  config.enable_gate_alignment = true;
+  config.gate_search_hold_mode = true;
+  config.preflight_stable_s = 0.0;
+  config.warmup_duration_s = 0.0;
+  config.takeoff_altitude_m = 1.5;
+  config.max_altitude_m = 3.0;
+  config.gate_acquire_hold_s = 0.0;
+  config.gate_acquire_dropout_grace_s = 0.15;
+  config.gate_acquire_evidence_window_s = 0.6;
+  config.gate_acquire_min_observations = 4;
+  config.task_sequence = {GateShape::Rectangle};
+  MissionController mission{config};
+  auto telemetry = valid_telemetry();
+
+  advance_gate_search_to_takeoff(mission, telemetry);
+  telemetry.z = -1.5;
+  telemetry.gate_guidance_valid = false;
+  telemetry.gate_guidance_observation_sequence = 1;
+  telemetry.gate_guidance_observation_shape = GateShape::Rectangle;
+  telemetry.gate_guidance_age_s = 0.03;
+  mission.update(0.4, telemetry);
+  ASSERT_EQ(mission.state(), MissionState::GateSearchHold);
+
+  mission.update(0.5, telemetry);
+  mission.update(0.6, telemetry);
+  mission.update(0.7, telemetry);
+  mission.update(0.8, telemetry);
+
+  EXPECT_EQ(mission.state(), MissionState::GateSearchHold);
+}
+
+TEST(MissionController, GateSearchRejectsStaleAndWrongShapeGuidanceEvents)
+{
+  MissionConfig config{};
+  config.allow_mission_start = true;
+  config.enable_gate_alignment = true;
+  config.gate_search_hold_mode = true;
+  config.preflight_stable_s = 0.0;
+  config.warmup_duration_s = 0.0;
+  config.takeoff_altitude_m = 1.5;
+  config.max_altitude_m = 3.0;
+  config.gate_acquire_hold_s = 0.0;
+  config.gate_acquire_dropout_grace_s = 0.15;
+  config.gate_acquire_evidence_window_s = 0.6;
+  config.gate_acquire_min_observations = 4;
+  config.task_sequence = {GateShape::Rectangle};
+  MissionController mission{config};
+  auto telemetry = valid_telemetry();
+
+  advance_gate_search_to_takeoff(mission, telemetry);
+  telemetry.z = -1.5;
+  telemetry.gate_guidance_valid = false;
+  mission.update(0.4, telemetry);
+  ASSERT_EQ(mission.state(), MissionState::GateSearchHold);
+
+  for (std::uint64_t sequence = 1; sequence <= 4; ++sequence) {
+    telemetry.gate_guidance_observation_sequence = sequence;
+    telemetry.gate_guidance_observation_shape = GateShape::Rectangle;
+    telemetry.gate_guidance_age_s = 0.16;
+    mission.update(0.4 + 0.1 * static_cast<double>(sequence), telemetry);
+  }
+  EXPECT_EQ(mission.state(), MissionState::GateSearchHold);
+
+  for (std::uint64_t sequence = 5; sequence <= 8; ++sequence) {
+    telemetry.gate_guidance_observation_sequence = sequence;
+    telemetry.gate_guidance_observation_shape = GateShape::Circle;
+    telemetry.gate_guidance_age_s = 0.03;
+    mission.update(0.4 + 0.1 * static_cast<double>(sequence), telemetry);
+  }
+  EXPECT_EQ(mission.state(), MissionState::GateSearchHold);
+}
+
 TEST(MissionController, GateSearchPrunesExpiredEvidenceDuringBriefDropout)
 {
   MissionConfig config{};

@@ -1739,13 +1739,32 @@ double MissionController::landing_target_y() const
 }
 
 bool MissionController::gate_guidance_is_fresh(
-  const Telemetry & telemetry, const double now_s)
+  const Telemetry & telemetry, const double now_s,
+  const bool include_unseen_observation)
 {
   const GateShape expected_shape = expected_gate_shape();
+  const bool unseen_guidance_observation =
+    include_unseen_observation &&
+    telemetry.gate_guidance_observation_sequence != 0U &&
+    telemetry.gate_guidance_observation_sequence !=
+    last_gate_guidance_observation_sequence_;
+  if (unseen_guidance_observation) {
+    last_gate_guidance_observation_sequence_ =
+      telemetry.gate_guidance_observation_sequence;
+  }
+  const GateShape observation_shape = unseen_guidance_observation ?
+    telemetry.gate_guidance_observation_shape : telemetry.gate_shape;
   const bool shape_matches = expected_shape == GateShape::Unknown ||
-    telemetry.gate_shape == expected_shape;
+    observation_shape == expected_shape;
+  const double observation_event_grace_s = std::min(
+    std::max(0.0, config_.gate_acquire_dropout_grace_s),
+    std::max(0.0, config_.gate_guidance_timeout_s));
+  const bool recent_unseen_guidance_observation =
+    unseen_guidance_observation && telemetry.gate_guidance_age_s >= 0.0 &&
+    telemetry.gate_guidance_age_s <= observation_event_grace_s;
   const bool basic_guidance_is_fresh = shape_matches &&
-    telemetry.gate_guidance_valid && telemetry.gate_guidance_age_s >= 0.0 &&
+    (telemetry.gate_guidance_valid || recent_unseen_guidance_observation) &&
+    telemetry.gate_guidance_age_s >= 0.0 &&
     telemetry.gate_guidance_age_s <= config_.gate_guidance_timeout_s &&
     std::isfinite(telemetry.gate_horizontal_error_m) &&
     std::isfinite(telemetry.gate_vertical_error_m) &&
@@ -1786,7 +1805,7 @@ bool MissionController::gate_guidance_is_fresh(
 bool MissionController::gate_acquisition_confirmed(
   const Telemetry & telemetry, const double now_s)
 {
-  const bool guidance_is_fresh = gate_guidance_is_fresh(telemetry, now_s);
+  const bool guidance_is_fresh = gate_guidance_is_fresh(telemetry, now_s, true);
   const double dropout_grace_s = std::min(
     std::max(0.0, config_.gate_acquire_dropout_grace_s),
     std::max(0.0, config_.gate_guidance_timeout_s));

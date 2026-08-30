@@ -221,6 +221,11 @@ struct Telemetry
   double vy{0.0};
   double vz{0.0};
   bool gate_guidance_valid{false};
+  // Monotonic event identity for valid guidance vectors.  This preserves a
+  // short valid observation even if a later invalid frame updates the Bool
+  // topic before the slower mission timer samples telemetry.
+  std::uint64_t gate_guidance_observation_sequence{0};
+  GateShape gate_guidance_observation_shape{GateShape::Unknown};
   bool gate_centered{false};
   double gate_forward_distance_m{0.0};
   double gate_guidance_age_s{0.0};
@@ -295,7 +300,9 @@ private:
   bool target_within_flight_boundary(double x, double y, double z) const;
   double landing_target_x() const;
   double landing_target_y() const;
-  bool gate_guidance_is_fresh(const Telemetry & telemetry, double now_s);
+  bool gate_guidance_is_fresh(
+    const Telemetry & telemetry, double now_s,
+    bool include_unseen_observation = false);
   bool gate_acquisition_confirmed(const Telemetry & telemetry, double now_s);
   bool guidance_world_center(
     const Telemetry & telemetry, GateWorldCenter & center) const;
@@ -343,6 +350,7 @@ private:
   GateWorldCenter gate_acquire_anchor_{};
   bool gate_acquire_anchor_valid_{false};
   double gate_acquire_last_observation_s_{-1.0};
+  std::uint64_t last_gate_guidance_observation_sequence_{0};
   std::deque<double> gate_acquire_observation_times_s_{};
   bool preserve_gate_lock_during_acquisition_{false};
   bool preflight_stability_started_{false};

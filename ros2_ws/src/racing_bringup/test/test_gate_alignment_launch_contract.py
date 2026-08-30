@@ -451,6 +451,24 @@ class GateAlignmentLaunchContractTest(unittest.TestCase):
         self.assertIn("gate_alignment_reacquire_timeout_s: 1.0", config)
         self.assertIn("gate_reacquire_vertical_half_span_m: 0.25", config)
 
+    def test_valid_guidance_events_survive_a_later_invalid_bool_frame(self) -> None:
+        source = (
+            SRC_DIR
+            / "racing_px4_control"
+            / "src"
+            / "offboard_mission_node.cpp"
+        ).read_text(encoding="utf-8")
+
+        self.assertIn(
+            "++telemetry_.gate_guidance_observation_sequence;",
+            source,
+        )
+        self.assertIn(
+            "expected_shape == GateShape::Unknown ?\n"
+            "          telemetry_.gate_shape : expected_shape",
+            source,
+        )
+
     def test_hardware_uses_proven_visual_odometry_output_rate(self) -> None:
         source = (LAUNCH_DIR / "hardware.launch.py").read_text(encoding="utf-8")
 
