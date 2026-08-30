@@ -22,8 +22,7 @@ inline bool mission_state_requires_target_reset(
     const std::string &previous_state, const std::string &current_state) {
   if (previous_state == current_state)
     return false;
-  return current_state == "standby" || current_state == "takeoff" ||
-         current_state == "gate_search_hold";
+  return current_state == "standby" || current_state == "takeoff";
 }
 
 // ================================================================
@@ -135,7 +134,10 @@ public:
   }
 
   void release_tracking_reference() {
-    ref_center_.reset();
+    // A tracker timeout releases confirmation, not the last spatial identity.
+    // This lets a previously-confirmed gate resume through a spatially
+    // consistent partial observation while an unrelated full frame can still
+    // start a new provisional lifecycle through the fallback below.
     locked_ = false;
   }
 
@@ -197,7 +199,10 @@ public:
       // Partial geometry cannot acquire or provisionally replace a target,
       // but it may continue an already-confirmed identity when it passes the
       // same spatial and kind association gates as a full frame.
-      if (!cfg_.allow_partial_targets && obstacles[i].partial && !locked_)
+      const bool continues_confirmed_identity =
+          locked_kind_.has_value() && ref_center_.has_value();
+      if (!cfg_.allow_partial_targets && obstacles[i].partial &&
+          !continues_confirmed_identity)
         continue;
       if (locked_kind_ && obstacles[i].kind != *locked_kind_)
         continue;

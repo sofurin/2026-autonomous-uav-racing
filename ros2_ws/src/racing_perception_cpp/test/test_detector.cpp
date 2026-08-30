@@ -495,6 +495,30 @@ TEST(ObsDetector, TrackingTimeoutKeepsGateKindUntilTargetEpochRelease) {
   EXPECT_EQ(*selected, 1);
 }
 
+TEST(ObsDetector, TrackingTimeoutKeepsReferenceForPartialContinuation) {
+  ObsTargetLock lock{TargetLockConfig{0.35, 0.75, 0.35, 0.18}};
+
+  Obstacle square;
+  square.kind = ObstacleKind::SquareFrame;
+  square.center = Eigen::Vector3d(0.0, -0.20, 1.5);
+  square.quality = 0.20;
+  lock.observe(square, true);
+  lock.release_tracking_reference();
+  ASSERT_FALSE(lock.locked());
+
+  Obstacle nearby_partial = square;
+  nearby_partial.center = Eigen::Vector3d(0.05, -0.35, 1.45);
+  nearby_partial.quality = 0.90;
+  nearby_partial.partial = true;
+  const auto continuation = lock.select_target({nearby_partial});
+  ASSERT_TRUE(continuation.has_value());
+  EXPECT_EQ(continuation->index, 0);
+
+  Obstacle far_partial = nearby_partial;
+  far_partial.center = Eigen::Vector3d(0.8, -0.35, 1.45);
+  EXPECT_FALSE(lock.select_target({far_partial}).has_value());
+}
+
 TEST(ObsDetector, MissionStateTransitionsReleaseStaleTargetIdentity) {
   EXPECT_TRUE(mission_state_requires_target_reset("", "standby"));
   EXPECT_FALSE(mission_state_requires_target_reset("standby", "standby"));
@@ -503,7 +527,7 @@ TEST(ObsDetector, MissionStateTransitionsReleaseStaleTargetIdentity) {
   EXPECT_TRUE(mission_state_requires_target_reset("warmup", "takeoff"));
   EXPECT_FALSE(mission_state_requires_target_reset("takeoff", "takeoff"));
   EXPECT_FALSE(mission_state_requires_target_reset("takeoff", "gate_align"));
-  EXPECT_TRUE(
+  EXPECT_FALSE(
       mission_state_requires_target_reset("gate_align", "gate_search_hold"));
   EXPECT_FALSE(
       mission_state_requires_target_reset("gate_search_hold", "gate_align"));
