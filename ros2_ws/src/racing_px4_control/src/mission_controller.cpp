@@ -854,7 +854,12 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
           dx * std::cos(active_gate_heading_) + dy * std::sin(active_gate_heading_);
         const double gate_plane_progress = std::max(
           0.0, gate_cross_distance_m_ - std::max(0.0, config_.gate_cross_clearance_m));
-      if (gate_guidance_is_fresh(telemetry, now_s) &&
+      // A continuous trajectory captures P_post when it starts.  Keep the
+      // completion target identical to that frozen endpoint; otherwise a
+      // newly visible next gate can move gate_cross_target_ while the vehicle
+      // is still following the old trajectory and GateCross never completes.
+      if (!gate_trajectory_active_ &&
+        gate_guidance_is_fresh(telemetry, now_s) &&
         telemetry.gate_forward_distance_m >
         std::max(0.0, config_.gate_cross_visual_servo_min_distance_m) &&
         forward_progress < gate_plane_progress)

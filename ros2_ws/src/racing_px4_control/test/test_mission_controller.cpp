@@ -3468,6 +3468,51 @@ TEST(MissionController, ContinuousGateTrajectoryCrossesPlaneWithNonzeroVelocity)
   EXPECT_NEAR(post_gate.target_acceleration[0], 0.0, 1e-6);
 }
 
+TEST(MissionController, ContinuousGateTrajectoryKeepsItsCompletionGoalFrozen)
+{
+  MissionConfig config{};
+  config.allow_mission_start = true;
+  config.enable_gate_alignment = true;
+  config.enable_gate_crossing = true;
+  config.enable_continuous_gate_trajectory = true;
+  config.gate_count = 2;
+  config.hover_duration_s = 0.0;
+  config.warmup_duration_s = 0.0;
+  config.preflight_stable_s = 0.0;
+  config.alignment_hold_s = 0.0;
+  config.gate_approach_standoff_m = 1.0;
+  config.gate_cross_clearance_m = 0.5;
+  MissionController mission{config};
+  auto telemetry = valid_telemetry();
+  advance_gate_alignment_to_align(mission, telemetry);
+  telemetry.gate_guidance_valid = true;
+  telemetry.gate_guidance_age_s = 0.0;
+  telemetry.gate_forward_distance_m = 0.5;
+  telemetry.gate_horizontal_error_m = 0.0;
+  telemetry.gate_vertical_error_m = 0.0;
+  telemetry.gate_centered = true;
+
+  mission.update(0.6, telemetry);
+  const auto trajectory_start = mission.update(0.7, telemetry);
+  ASSERT_EQ(mission.state(), MissionState::GateCross);
+  ASSERT_TRUE(trajectory_start.continuous_trajectory_active);
+
+  // Reacquiring the next visible frame must not move the completion goal of
+  // the already-constructed trajectory for the current gate.
+  telemetry.x = 0.2;
+  telemetry.gate_forward_distance_m = 0.8;
+  telemetry.gate_horizontal_error_m = 0.5;
+  mission.update(0.8, telemetry);
+
+  telemetry.x = 1.0;
+  telemetry.y = 0.0;
+  telemetry.z = -1.0;
+  mission.update(0.9, telemetry);
+
+  EXPECT_EQ(mission.target_epoch(), 1U);
+  EXPECT_EQ(mission.state(), MissionState::PostGateAcquire);
+}
+
 TEST(MissionController, ContinuousGateTrajectoryStartsBeyondVisualServoCutoff)
 {
   MissionConfig config{};
