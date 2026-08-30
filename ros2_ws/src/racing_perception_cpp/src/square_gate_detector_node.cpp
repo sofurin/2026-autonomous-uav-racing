@@ -519,9 +519,13 @@ private:
 
     const Obstacle *sel = nullptr;
     if (!obstacles_.empty()) {
-      auto idx = target_lock_.select_index(obstacles_);
-      if (idx && *idx >= 0 && *idx < static_cast<int>(obstacles_.size()))
-        sel = &obstacles_[*idx];
+      const auto selection = target_lock_.select_target(obstacles_);
+      if (selection && selection->index >= 0 &&
+          selection->index < static_cast<int>(obstacles_.size())) {
+        if (selection->restart_confirmation)
+          tracker_.reset();
+        sel = &obstacles_[selection->index];
+      }
     }
     const auto selection_validity =
         observation_validity(sel != nullptr, false, false);
@@ -594,7 +598,8 @@ private:
     opening_size_pub_->publish(opening);
 
     auto conf = std_msgs::msg::Float32();
-    conf.data = static_cast<float>(std::max(0.0, std::min(1.0, est.quality)));
+    conf.data = static_cast<float>(
+        std::clamp(obstacle_guidance_confidence(est), 0.0, 1.0));
     confidence_pub_->publish(conf);
     auto shape = std_msgs::msg::String();
     shape.data = gate_shape_name(est.kind);

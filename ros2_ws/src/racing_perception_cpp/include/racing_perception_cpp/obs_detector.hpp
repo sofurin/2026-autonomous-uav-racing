@@ -6,6 +6,7 @@
 #include "racing_perception_cpp/circular_ring_geometry.hpp"
 #include "racing_perception_cpp/depth_geometry.hpp"
 #include "racing_perception_cpp/euclidean_clustering.hpp"
+#include "racing_perception_cpp/obs_guidance.hpp"
 #include "racing_perception_cpp/square_frame_geometry.hpp"
 #include "racing_perception_cpp/types.hpp"
 
@@ -99,17 +100,25 @@ detect_square_frame(const std::vector<Eigen::Vector3d> &points,
   auto estimate = estimate_square_frame(
       points, config.min_frame_size_m, config.max_frame_size_m,
       config.min_frame_score, config.max_plane_rms_m);
-  if (estimate && std::get<0>(frame_matches_prior(*estimate, config))) {
-    return Obstacle{ObstacleKind::SquareFrame,
-                    estimate->center,
-                    estimate->normal,
-                    estimate->plane_rms,
-                    estimate->frame_score,
-                    static_cast<int>(points.size()),
-                    estimate->width,
-                    estimate->height,
-                    0.0,
-                    false};
+  if (estimate) {
+    const auto [prior_ok, unused_aspect_error, prior_quality] =
+        frame_matches_prior(*estimate, config);
+    (void)unused_aspect_error;
+    if (prior_ok) {
+      Obstacle obstacle{ObstacleKind::SquareFrame,
+                        estimate->center,
+                        estimate->normal,
+                        estimate->plane_rms,
+                        estimate->frame_score,
+                        static_cast<int>(points.size()),
+                        estimate->width,
+                        estimate->height,
+                        0.0,
+                        false};
+      obstacle.guidance_confidence = full_frame_guidance_confidence(
+          estimate->frame_score, prior_quality);
+      return obstacle;
+    }
   }
 
   if (config.expected_opening_width_m > 0.0 &&

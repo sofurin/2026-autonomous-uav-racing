@@ -175,30 +175,15 @@ public:
     return locked_ ? std::optional<int>{} : 0;
   }
 
-  std::optional<int> select_index(const std::vector<Obstacle> &obstacles) const {
+  std::optional<TargetSelection>
+  select_target(const std::vector<Obstacle> &obstacles) const {
     if (obstacles.empty())
       return std::nullopt;
     if (!ref_center_) {
-      std::optional<int> best_index;
-      double best_forward = std::numeric_limits<double>::infinity();
-      double best_quality = -std::numeric_limits<double>::infinity();
-      for (int i = 0; i < static_cast<int>(obstacles.size()); ++i) {
-        if (locked_kind_ && obstacles[i].kind != *locked_kind_)
-          continue;
-        const double forward = obstacles[i].center.z();
-        if (!is_target_candidate_eligible(obstacles[i],
-                                           cfg_.min_initial_quality))
-          continue;
-        if (!best_index || forward < best_forward ||
-            (forward == best_forward && obstacles[i].quality > best_quality)) {
-          best_index = i;
-          best_forward = forward;
-          best_quality = obstacles[i].quality;
-        }
-      }
+      const auto best_index = select_initial_candidate(obstacles);
       if (!best_index)
         return std::nullopt;
-      return best_index;
+      return TargetSelection{*best_index, false};
     }
 
     const Eigen::Vector3d &ref = *ref_center_;
@@ -223,16 +208,28 @@ public:
     }
 
     if (!admissible.empty()) {
-      return std::min_element(admissible.begin(), admissible.end(),
-                              [](const Candidate &a, const Candidate &b) {
-                                return a.dist < b.dist;
-                              })
-          ->index;
+      const int index =
+          std::min_element(admissible.begin(), admissible.end(),
+                           [](const Candidate &a, const Candidate &b) {
+                             return a.dist < b.dist;
+                           })
+              ->index;
+      return TargetSelection{index, false};
     }
-    // The reference represents a pending identity even before confirmation.
-    // Do not jump to an unrelated nearest contour; miss() will release this
-    // reference after the configured timeout if the candidate does not return.
-    return std::nullopt;
+    if (locked_)
+      return std::nullopt;
+
+    const auto replacement = select_initial_candidate(obstacles);
+    if (!replacement)
+      return std::nullopt;
+    return TargetSelection{*replacement, true};
+  }
+
+  std::optional<int> select_index(const std::vector<Obstacle> &obstacles) const {
+    const auto selection = select_target(obstacles);
+    if (!selection)
+      return std::nullopt;
+    return selection->index;
   }
 
   void observe(const Eigen::Vector3d &center, bool confirmed) {
@@ -250,6 +247,38 @@ public:
   }
 
 private:
+  std::optional<int>
+  select_initial_candidate(const std::vector<Obstacle> &obstacles) const {
+    const bool has_eligible_full_square =
+        std::any_of(obstacles.begin(), obstacles.end(), [this](const auto &o) {
+          return (!locked_kind_ || o.kind == *locked_kind_) &&
+                 o.kind == ObstacleKind::SquareFrame && !o.partial &&
+                 is_target_candidate_eligible(o, cfg_.min_initial_quality);
+        });
+
+    std::optional<int> best_index;
+    double best_forward = std::numeric_limits<double>::infinity();
+    double best_quality = -std::numeric_limits<double>::infinity();
+    for (int i = 0; i < static_cast<int>(obstacles.size()); ++i) {
+      const auto &obstacle = obstacles[i];
+      if (locked_kind_ && obstacle.kind != *locked_kind_)
+        continue;
+      if (has_eligible_full_square &&
+          (obstacle.kind != ObstacleKind::SquareFrame || obstacle.partial))
+        continue;
+      if (!is_target_candidate_eligible(obstacle, cfg_.min_initial_quality))
+        continue;
+      const double forward = obstacle.center.z();
+      if (!best_index || forward < best_forward ||
+          (forward == best_forward && obstacle.quality > best_quality)) {
+        best_index = i;
+        best_forward = forward;
+        best_quality = obstacle.quality;
+      }
+    }
+    return best_index;
+  }
+
   TargetLockConfig cfg_;
   std::optional<Eigen::Vector3d> ref_center_;
   std::optional<ObstacleKind> locked_kind_;

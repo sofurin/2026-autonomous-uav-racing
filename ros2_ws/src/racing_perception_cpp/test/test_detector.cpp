@@ -206,6 +206,28 @@ TEST(ObsDetector, InitialSelectionPrefersNearestEligibleForwardGate) {
   EXPECT_EQ(*selected, 1);
 }
 
+TEST(ObsDetector, InitialSelectionPrefersFullFrameOverNearerPartialFrame) {
+  ObsTargetLock lock{TargetLockConfig{0.35, 0.75, 0.35, 0.18}};
+
+  Obstacle nearer_partial;
+  nearer_partial.kind = ObstacleKind::SquareFrame;
+  nearer_partial.center = Eigen::Vector3d(0.0, 0.0, 1.0);
+  nearer_partial.quality = 0.90;
+  nearer_partial.partial = true;
+
+  Obstacle reliable_full = nearer_partial;
+  reliable_full.center.z() = 1.5;
+  reliable_full.quality = 0.20;
+  reliable_full.partial = false;
+
+  const auto selection =
+      lock.select_target({nearer_partial, reliable_full});
+
+  ASSERT_TRUE(selection.has_value());
+  EXPECT_EQ(selection->index, 1);
+  EXPECT_FALSE(selection->restart_confirmation);
+}
+
 TEST(ObsDetector, DetectorQualityCanEnterTargetLockBelowGuidanceThreshold) {
   ObsTargetLock lock{TargetLockConfig{0.35, 0.75, 0.35, 0.18}};
   Obstacle gate;
@@ -273,7 +295,7 @@ TEST(ObsDetector, TargetLockRejectsInvalidInitialQualityConfiguration) {
                std::invalid_argument);
 }
 
-TEST(ObsDetector, PendingTargetIdentityRejectsAnUnrelatedNearestCandidate) {
+TEST(ObsDetector, PendingTargetIdentityReassociatesWithoutWaitingForTimeout) {
   ObsTargetLock lock{TargetLockConfig{0.35, 0.75, 0.35}};
 
   Obstacle candidate;
@@ -287,8 +309,49 @@ TEST(ObsDetector, PendingTargetIdentityRejectsAnUnrelatedNearestCandidate) {
   unrelated.center = Eigen::Vector3d(1.0, -0.8, 1.1);
   unrelated.quality = 0.90;
 
-  EXPECT_FALSE(
-      lock.select_index(std::vector<Obstacle>{unrelated}).has_value());
+  const auto selection = lock.select_target({unrelated});
+  ASSERT_TRUE(selection.has_value());
+  EXPECT_EQ(selection->index, 0);
+  EXPECT_TRUE(selection->restart_confirmation);
+}
+
+TEST(ObsDetector, ProvisionalReassociationPrefersFullFrameAndRestartsTrack) {
+  ObsTargetLock lock{TargetLockConfig{0.35, 0.75, 0.35, 0.18}};
+  ObsCenterTracker tracker{TrackerConfig{0.35, 0.45, 3, 0.7}};
+
+  Obstacle pending;
+  pending.kind = ObstacleKind::SquareFrame;
+  pending.center = Eigen::Vector3d(-1.0, 0.0, 1.0);
+  pending.quality = 0.70;
+  pending.partial = true;
+  auto pending_track = tracker.update(pending.center, 0.0);
+  lock.observe(pending, pending_track.confirmed);
+  pending_track = tracker.update(pending.center, 0.1);
+  lock.observe(pending, pending_track.confirmed);
+  ASSERT_EQ(pending_track.confirmations, 2);
+  ASSERT_FALSE(pending_track.confirmed);
+
+  Obstacle nearer_partial = pending;
+  nearer_partial.center = Eigen::Vector3d(0.5, 0.0, 1.0);
+  nearer_partial.quality = 0.95;
+
+  Obstacle farther_full = nearer_partial;
+  farther_full.center.z() = 1.5;
+  farther_full.quality = 0.20;
+  farther_full.partial = false;
+
+  const auto selection =
+      lock.select_target({nearer_partial, farther_full});
+  ASSERT_TRUE(selection.has_value());
+  EXPECT_EQ(selection->index, 1);
+  EXPECT_TRUE(selection->restart_confirmation);
+
+  if (selection->restart_confirmation)
+    tracker.reset();
+  const auto restarted_track =
+      tracker.update(farther_full.center, 0.2);
+  EXPECT_EQ(restarted_track.confirmations, 1);
+  EXPECT_FALSE(restarted_track.confirmed);
 }
 
 TEST(ObsDetector, ConfirmedTargetLockRejectsSpatialJumpToAnotherCandidate) {
@@ -407,6 +470,29 @@ TEST(ObsDetector, LowConfidenceDetectionDoesNotProduceGuidance) {
 
   detection.quality = 0.30;
   EXPECT_TRUE(is_guidance_eligible(detection, 0.30));
+}
+
+TEST(ObsDetector, FullFrameGuidanceConfidenceCombinesFrameAndPriorQuality) {
+  EXPECT_NEAR(full_frame_guidance_confidence(0.20, 0.60), 0.40, 1e-9);
+
+  Obstacle full_frame;
+  full_frame.kind = ObstacleKind::SquareFrame;
+  full_frame.center = Eigen::Vector3d(0.0, 0.0, 1.5);
+  full_frame.quality = 0.20;
+  full_frame.guidance_confidence =
+      full_frame_guidance_confidence(full_frame.quality, 0.60);
+
+  EXPECT_TRUE(is_target_candidate_eligible(full_frame, 0.18));
+  EXPECT_TRUE(is_guidance_eligible(full_frame, 0.30));
+}
+
+TEST(ObsDetector, PartialFrameGuidanceConfidenceKeepsItsGeometryScore) {
+  Obstacle partial_frame;
+  partial_frame.partial = true;
+  partial_frame.quality = 0.29;
+
+  EXPECT_DOUBLE_EQ(obstacle_guidance_confidence(partial_frame), 0.29);
+  EXPECT_FALSE(is_guidance_eligible(partial_frame, 0.30));
 }
 
 TEST(ObsDetector, OneDepthClusterCannotCompeteAsTwoObstacleShapes) {

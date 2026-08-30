@@ -6,6 +6,7 @@
 #include <Eigen/Dense>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -122,6 +123,10 @@ struct Obstacle {
   double height = 0.0; // SquareFrame only
   double radius = 0.0; // CircularRing only
   bool partial = false;
+  // Control-facing confidence may combine independent geometry evidence.
+  // NaN means "use quality", preserving the existing behaviour for partial
+  // squares, rings, and manually constructed test obstacles.
+  double guidance_confidence = std::numeric_limits<double>::quiet_NaN();
 };
 
 // ============================================================
@@ -141,6 +146,11 @@ struct TargetLockConfig {
   // Minimum detector quality for a new target association.  This is
   // deliberately independent from the confidence needed for guidance.
   double min_initial_quality = 0.18;
+};
+
+struct TargetSelection {
+  int index = -1;
+  bool restart_confirmation = false;
 };
 
 struct TrackState {

@@ -7,6 +7,7 @@
 
 #include <Eigen/Dense>
 
+#include <algorithm>
 #include <cmath>
 
 namespace racing_perception_cpp {
@@ -34,9 +35,22 @@ inline bool is_target_candidate_eligible(const Obstacle &obstacle,
          obstacle.quality >= min_quality;
 }
 
+inline double full_frame_guidance_confidence(double frame_score,
+                                             double geometry_prior_quality) {
+  return std::clamp(0.5 * frame_score + 0.5 * geometry_prior_quality, 0.0,
+                    1.0);
+}
+
+inline double obstacle_guidance_confidence(const Obstacle &obstacle) {
+  return std::isfinite(obstacle.guidance_confidence)
+             ? obstacle.guidance_confidence
+             : obstacle.quality;
+}
+
 inline bool is_guidance_eligible(const Obstacle &obstacle,
                                  double min_confidence) {
-  return std::isfinite(obstacle.quality) && obstacle.quality >= min_confidence;
+  const double confidence = obstacle_guidance_confidence(obstacle);
+  return std::isfinite(confidence) && confidence >= min_confidence;
 }
 
 // Coordinate convention (D435 optical frame): +X right, +Y down, +Z forward
