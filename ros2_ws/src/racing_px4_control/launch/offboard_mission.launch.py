@@ -42,6 +42,12 @@ def generate_launch_description():
             DeclareLaunchArgument(
                 "gate_search_min_altitude_m", default_value="0.30"
             ),
+            DeclareLaunchArgument(
+                "gate_search_align_vertical_band_m", default_value="0.35"
+            ),
+            DeclareLaunchArgument(
+                "gate_search_vertical_step_m", default_value="0.10"
+            ),
             DeclareLaunchArgument("gate_search_timeout_s", default_value="8.0"),
             DeclareLaunchArgument(
                 "gate_search_full_rotation", default_value="false"
@@ -177,6 +183,12 @@ def generate_launch_description():
                         ),
                         "gate_search_min_altitude_m": LaunchConfiguration(
                             "gate_search_min_altitude_m"
+                        ),
+                        "gate_search_align_vertical_band_m": LaunchConfiguration(
+                            "gate_search_align_vertical_band_m"
+                        ),
+                        "gate_search_vertical_step_m": LaunchConfiguration(
+                            "gate_search_vertical_step_m"
                         ),
                         "gate_search_timeout_s": LaunchConfiguration(
                             "gate_search_timeout_s"

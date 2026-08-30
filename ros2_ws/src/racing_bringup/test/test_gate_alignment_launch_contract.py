@@ -90,6 +90,13 @@ class GateAlignmentLaunchContractTest(unittest.TestCase):
         self.assertIn('"gate_search_hold_mode": "true"', source)
         self.assertIn('"gate_search_min_altitude_m": "0.30"', source)
         self.assertIn(
+            '"gate_search_align_vertical_band_m": gate_search_align_vertical_band_m',
+            source,
+        )
+        self.assertIn(
+            '"gate_search_vertical_step_m": gate_search_vertical_step_m', source
+        )
+        self.assertIn(
             'DeclareLaunchArgument("gate_search_timeout_s", default_value="24.0")',
             source,
         )
@@ -257,6 +264,18 @@ class GateAlignmentLaunchContractTest(unittest.TestCase):
         self.assertIn('"gate_search_hold_mode": gate_search_hold_mode', source)
         self.assertIn(
             '"gate_search_min_altitude_m": gate_search_min_altitude_m', source
+        )
+        self.assertIn(
+            'DeclareLaunchArgument(\n'
+            '                "gate_search_align_vertical_band_m", default_value="0.35"',
+            source,
+        )
+        self.assertIn(
+            '"gate_search_align_vertical_band_m": gate_search_align_vertical_band_m',
+            source,
+        )
+        self.assertIn(
+            '"gate_search_vertical_step_m": gate_search_vertical_step_m', source
         )
         self.assertIn(
             '"gate_search_timeout_s": gate_search_timeout_s', source
@@ -443,6 +462,8 @@ class GateAlignmentLaunchContractTest(unittest.TestCase):
 
         self.assertIn("gate_search_vertical_min_altitude_m: 1.0", config)
         self.assertIn("gate_search_vertical_rate_m_s: 0.15", config)
+        self.assertIn("gate_search_align_vertical_band_m: 0.35", config)
+        self.assertIn("gate_search_vertical_step_m: 0.10", config)
         self.assertIn("gate_acquire_hold_s: 0.4", config)
         self.assertIn("gate_acquire_dropout_grace_s: 0.15", config)
         self.assertIn("gate_acquire_evidence_window_s: 0.6", config)

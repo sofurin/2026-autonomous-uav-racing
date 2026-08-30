@@ -141,6 +141,10 @@ struct MissionConfig
   double gate_search_yaw_rate_rad_s{0.35};
   double gate_search_vertical_min_altitude_m{0.0};
   double gate_search_vertical_rate_m_s{0.0};
+  // During acquisition, coarse vertical corrections move the vehicle into the
+  // gate's height band before the anchored GateAlign controller takes over.
+  double gate_search_align_vertical_band_m{0.35};
+  double gate_search_vertical_step_m{0.10};
   double gate_acquire_hold_s{0.0};
   double gate_acquire_dropout_grace_s{0.15};
   double gate_acquire_evidence_window_s{0.0};
@@ -295,6 +299,8 @@ private:
     const Telemetry & telemetry, double maximum_yaw_delta_rad);
   double vio_search_rate_scale(const Telemetry & telemetry) const;
   bool gate_normal_is_fresh(const Telemetry & telemetry) const;
+  bool gate_vertical_error_within_search_band(const Telemetry & telemetry) const;
+  void update_gate_search_vertical_target(const Telemetry & telemetry);
   void update_search_heading(double now_s, const Telemetry & telemetry);
   bool flight_boundary_exceeded(const Telemetry & telemetry) const;
   bool target_within_flight_boundary(double x, double y, double z) const;
@@ -346,6 +352,10 @@ private:
   double search_vertical_min_altitude_m_{0.0};
   double search_vertical_max_altitude_m_{0.0};
   bool gate_acquire_started_{false};
+  // Result of the most recent acquisition evaluation.  This distinguishes a
+  // currently accepted visual sample from a brief/stale dropout without
+  // re-evaluating the sample (which would count its evidence twice).
+  bool gate_acquisition_guidance_fresh_{false};
   double gate_acquire_started_s_{0.0};
   GateWorldCenter gate_acquire_anchor_{};
   bool gate_acquire_anchor_valid_{false};

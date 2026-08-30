@@ -86,6 +86,10 @@ public:
       "gate_search_vertical_min_altitude_m", 0.0);
     config.gate_search_vertical_rate_m_s = declare_parameter(
       "gate_search_vertical_rate_m_s", 0.0);
+    config.gate_search_align_vertical_band_m = declare_parameter(
+      "gate_search_align_vertical_band_m", 0.35);
+    config.gate_search_vertical_step_m = declare_parameter(
+      "gate_search_vertical_step_m", 0.10);
     config.gate_acquire_hold_s = declare_parameter("gate_acquire_hold_s", 0.0);
     config.gate_acquire_dropout_grace_s =
       declare_parameter("gate_acquire_dropout_grace_s", 0.15);

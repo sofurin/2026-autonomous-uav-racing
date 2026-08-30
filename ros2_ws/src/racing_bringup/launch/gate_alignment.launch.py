@@ -188,6 +188,10 @@ def generate_launch_description():
     task_sequence = LaunchConfiguration("task_sequence")
     gate_search_timeout_s = LaunchConfiguration("gate_search_timeout_s")
     gate_search_full_rotation = LaunchConfiguration("gate_search_full_rotation")
+    gate_search_align_vertical_band_m = LaunchConfiguration(
+        "gate_search_align_vertical_band_m"
+    )
+    gate_search_vertical_step_m = LaunchConfiguration("gate_search_vertical_step_m")
     completed_gate_exclusion_radius_m = LaunchConfiguration(
         "completed_gate_exclusion_radius_m"
     )
@@ -257,6 +261,12 @@ def generate_launch_description():
             DeclareLaunchArgument("gate_search_timeout_s", default_value="24.0"),
             DeclareLaunchArgument(
                 "gate_search_full_rotation", default_value="true"
+            ),
+            DeclareLaunchArgument(
+                "gate_search_align_vertical_band_m", default_value="0.35"
+            ),
+            DeclareLaunchArgument(
+                "gate_search_vertical_step_m", default_value="0.10"
             ),
             DeclareLaunchArgument("completed_gate_exclusion_radius_m", default_value="0.8"),
             DeclareLaunchArgument("enable_per_gate_heading", default_value="true"),
@@ -353,6 +363,8 @@ def generate_launch_description():
                     "inter_gate_settle_s": "0.5",
                     "gate_search_hold_mode": "true",
                     "gate_search_min_altitude_m": "0.30",
+                    "gate_search_align_vertical_band_m": gate_search_align_vertical_band_m,
+                    "gate_search_vertical_step_m": gate_search_vertical_step_m,
                     "gate_search_timeout_s": gate_search_timeout_s,
                     "gate_search_full_rotation": gate_search_full_rotation,
                     "completed_gate_exclusion_radius_m": completed_gate_exclusion_radius_m,
