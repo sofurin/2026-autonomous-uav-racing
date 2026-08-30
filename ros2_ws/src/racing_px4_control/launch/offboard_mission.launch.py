@@ -58,6 +58,9 @@ def generate_launch_description():
             DeclareLaunchArgument(
                 "gate_search_yaw_rate_rad_s", default_value="0.35"
             ),
+            DeclareLaunchArgument(
+                "post_gate_local_search_amplitude_rad", default_value="0.25"
+            ),
             DeclareLaunchArgument("enable_per_gate_heading", default_value="false"),
             DeclareLaunchArgument(
                 "max_gate_heading_step_rad", default_value="0.35"
@@ -192,6 +195,9 @@ def generate_launch_description():
                         ),
                         "gate_search_yaw_rate_rad_s": LaunchConfiguration(
                             "gate_search_yaw_rate_rad_s"
+                        ),
+                        "post_gate_local_search_amplitude_rad": LaunchConfiguration(
+                            "post_gate_local_search_amplitude_rad"
                         ),
                         "enable_per_gate_heading": LaunchConfiguration(
                             "enable_per_gate_heading"

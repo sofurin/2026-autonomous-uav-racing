@@ -194,7 +194,7 @@ case "$action" in
         exit 2
         ;;
     esac
-    launch_command="$source_chain && exec ros2 launch racing_bringup gate_alignment.launch.py gate_count:=4 enable_circle_detection:=true enable_continuous_gate_trajectory:=$enable_continuous_gate_trajectory"
+    launch_command="$source_chain && exec ros2 launch racing_bringup gate_alignment.launch.py gate_count:=4 enable_circle_detection:=true enable_continuous_gate_trajectory:=$enable_continuous_gate_trajectory gate_search_full_rotation:=false gate_search_yaw_amplitude_rad:=0.0 post_gate_local_search_amplitude_rad:=0.0"
     printf -v quoted_launch '%q' "$launch_command"
     start_command="mkdir -p '$log_dir' '$(dirname -- "$pid_file")'; timestamp=\$(date +%Y%m%d_%H%M%S); log='$log_dir'/nuc_race_\${timestamp}.log; nohup setsid bash -lc $quoted_launch >\"\$log\" 2>&1 & pid=\$!; printf '%s\\n' \"\$pid\" >'$pid_file'; printf 'pid=%s log=%s\\n' \"\$pid\" \"\$log\""
     in_container "$start_command"

@@ -7,6 +7,14 @@ from pathlib import Path
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = REPOSITORY_ROOT / "scripts" / "nuc_race.sh"
+OFFBOARD_LAUNCH = (
+    REPOSITORY_ROOT
+    / "ros2_ws"
+    / "src"
+    / "racing_px4_control"
+    / "launch"
+    / "offboard_mission.launch.py"
+)
 
 
 def _fake_docker(tmp_path: Path, *, px4_msgs_prefix: str | None = None) -> tuple[Path, Path]:
@@ -95,6 +103,9 @@ def test_start_uses_verified_underlay_and_cannot_start_or_arm_mission(tmp_path: 
     assert "gate_count:=4" in calls
     assert "enable_circle_detection:=true" in calls
     assert "enable_continuous_gate_trajectory:=false" in calls
+    assert "gate_search_full_rotation:=false" in calls
+    assert "gate_search_yaw_amplitude_rad:=0.0" in calls
+    assert "post_gate_local_search_amplitude_rad:=0.0" in calls
     assert "/offboard_mission/start" not in calls
     assert "allow_arming_command:=true" not in calls
     assert "auto_start:=true" not in calls
@@ -110,6 +121,12 @@ def test_start_can_explicitly_enable_continuous_gate_trajectory(tmp_path: Path) 
 
     assert result.returncode == 0, result.stderr
     assert "enable_continuous_gate_trajectory:=true" in calls
+
+
+def test_offboard_launch_forwards_post_gate_yaw_search_amplitude() -> None:
+    source = OFFBOARD_LAUNCH.read_text(encoding="utf-8")
+
+    assert source.count('"post_gate_local_search_amplitude_rad"') >= 2
 
 
 def test_start_derives_worktree_path_from_the_container_bind_mount(tmp_path: Path) -> None:
