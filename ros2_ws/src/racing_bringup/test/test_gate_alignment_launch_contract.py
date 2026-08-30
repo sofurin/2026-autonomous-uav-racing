@@ -573,7 +573,14 @@ class GateAlignmentLaunchContractTest(unittest.TestCase):
             '"target_lock_min_initial_quality", 0.18',
             detector,
         )
-        self.assertIn("target_lock_min_initial_quality_});", detector)
+        self.assertIn(
+            '"target_lock_allow_partial_targets", false',
+            detector,
+        )
+        self.assertIn(
+            "target_lock_min_initial_quality_, target_lock_allow_partial_targets_});",
+            detector,
+        )
         self.assertIn(
             "observation_validity(sel != nullptr, false, false)",
             detector,
@@ -588,6 +595,7 @@ class GateAlignmentLaunchContractTest(unittest.TestCase):
             detector,
         )
         self.assertIn("target_lock_min_initial_quality: 0.18", config)
+        self.assertIn("target_lock_allow_partial_targets: false", config)
         self.assertIn("min_guidance_confidence: 0.30", config)
 
     def test_gate_detector_backend_is_explicit_and_mutually_exclusive(self) -> None:

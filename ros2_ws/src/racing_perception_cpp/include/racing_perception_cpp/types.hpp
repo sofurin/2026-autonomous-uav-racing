@@ -146,6 +146,9 @@ struct TargetLockConfig {
   // Minimum detector quality for a new target association.  This is
   // deliberately independent from the confidence needed for guidance.
   double min_initial_quality = 0.18;
+  // Partial square estimates stay diagnostic-only unless explicitly enabled.
+  // The flight-proven baseline acquires and tracks full-frame estimates.
+  bool allow_partial_targets = false;
 };
 
 struct TargetSelection {

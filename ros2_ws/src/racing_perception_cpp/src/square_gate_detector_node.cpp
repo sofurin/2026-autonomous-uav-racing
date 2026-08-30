@@ -162,6 +162,8 @@ public:
         target_lock_min_initial_quality_ > 1.0)
       throw std::invalid_argument(
           "target_lock_min_initial_quality must be in [0, 1]");
+    target_lock_allow_partial_targets_ = declare_parameter<bool>(
+        "target_lock_allow_partial_targets", false);
 
     tracker_ = ObsCenterTracker(TrackerConfig{
         declare_parameter<double>("tracker_smoothing_alpha", 0.35),
@@ -174,7 +176,7 @@ public:
         declare_parameter<double>("target_lock_max_horizontal_jump_m", 0.35),
         declare_parameter<double>("target_lock_max_vertical_jump_m", 0.75),
         declare_parameter<double>("target_lock_max_depth_jump_m", 0.35),
-        target_lock_min_initial_quality_});
+        target_lock_min_initial_quality_, target_lock_allow_partial_targets_});
 
     locked_pixel_stride_ = declare_parameter<int>("locked_pixel_stride", 4);
     if (locked_pixel_stride_ < 1)
@@ -668,6 +670,7 @@ private:
   double body_cx_ = 0.0, body_cy_ = 0.0;
   double min_guidance_confidence_ = 0.30;
   double target_lock_min_initial_quality_ = 0.18;
+  bool target_lock_allow_partial_targets_ = false;
   double ring_safety_margin_m_ = 0.05;
   int locked_pixel_stride_ = 4;
   int lookahead_detection_divisor_ = 2;

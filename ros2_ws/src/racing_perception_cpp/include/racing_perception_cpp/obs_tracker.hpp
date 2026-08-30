@@ -194,6 +194,8 @@ public:
     std::vector<Candidate> admissible;
 
     for (int i = 0; i < static_cast<int>(obstacles.size()); ++i) {
+      if (!cfg_.allow_partial_targets && obstacles[i].partial)
+        continue;
       if (locked_kind_ && obstacles[i].kind != *locked_kind_)
         continue;
       const Eigen::Vector3d delta = (obstacles[i].center - ref).cwiseAbs();
@@ -261,6 +263,8 @@ private:
     double best_quality = -std::numeric_limits<double>::infinity();
     for (int i = 0; i < static_cast<int>(obstacles.size()); ++i) {
       const auto &obstacle = obstacles[i];
+      if (!cfg_.allow_partial_targets && obstacle.partial)
+        continue;
       if (locked_kind_ && obstacle.kind != *locked_kind_)
         continue;
       if (has_eligible_full_square &&

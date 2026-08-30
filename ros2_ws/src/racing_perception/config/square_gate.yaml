@@ -79,6 +79,10 @@ square_gate_detector:
     # This gate controls entry into target association, independently of the
     # stricter confidence required to publish control guidance.
     target_lock_min_initial_quality: 0.18
+    # Partial-frame estimates remain diagnostic-only by default.  The
+    # flight-proven teammate baseline acquires/tracks full frames; enable this
+    # only after a dedicated partial-target validation.
+    target_lock_allow_partial_targets: false
     min_guidance_confidence: 0.30
     # Flight gate_alignment_20260811_170507: the front square frame measured
     # 1.42-1.68 x 0.85-1.06 m.  Rear-ring/support candidates were at most

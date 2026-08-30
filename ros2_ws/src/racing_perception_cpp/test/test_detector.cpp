@@ -228,6 +228,49 @@ TEST(ObsDetector, InitialSelectionPrefersFullFrameOverNearerPartialFrame) {
   EXPECT_FALSE(selection->restart_confirmation);
 }
 
+TEST(ObsDetector, DefaultTargetLockRejectsPartialFrameFromAcquisition) {
+  ObsTargetLock lock{TargetLockConfig{0.35, 0.75, 0.35, 0.18}};
+
+  Obstacle partial_gate;
+  partial_gate.kind = ObstacleKind::SquareFrame;
+  partial_gate.center = Eigen::Vector3d(0.0, 0.0, 1.5);
+  partial_gate.quality = 0.90;
+  partial_gate.partial = true;
+
+  EXPECT_FALSE(lock.select_target({partial_gate}).has_value());
+}
+
+TEST(ObsDetector, PartialFrameTargetLockRequiresExplicitOptIn) {
+  ObsTargetLock lock{
+      TargetLockConfig{0.35, 0.75, 0.35, 0.18, true}};
+
+  Obstacle partial_gate;
+  partial_gate.kind = ObstacleKind::SquareFrame;
+  partial_gate.center = Eigen::Vector3d(0.0, 0.0, 1.5);
+  partial_gate.quality = 0.90;
+  partial_gate.partial = true;
+
+  const auto selection = lock.select_target({partial_gate});
+  ASSERT_TRUE(selection.has_value());
+  EXPECT_EQ(selection->index, 0);
+}
+
+TEST(ObsDetector, ConfirmedTargetLockIgnoresAdmissiblePartialFrame) {
+  ObsTargetLock lock{TargetLockConfig{0.35, 0.75, 0.35, 0.18}};
+  Obstacle target;
+  target.kind = ObstacleKind::SquareFrame;
+  target.center = Eigen::Vector3d(0.0, 0.0, 1.5);
+  target.quality = 0.20;
+  lock.observe(target, true);
+
+  Obstacle partial_continuation = target;
+  partial_continuation.center.x() = 0.05;
+  partial_continuation.partial = true;
+  partial_continuation.quality = 0.95;
+
+  EXPECT_FALSE(lock.select_target({partial_continuation}).has_value());
+}
+
 TEST(ObsDetector, DetectorQualityCanEnterTargetLockBelowGuidanceThreshold) {
   ObsTargetLock lock{TargetLockConfig{0.35, 0.75, 0.35, 0.18}};
   Obstacle gate;
