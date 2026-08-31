@@ -1,7 +1,11 @@
 #include "racing_planning/quintic_segment.hpp"
 
+#include <boost/multiprecision/cpp_int.hpp>
+
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <cstring>
 #include <limits>
 #include <stdexcept>
 
@@ -19,6 +23,97 @@ struct Interval
   double lower{0.0};
   double upper{0.0};
 };
+
+using boost::multiprecision::cpp_int;
+
+struct ExactDyadic
+{
+  // The exact value is significand * 2^exponent.
+  cpp_int significand{0};
+  int exponent{0};
+};
+
+ExactDyadic exact_dyadic(const double value)
+{
+  static_assert(
+    std::numeric_limits<double>::is_iec559 && sizeof(double) == sizeof(std::uint64_t),
+    "exact derivative matching requires binary64 IEEE-754 doubles");
+  std::uint64_t bits = 0U;
+  std::memcpy(&bits, &value, sizeof(bits));
+  const bool negative = (bits >> 63U) != 0U;
+  const std::uint64_t exponent_bits = (bits >> 52U) & 0x7ffU;
+  const std::uint64_t fraction_bits = bits & ((std::uint64_t{1U} << 52U) - 1U);
+
+  ExactDyadic result{};
+  if (exponent_bits == 0U) {
+    result.significand = fraction_bits;
+    result.exponent = -1074;
+  } else {
+    result.significand = (std::uint64_t{1U} << 52U) | fraction_bits;
+    result.exponent = static_cast<int>(exponent_bits) - 1023 - 52;
+  }
+  if (negative) {
+    result.significand = -result.significand;
+  }
+  return result;
+}
+
+ExactDyadic subtract_exact(
+  const ExactDyadic & left, const ExactDyadic & right)
+{
+  const int common_exponent = std::min(left.exponent, right.exponent);
+  return {
+    (left.significand << static_cast<unsigned>(left.exponent - common_exponent)) -
+    (right.significand << static_cast<unsigned>(right.exponent - common_exponent)),
+    common_exponent};
+}
+
+ExactDyadic multiply_exact(
+  const ExactDyadic & left, const ExactDyadic & right)
+{
+  return {
+    left.significand * right.significand,
+    left.exponent + right.exponent};
+}
+
+ExactDyadic exact_power(ExactDyadic base, const std::size_t exponent)
+{
+  ExactDyadic result{cpp_int{1}, 0};
+  for (std::size_t power = 0U; power < exponent; ++power) {
+    result = multiply_exact(result, base);
+  }
+  return result;
+}
+
+bool exact_equal(const ExactDyadic & left, const ExactDyadic & right)
+{
+  if (left.significand == 0 || right.significand == 0) {
+    return left.significand == 0 && right.significand == 0;
+  }
+  const int common_exponent = std::min(left.exponent, right.exponent);
+  return
+    (left.significand << static_cast<unsigned>(left.exponent - common_exponent)) ==
+    (right.significand << static_cast<unsigned>(right.exponent - common_exponent));
+}
+
+ExactDyadic exact_endpoint_forward_difference(
+  const std::array<double, kControlPointCount> & controls,
+  const std::size_t derivative_order, const bool at_end)
+{
+  std::array<ExactDyadic, kControlPointCount> differences{};
+  for (std::size_t index = 0U; index < controls.size(); ++index) {
+    differences[index] = exact_dyadic(controls[index]);
+  }
+  std::size_t control_count = differences.size();
+  for (std::size_t order = 0U; order < derivative_order; ++order) {
+    for (std::size_t index = 0U; index + 1U < control_count; ++index) {
+      differences[index] = subtract_exact(
+        differences[index + 1U], differences[index]);
+    }
+    --control_count;
+  }
+  return differences[at_end ? control_count - 1U : 0U];
+}
 
 double vector_norm(const std::array<double, 3> & vector)
 {
@@ -443,34 +538,113 @@ QuinticSegment::QuinticSegment(
   }
 }
 
+QuinticSegment::QuinticSegment(
+  const PositionBernsteinControlPoints & control_points,
+  const double duration_s, RawBernsteinTag)
+: control_points_(control_points), duration_s_(duration_s)
+{
+  if (!std::isfinite(duration_s_) ||
+    duration_s_ < kMinimumQuinticDurationS)
+  {
+    throw std::invalid_argument(
+            "quintic segment duration is below the supported minimum");
+  }
+  for (const auto & axis_controls : control_points_) {
+    if (!std::all_of(
+        axis_controls.begin(), axis_controls.end(),
+        [](const double value) {return std::isfinite(value);}))
+    {
+      throw std::invalid_argument(
+              "quintic Bernstein control points must be finite");
+    }
+    for (std::size_t derivative_order = 1U;
+      derivative_order <= kPolynomialDegree; ++derivative_order)
+    {
+      static_cast<void>(derivative_control_points(
+          axis_controls, derivative_order, duration_s_));
+    }
+  }
+}
+
+QuinticSegment QuinticSegment::from_position_bernstein(
+  const PositionBernsteinControlPoints & control_points,
+  const double duration_s)
+{
+  return QuinticSegment{control_points, duration_s, RawBernsteinTag{}};
+}
+
 TrajectoryState QuinticSegment::sample(const double time_s) const
+{
+  TrajectoryState state{};
+  state.position = sample_derivative(time_s, 0U);
+  state.velocity = sample_derivative(time_s, 1U);
+  state.acceleration = sample_derivative(time_s, 2U);
+  return state;
+}
+
+std::array<double, 3> QuinticSegment::sample_derivative(
+  const double time_s, const std::size_t derivative_order) const
 {
   if (!std::isfinite(time_s)) {
     throw std::invalid_argument("quintic sample time must be finite");
+  }
+  if (derivative_order > kPolynomialDegree) {
+    throw std::invalid_argument(
+            "quintic sample derivative order must be at most five");
   }
   const double clamped_time_s = std::clamp(time_s, 0.0, duration_s_);
   const double normalized_time =
     clamped_time_s >= duration_s_ ? 1.0 : clamped_time_s / duration_s_;
 
-  TrajectoryState state{};
+  std::array<double, 3> result{};
   for (std::size_t axis = 0U; axis < control_points_.size(); ++axis) {
-    const auto velocity_controls = derivative_control_points(
-      control_points_[axis], 1U, duration_s_);
-    const auto acceleration_controls = derivative_control_points(
-      control_points_[axis], 2U, duration_s_);
-    state.position[axis] = evaluate_bernstein(
-      control_points_[axis], kControlPointCount, normalized_time);
-    state.velocity[axis] = evaluate_bernstein(
-      velocity_controls, kControlPointCount - 1U, normalized_time);
-    state.acceleration[axis] = evaluate_bernstein(
-      acceleration_controls, kControlPointCount - 2U, normalized_time);
+    const auto derivative_controls = derivative_control_points(
+      control_points_[axis], derivative_order, duration_s_);
+    result[axis] = evaluate_bernstein(
+      derivative_controls, kControlPointCount - derivative_order,
+      normalized_time);
   }
-  return state;
+  return result;
+}
+
+bool QuinticSegment::exact_endpoint_derivative_matches(
+  const QuinticSegment & following,
+  const std::size_t derivative_order) const
+{
+  if (derivative_order > kPolynomialDegree) {
+    throw std::invalid_argument(
+            "exact endpoint derivative order must be at most five");
+  }
+  const ExactDyadic left_duration_power = exact_power(
+    exact_dyadic(duration_s_), derivative_order);
+  const ExactDyadic right_duration_power = exact_power(
+    exact_dyadic(following.duration_s_), derivative_order);
+  for (std::size_t axis = 0U; axis < control_points_.size(); ++axis) {
+    const ExactDyadic left_difference = exact_endpoint_forward_difference(
+      control_points_[axis], derivative_order, true);
+    const ExactDyadic right_difference = exact_endpoint_forward_difference(
+      following.control_points_[axis], derivative_order, false);
+    // The common degree falling-factorial cancels. Compare the remaining
+    // rational values by exact cross multiplication.
+    if (!exact_equal(
+        multiply_exact(left_difference, right_duration_power),
+        multiply_exact(right_difference, left_duration_power)))
+    {
+      return false;
+    }
+  }
+  return true;
 }
 
 double QuinticSegment::duration() const
 {
   return duration_s_;
+}
+
+const QuinticSegment::PositionBernsteinControlPoints &
+QuinticSegment::position_bernstein_control_points() const noexcept
+{
+  return control_points_;
 }
 
 ScalarBounds QuinticSegment::projected_derivative_bounds(

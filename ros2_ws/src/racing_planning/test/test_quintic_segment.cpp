@@ -14,6 +14,102 @@ namespace racing_planning
 namespace
 {
 
+TEST(QuinticSegment, ImportsExactBernsteinControlsForCanonicalCertification)
+{
+  const QuinticSegment::PositionBernsteinControlPoints controls{{
+    {{0.0, 0.2, 0.7, 1.1, 1.4, 1.5}},
+    {{-1.0, -0.8, -0.3, 0.2, 0.4, 0.5}},
+    {{2.0, 2.0, 2.0, 2.0, 2.0, 2.0}}}};
+  const auto segment = QuinticSegment::from_position_bernstein(
+    controls, 1.7);
+
+  EXPECT_EQ(segment.position_bernstein_control_points(), controls);
+  EXPECT_DOUBLE_EQ(segment.duration(), 1.7);
+  EXPECT_DOUBLE_EQ(segment.sample(0.0).position[0], controls[0][0]);
+  EXPECT_DOUBLE_EQ(
+    segment.sample(segment.duration()).position[1], controls[1][5]);
+  const auto x_bounds = segment.projected_derivative_bounds(
+    {1.0, 0.0, 0.0}, 0U);
+  EXPECT_LE(x_bounds.minimum, 0.0);
+  EXPECT_GE(x_bounds.maximum, 1.5);
+}
+
+TEST(QuinticSegment, RejectsUnrepresentableRawBernsteinDerivatives)
+{
+  QuinticSegment::PositionBernsteinControlPoints controls{};
+  controls[0][0] = std::numeric_limits<double>::max();
+  controls[0][1] = -std::numeric_limits<double>::max();
+
+  EXPECT_THROW(
+    QuinticSegment::from_position_bernstein(
+      controls, kMinimumQuinticDurationS),
+    std::overflow_error);
+  controls[0][0] = std::numeric_limits<double>::quiet_NaN();
+  EXPECT_THROW(
+    QuinticSegment::from_position_bernstein(controls, 1.0),
+    std::invalid_argument);
+}
+
+TEST(QuinticSegment, SamplesJerkFromTheSameBernsteinPolynomial)
+{
+  const TrajectoryState start{{0.0, 0.0, 0.0}, {}, {}};
+  const TrajectoryState finish{{1.0, 0.0, 0.0}, {}, {}};
+  const QuinticSegment segment{start, finish, 1.0};
+
+  const auto start_jerk = segment.sample_derivative(0.0, 3U);
+  const auto finish_jerk =
+    segment.sample_derivative(segment.duration(), 3U);
+
+  EXPECT_DOUBLE_EQ(start_jerk[0], 60.0);
+  EXPECT_DOUBLE_EQ(finish_jerk[0], 60.0);
+  EXPECT_EQ(
+    segment.sample_derivative(0.5, 0U),
+    segment.sample(0.5).position);
+  EXPECT_THROW(segment.sample_derivative(0.5, 6U), std::invalid_argument);
+}
+
+TEST(QuinticSegment, ExactJoinCheckRejectsJerkValuesThatRoundToTheSameDouble)
+{
+  QuinticSegment::PositionBernsteinControlPoints left_controls{};
+  QuinticSegment::PositionBernsteinControlPoints right_controls{};
+  left_controls[0][2] = -0.016666666666666666;
+  right_controls[0][3] = 0.01666666666666667;
+  const QuinticSegment left = QuinticSegment::from_position_bernstein(
+    left_controls, std::nextafter(1.0, 0.0));
+  const QuinticSegment right = QuinticSegment::from_position_bernstein(
+    right_controls, 1.0);
+
+  EXPECT_EQ(
+    left.sample_derivative(left.duration(), 3U),
+    right.sample_derivative(0.0, 3U));
+  EXPECT_TRUE(left.exact_endpoint_derivative_matches(right, 0U));
+  EXPECT_TRUE(left.exact_endpoint_derivative_matches(right, 1U));
+  EXPECT_TRUE(left.exact_endpoint_derivative_matches(right, 2U));
+  EXPECT_FALSE(left.exact_endpoint_derivative_matches(right, 3U));
+}
+
+TEST(QuinticSegment, ExactJoinCheckAccountsForUnequalDurationPowers)
+{
+  QuinticSegment::PositionBernsteinControlPoints left_controls{};
+  QuinticSegment::PositionBernsteinControlPoints right_controls{};
+  left_controls[0][2] = -1.0;
+  right_controls[0][3] = 8.0;
+  const QuinticSegment left = QuinticSegment::from_position_bernstein(
+    left_controls, 1.0);
+  const QuinticSegment right = QuinticSegment::from_position_bernstein(
+    right_controls, 2.0);
+
+  for (std::size_t derivative_order = 0U;
+    derivative_order <= 3U; ++derivative_order)
+  {
+    EXPECT_TRUE(
+      left.exact_endpoint_derivative_matches(right, derivative_order));
+  }
+  EXPECT_THROW(
+    left.exact_endpoint_derivative_matches(right, 6U),
+    std::invalid_argument);
+}
+
 TEST(QuinticSegment, MatchesPositionVelocityAndAccelerationAtBothEnds)
 {
   const TrajectoryState start{

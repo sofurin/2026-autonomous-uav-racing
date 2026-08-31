@@ -61,12 +61,32 @@ double constrained_quintic_duration(
 class QuinticSegment
 {
 public:
+  using PositionBernsteinControlPoints =
+    std::array<std::array<double, 6>, 3>;
+
   QuinticSegment(
     const TrajectoryState & start, const TrajectoryState & finish,
     double duration_s);
 
+  // Low-level exact import for certifying an already-canonical polynomial.
+  // This creates one segment only and does not claim continuity with any
+  // adjacent segment.
+  static QuinticSegment from_position_bernstein(
+    const PositionBernsteinControlPoints & control_points,
+    double duration_s);
+
   TrajectoryState sample(double time_s) const;
+  std::array<double, 3> sample_derivative(
+    double time_s, std::size_t derivative_order) const;
+  // Compares this segment's end derivative with the following segment's
+  // start derivative as exact rational values of the stored IEEE-754
+  // coefficients and durations. No floating evaluation or tolerance is used.
+  bool exact_endpoint_derivative_matches(
+    const QuinticSegment & following,
+    std::size_t derivative_order) const;
   double duration() const;
+  const PositionBernsteinControlPoints &
+  position_bernstein_control_points() const noexcept;
 
   // Conservative bounds over the entire continuous segment, not samples.
   // derivative_order 0, 1, and 2 correspond to position, velocity, and
@@ -81,9 +101,15 @@ public:
     double clearance_m) const;
 
 private:
+  struct RawBernsteinTag {};
+
+  QuinticSegment(
+    const PositionBernsteinControlPoints & control_points,
+    double duration_s, RawBernsteinTag);
+
   // Position control points in the degree-five Bernstein basis over normalized
   // time u in [0, 1]. The same representation is sampled and certified.
-  std::array<std::array<double, 6>, 3> control_points_{};
+  PositionBernsteinControlPoints control_points_{};
   double duration_s_{0.0};
 };
 

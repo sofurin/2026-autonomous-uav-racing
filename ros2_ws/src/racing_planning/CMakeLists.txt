@@ -2,6 +2,7 @@ cmake_minimum_required(VERSION 3.8)
 project(racing_planning)
 
 find_package(ament_cmake REQUIRED)
+find_package(Boost REQUIRED)
 
 add_library(quintic_segment src/quintic_segment.cpp)
 target_compile_features(quintic_segment PUBLIC cxx_std_17)
@@ -11,6 +12,7 @@ target_include_directories(
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     $<INSTALL_INTERFACE:include>
 )
+target_include_directories(quintic_segment PRIVATE ${Boost_INCLUDE_DIRS})
 
 add_library(
   piecewise_quintic_trajectory
@@ -24,6 +26,21 @@ target_include_directories(
     $<INSTALL_INTERFACE:include>
 )
 target_link_libraries(piecewise_quintic_trajectory PUBLIC quintic_segment)
+
+add_library(pre_gate_reachability src/pre_gate_reachability.cpp)
+target_compile_features(pre_gate_reachability PUBLIC cxx_std_17)
+target_include_directories(
+  pre_gate_reachability
+  PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<INSTALL_INTERFACE:include>
+)
+target_link_libraries(
+  pre_gate_reachability
+  PUBLIC
+    piecewise_quintic_trajectory
+    quintic_segment
+)
 
 add_library(gate_track_manager src/gate_track_manager.cpp)
 target_compile_features(gate_track_manager PUBLIC cxx_std_17)
@@ -58,6 +75,7 @@ install(
   TARGETS
     quintic_segment
     piecewise_quintic_trajectory
+    pre_gate_reachability
     gate_track_manager
     serpentine_gate_selector
     turnaround_evidence
@@ -72,6 +90,7 @@ ament_export_include_directories(include)
 ament_export_libraries(
   quintic_segment
   piecewise_quintic_trajectory
+  pre_gate_reachability
   gate_track_manager
   serpentine_gate_selector
   turnaround_evidence
@@ -89,6 +108,15 @@ if(BUILD_TESTING)
   target_link_libraries(
     test_piecewise_quintic_trajectory
     piecewise_quintic_trajectory
+  )
+
+  ament_add_gtest(
+    test_pre_gate_reachability
+    test/test_pre_gate_reachability.cpp
+  )
+  target_link_libraries(
+    test_pre_gate_reachability
+    pre_gate_reachability
   )
 
   ament_add_gtest(test_gate_track_manager test/test_gate_track_manager.cpp)
