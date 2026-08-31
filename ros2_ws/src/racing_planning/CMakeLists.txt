@@ -28,6 +28,22 @@ target_include_directories(
 )
 target_link_libraries(piecewise_quintic_trajectory PUBLIC quintic_segment)
 
+add_library(
+  global_quintic_bspline_trajectory
+  src/global_quintic_bspline_trajectory.cpp
+)
+target_compile_features(global_quintic_bspline_trajectory PUBLIC cxx_std_17)
+target_include_directories(
+  global_quintic_bspline_trajectory
+  PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<INSTALL_INTERFACE:include>
+)
+target_link_libraries(
+  global_quintic_bspline_trajectory
+  PUBLIC piecewise_quintic_trajectory
+)
+
 add_library(pre_gate_reachability src/pre_gate_reachability.cpp)
 target_compile_features(pre_gate_reachability PUBLIC cxx_std_17)
 target_include_directories(
@@ -120,6 +136,46 @@ target_link_libraries(
   PUBLIC piecewise_quintic_trajectory
 )
 
+add_library(
+  global_spline_minimum_jerk_candidate_objects OBJECT
+  src/global_spline_minimum_jerk_candidate.cpp
+)
+target_compile_features(
+  global_spline_minimum_jerk_candidate_objects PRIVATE cxx_std_17
+)
+set_target_properties(
+  global_spline_minimum_jerk_candidate_objects
+  PROPERTIES POSITION_INDEPENDENT_CODE ON
+)
+target_include_directories(
+  global_spline_minimum_jerk_candidate_objects
+  PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include
+)
+target_link_libraries(
+  global_spline_minimum_jerk_candidate_objects
+  PRIVATE Eigen3::Eigen
+)
+
+add_library(
+  global_spline_minimum_jerk_candidate
+  $<TARGET_OBJECTS:global_spline_minimum_jerk_candidate_objects>
+)
+target_compile_features(
+  global_spline_minimum_jerk_candidate PUBLIC cxx_std_17
+)
+target_include_directories(
+  global_spline_minimum_jerk_candidate
+  PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<INSTALL_INTERFACE:include>
+)
+target_link_libraries(
+  global_spline_minimum_jerk_candidate
+  PUBLIC
+    global_quintic_bspline_trajectory
+    minimum_jerk_candidate
+)
+
 install(DIRECTORY include/ DESTINATION include)
 install(
   FILES third_party/gcopter_minco_e0444f6/LICENSE
@@ -130,12 +186,14 @@ install(
   TARGETS
     quintic_segment
     piecewise_quintic_trajectory
+    global_quintic_bspline_trajectory
     pre_gate_reachability
     gate_track_manager
     serpentine_gate_selector
     turnaround_evidence
     terminal_stop_candidate
     minimum_jerk_candidate
+    global_spline_minimum_jerk_candidate
   EXPORT export_${PROJECT_NAME}
   ARCHIVE DESTINATION lib
   LIBRARY DESTINATION lib
@@ -147,7 +205,9 @@ ament_export_include_directories(include)
 # Legacy aggregate consumers receive static archives in consumer-first order.
 # Exported CMake targets additionally retain their transitive link interfaces.
 ament_export_libraries(
+  global_spline_minimum_jerk_candidate
   minimum_jerk_candidate
+  global_quintic_bspline_trajectory
   terminal_stop_candidate
   pre_gate_reachability
   piecewise_quintic_trajectory
@@ -169,6 +229,15 @@ if(BUILD_TESTING)
   target_link_libraries(
     test_piecewise_quintic_trajectory
     piecewise_quintic_trajectory
+  )
+
+  ament_add_gtest(
+    test_global_quintic_bspline_trajectory
+    test/test_global_quintic_bspline_trajectory.cpp
+  )
+  target_link_libraries(
+    test_global_quintic_bspline_trajectory
+    global_quintic_bspline_trajectory
   )
 
   ament_add_gtest(
@@ -197,6 +266,15 @@ if(BUILD_TESTING)
     test_minimum_jerk_candidate
     minimum_jerk_candidate
     pre_gate_reachability
+  )
+
+  ament_add_gtest(
+    test_global_spline_minimum_jerk_candidate
+    test/test_global_spline_minimum_jerk_candidate.cpp
+  )
+  target_link_libraries(
+    test_global_spline_minimum_jerk_candidate
+    global_spline_minimum_jerk_candidate
   )
 
   ament_add_gtest(test_gate_track_manager test/test_gate_track_manager.cpp)
