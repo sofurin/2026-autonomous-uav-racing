@@ -12,6 +12,19 @@ target_include_directories(
     $<INSTALL_INTERFACE:include>
 )
 
+add_library(
+  piecewise_quintic_trajectory
+  src/piecewise_quintic_trajectory.cpp
+)
+target_compile_features(piecewise_quintic_trajectory PUBLIC cxx_std_17)
+target_include_directories(
+  piecewise_quintic_trajectory
+  PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<INSTALL_INTERFACE:include>
+)
+target_link_libraries(piecewise_quintic_trajectory PUBLIC quintic_segment)
+
 add_library(gate_track_manager src/gate_track_manager.cpp)
 target_compile_features(gate_track_manager PUBLIC cxx_std_17)
 target_include_directories(
@@ -44,6 +57,7 @@ install(DIRECTORY include/ DESTINATION include)
 install(
   TARGETS
     quintic_segment
+    piecewise_quintic_trajectory
     gate_track_manager
     serpentine_gate_selector
     turnaround_evidence
@@ -57,6 +71,7 @@ ament_export_targets(export_${PROJECT_NAME} HAS_LIBRARY_TARGET)
 ament_export_include_directories(include)
 ament_export_libraries(
   quintic_segment
+  piecewise_quintic_trajectory
   gate_track_manager
   serpentine_gate_selector
   turnaround_evidence
@@ -66,6 +81,15 @@ if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
   ament_add_gtest(test_quintic_segment test/test_quintic_segment.cpp)
   target_link_libraries(test_quintic_segment quintic_segment)
+
+  ament_add_gtest(
+    test_piecewise_quintic_trajectory
+    test/test_piecewise_quintic_trajectory.cpp
+  )
+  target_link_libraries(
+    test_piecewise_quintic_trajectory
+    piecewise_quintic_trajectory
+  )
 
   ament_add_gtest(test_gate_track_manager test/test_gate_track_manager.cpp)
   target_link_libraries(test_gate_track_manager gate_track_manager)
