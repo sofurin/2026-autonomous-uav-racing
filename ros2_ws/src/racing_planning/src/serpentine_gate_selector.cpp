@@ -431,7 +431,8 @@ SerpentineSelection SerpentineGateSelector::infer_and_lock_current_leg(
           if (!finite(row_dx) || !finite(row_dy)) {
             return;
           }
-          heading_error = std::abs(std::atan2(
+          heading_error = std::abs(
+            std::atan2(
               row_dx * direction[1] - row_dy * direction[0],
               row_dx * direction[0] + row_dy * direction[1]));
           if (!finite(heading_error) ||
@@ -579,13 +580,14 @@ SerpentineSelection SerpentineGateSelector::resolve_active_target(
     }
   }
 
+  if (compatible.size() > 1U || geometric_conflict) {
+    revoke_target_authority();
+    return {SerpentineSelectionStatus::Ambiguous, std::nullopt};
+  }
+
   const GateTrack * resolved = exact;
   bool rebound = false;
   if (resolved == nullptr) {
-    if (compatible.size() > 1U || geometric_conflict) {
-      revoke_target_authority();
-      return {SerpentineSelectionStatus::Ambiguous, std::nullopt};
-    }
     if (compatible.empty()) {
       revoke_target_authority();
       return {SerpentineSelectionStatus::ReacquirePending, std::nullopt};

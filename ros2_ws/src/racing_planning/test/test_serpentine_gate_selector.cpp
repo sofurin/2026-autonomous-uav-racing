@@ -251,6 +251,45 @@ TEST(SerpentineGateSelector, AmbiguousRebindInvalidatesOldCrossingAuthority)
   EXPECT_EQ(selector.completed_gate_count(), 0U);
 }
 
+TEST(SerpentineGateSelector, ExactTrackWithCompatibleCompetitorRevokesTargetAuthority)
+{
+  SerpentineGateSelector selector(
+    test_config({3U}), CourseFrame{{0.0, 0.0}, 0.0, 7U});
+  const std::vector<GateTrack> initial{
+    track(10U, 3.0, 0.0, 1.0, GateShape::Circle),
+    track(11U, 5.0, 0.0, 1.0, GateShape::Circle),
+    track(12U, 7.0, 0.0, 1.0, GateShape::Circle),
+  };
+  const auto locked = selector.select(initial, 10.1, 7U);
+  ASSERT_TRUE(locked.active_target.has_value());
+  ASSERT_EQ(locked.active_target->track.id, 10U);
+
+  const std::vector<GateTrack> exact_and_competitor{
+    track(10U, 3.0, 0.0, 1.0, GateShape::Circle, 10.2),
+    track(99U, 3.1, 0.05, 1.0, GateShape::Rectangle, 10.2),
+    track(11U, 5.0, 0.0, 1.0, GateShape::Circle, 10.2),
+    track(12U, 7.0, 0.0, 1.0, GateShape::Circle, 10.2),
+  };
+  const auto ambiguous = selector.select(exact_and_competitor, 10.2, 7U);
+
+  EXPECT_EQ(ambiguous.status, SerpentineSelectionStatus::Ambiguous);
+  EXPECT_FALSE(ambiguous.active_target.has_value());
+  EXPECT_EQ(
+    selector.confirm_crossing(
+      {7U, locked.active_target->slot, 10U, 10.25, true}),
+    CrossingResult::NoActiveTarget);
+
+  const auto reacquired = selector.select(initial, 10.3, 7U);
+  ASSERT_EQ(reacquired.status, SerpentineSelectionStatus::TargetReady);
+  ASSERT_TRUE(reacquired.active_target.has_value());
+  EXPECT_EQ(reacquired.active_target->track.id, 10U);
+  EXPECT_EQ(
+    selector.confirm_crossing(
+      {7U, locked.active_target->slot, 10U, 10.25, true}),
+    CrossingResult::StaleEvent);
+  EXPECT_EQ(selector.completed_gate_count(), 0U);
+}
+
 TEST(SerpentineGateSelector, SupportsSixAndNineGateProfilesWithoutRecompilation)
 {
   const std::vector<GateTrack> all_tracks{
@@ -266,8 +305,8 @@ TEST(SerpentineGateSelector, SupportsSixAndNineGateProfilesWithoutRecompilation)
   };
 
   const auto run_profile = [&all_tracks](
-      const std::vector<std::size_t> & profile,
-      const std::vector<std::uint64_t> & expected_order)
+    const std::vector<std::size_t> & profile,
+    const std::vector<std::uint64_t> & expected_order)
     {
       SerpentineGateSelector selector(
         test_config(profile), CourseFrame{{0.0, 0.0}, 0.0, 7U});
