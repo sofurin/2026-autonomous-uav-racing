@@ -95,6 +95,22 @@ target_link_libraries(
 
 add_library(gate_track_manager src/gate_track_manager.cpp)
 target_compile_features(gate_track_manager PUBLIC cxx_std_17)
+if(MSVC)
+  target_compile_options(gate_track_manager PRIVATE /fp:strict)
+  target_compile_definitions(
+    gate_track_manager PRIVATE RACING_PLANNING_STRICT_FP_TRACKER=1
+  )
+elseif(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+  target_compile_options(
+    gate_track_manager
+    PRIVATE
+      -fno-fast-math
+      -ffp-contract=off
+  )
+  target_compile_definitions(
+    gate_track_manager PRIVATE RACING_PLANNING_STRICT_FP_TRACKER=1
+  )
+endif()
 target_include_directories(
   gate_track_manager
   PUBLIC

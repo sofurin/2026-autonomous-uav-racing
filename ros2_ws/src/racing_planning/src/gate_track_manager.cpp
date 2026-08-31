@@ -1,16 +1,264 @@
 #include "racing_planning/gate_track_manager.hpp"
 
 #include <algorithm>
+#include <array>
+#include <cfloat>
+#include <cfenv>
 #include <cmath>
 #include <limits>
 #include <stdexcept>
 #include <tuple>
 #include <utility>
 
+#if defined(__SSE__)
+#include <xmmintrin.h>
+#endif
+
 namespace racing_planning
 {
 namespace
 {
+
+constexpr double kHalfPiRad = 1.57079632679489661923;
+// For theta in [0, pi/2], theta <= (pi/2) sin(theta). This deliberately
+// rounded-up decimal is greater than pi/2 and avoids depending on an inverse
+// trigonometric implementation for a safety upper bound.
+constexpr double kPlaneAngleFromSineUpperFactor = 1.571;
+constexpr double kUninformativePlaneAngleUpperRad = 1.571;
+constexpr std::size_t kHardMaximumStabilityWindowSamples = 64U;
+
+#if defined(__SSE__)
+constexpr bool kTrackerCanInspectGradualUnderflowMode = true;
+#else
+constexpr bool kTrackerCanInspectGradualUnderflowMode = false;
+#endif
+
+#if defined(__FAST_MATH__)
+constexpr bool kTrackerCompiledWithFastMath = true;
+#else
+constexpr bool kTrackerCompiledWithFastMath = false;
+#endif
+
+#if defined(__FINITE_MATH_ONLY__) && __FINITE_MATH_ONLY__ > 0
+constexpr bool kTrackerCompiledWithFiniteMathOnly = true;
+#else
+constexpr bool kTrackerCompiledWithFiniteMathOnly = false;
+#endif
+
+#if defined(RACING_PLANNING_STRICT_FP_TRACKER) && \
+  RACING_PLANNING_STRICT_FP_TRACKER == 1
+constexpr bool kTrackerBuiltWithConfiguredStrictFpFlags = true;
+#else
+constexpr bool kTrackerBuiltWithConfiguredStrictFpFlags = false;
+#endif
+
+constexpr bool kSupportedTrackerCompileProfile =
+  kTrackerBuiltWithConfiguredStrictFpFlags &&
+  !kTrackerCompiledWithFastMath &&
+  !kTrackerCompiledWithFiniteMathOnly &&
+  std::numeric_limits<double>::is_iec559 && FLT_EVAL_METHOD == 0 &&
+  kTrackerCanInspectGradualUnderflowMode;
+
+bool tracker_numeric_environment_supported() noexcept
+{
+  if (!kSupportedTrackerCompileProfile || std::fegetround() != FE_TONEAREST) {
+    return false;
+  }
+#if defined(__SSE__)
+  constexpr unsigned int kDenormalsAreZeroMask = 1U << 6U;
+  constexpr unsigned int kRoundingControlMask = 3U << 13U;
+  constexpr unsigned int kFlushToZeroMask = 1U << 15U;
+  const unsigned int control_status = _mm_getcsr();
+  if ((control_status &
+    (kDenormalsAreZeroMask | kRoundingControlMask | kFlushToZeroMask)) != 0U)
+  {
+    return false;
+  }
+#endif
+  return true;
+}
+
+struct Interval
+{
+  double lower{0.0};
+  double upper{0.0};
+};
+
+using AxisBox = std::array<Interval, 3>;
+
+bool is_point(const Interval value, const double point) noexcept
+{
+  return value.lower == point && value.upper == point;
+}
+
+double next_down(const double value) noexcept
+{
+  return std::nextafter(value, -std::numeric_limits<double>::infinity());
+}
+
+double next_up(const double value) noexcept
+{
+  return std::nextafter(value, std::numeric_limits<double>::infinity());
+}
+
+Interval outward_subtract(const Interval left, const Interval right)
+{
+  if (is_point(right, 0.0)) {
+    return left;
+  }
+  if (left.lower == left.upper && right.lower == right.upper &&
+    left.lower == right.lower)
+  {
+    return {};
+  }
+  return {
+    next_down(left.lower - right.upper),
+    next_up(left.upper - right.lower)};
+}
+
+Interval outward_multiply(const Interval left, const Interval right)
+{
+  if (is_point(left, 0.0) || is_point(right, 0.0)) {
+    return {};
+  }
+  if (is_point(left, 1.0)) {
+    return right;
+  }
+  if (is_point(right, 1.0)) {
+    return left;
+  }
+  if (is_point(left, -1.0)) {
+    return {-right.upper, -right.lower};
+  }
+  if (is_point(right, -1.0)) {
+    return {-left.upper, -left.lower};
+  }
+  const std::array<double, 4> products{{
+    left.lower * right.lower,
+    left.lower * right.upper,
+    left.upper * right.lower,
+    left.upper * right.upper}};
+  const auto extrema = std::minmax_element(products.begin(), products.end());
+  return {next_down(*extrema.first), next_up(*extrema.second)};
+}
+
+Interval quotient_enclosure(const double numerator, const double denominator)
+{
+  if (numerator == 0.0) {
+    return {};
+  }
+  if (numerator == denominator) {
+    return {1.0, 1.0};
+  }
+  if (numerator == -denominator) {
+    return {-1.0, -1.0};
+  }
+  const double quotient = numerator / denominator;
+  return {next_down(quotient), next_up(quotient)};
+}
+
+double interval_absolute_upper(const Interval value) noexcept
+{
+  return std::max(std::abs(value.lower), std::abs(value.upper));
+}
+
+double interval_absolute_lower(const Interval value) noexcept
+{
+  if (value.lower <= 0.0 && value.upper >= 0.0) {
+    return 0.0;
+  }
+  return std::min(std::abs(value.lower), std::abs(value.upper));
+}
+
+double nonnegative_sum_upper(const double left, const double right)
+{
+  if (!std::isfinite(left) || !std::isfinite(right)) {
+    return std::numeric_limits<double>::infinity();
+  }
+  if (left == 0.0) {
+    return right;
+  }
+  if (right == 0.0) {
+    return left;
+  }
+  const double sum = left + right;
+  if (!std::isfinite(sum)) {
+    return std::numeric_limits<double>::infinity();
+  }
+  return next_up(sum);
+}
+
+double nonnegative_product_upper(const double left, const double right)
+{
+  if (left == 0.0 || right == 0.0) {
+    return 0.0;
+  }
+  const double product = left * right;
+  if (!std::isfinite(product)) {
+    return std::numeric_limits<double>::infinity();
+  }
+  return next_up(product);
+}
+
+double positive_product_lower(const double left, const double right) noexcept
+{
+  if (!(left > 0.0) || !(right > 0.0)) {
+    return 0.0;
+  }
+  const double product = left * right;
+  if (!std::isfinite(product)) {
+    return 0.0;
+  }
+  return std::max(0.0, next_down(product));
+}
+
+double axis_box_plane_angle_upper(const AxisBox & left, const AxisBox & right)
+{
+  const std::array<Interval, 3> cross{{
+    outward_subtract(
+      outward_multiply(left[1], right[2]),
+      outward_multiply(left[2], right[1])),
+    outward_subtract(
+      outward_multiply(left[2], right[0]),
+      outward_multiply(left[0], right[2])),
+    outward_subtract(
+      outward_multiply(left[0], right[1]),
+      outward_multiply(left[1], right[0]))}};
+  double cross_norm_upper = 0.0;
+  for (const Interval component : cross) {
+    cross_norm_upper = nonnegative_sum_upper(
+      cross_norm_upper, interval_absolute_upper(component));
+  }
+  if (cross_norm_upper == 0.0) {
+    return 0.0;
+  }
+
+  double left_norm_lower = 0.0;
+  double right_norm_lower = 0.0;
+  for (std::size_t axis = 0U; axis < left.size(); ++axis) {
+    left_norm_lower = std::max(
+      left_norm_lower, interval_absolute_lower(left[axis]));
+    right_norm_lower = std::max(
+      right_norm_lower, interval_absolute_lower(right[axis]));
+  }
+  const double norm_product_lower = positive_product_lower(
+    left_norm_lower, right_norm_lower);
+  if (!(norm_product_lower > 0.0) || !std::isfinite(cross_norm_upper)) {
+    return kUninformativePlaneAngleUpperRad;
+  }
+  if (cross_norm_upper >= norm_product_lower) {
+    return kUninformativePlaneAngleUpperRad;
+  }
+  const double sine_upper = next_up(cross_norm_upper / norm_product_lower);
+  return std::min(
+    kUninformativePlaneAngleUpperRad,
+    nonnegative_product_upper(kPlaneAngleFromSineUpperFactor, sine_upper));
+}
+
+AxisBox point_axis_box(const std::array<double, 3> & axis) noexcept
+{
+  return {{{axis[0], axis[0]}, {axis[1], axis[1]}, {axis[2], axis[2]}}};
+}
 
 bool finite_vector(const std::array<double, 3> & value)
 {
@@ -20,38 +268,143 @@ bool finite_vector(const std::array<double, 3> & value)
     });
 }
 
-bool finite_nonzero_vector(const std::array<double, 3> & value)
-{
-  if (!finite_vector(value)) {
-    return false;
-  }
-  const double squared_norm =
-    value[0] * value[0] + value[1] * value[1] + value[2] * value[2];
-  return std::isfinite(squared_norm) && squared_norm > 1e-12;
-}
-
 bool known_shape(const GateShape shape)
 {
   return shape == GateShape::Rectangle || shape == GateShape::Circle;
 }
 
-bool valid_observation(const GateObservation & observation)
+bool canonical_plane_axis(
+  const std::array<double, 3> & input, std::array<double, 3> & output,
+  double & rounding_angle_upper_rad)
+{
+  if (!finite_vector(input)) {
+    return false;
+  }
+  const double scale = std::max(
+      {
+        std::abs(input[0]), std::abs(input[1]), std::abs(input[2])});
+  if (!(scale > 0.0) || !std::isfinite(scale)) {
+    return false;
+  }
+
+  std::size_t dominant_axis = 0U;
+  for (std::size_t axis = 1U; axis < input.size(); ++axis) {
+    if (std::abs(input[axis]) > std::abs(input[dominant_axis])) {
+      dominant_axis = axis;
+    }
+  }
+  const bool flip_sign = input[dominant_axis] < 0.0;
+  AxisBox exact_scaled_axis{};
+  std::array<double, 3> rounded_scaled_axis{};
+  for (std::size_t axis = 0U; axis < output.size(); ++axis) {
+    const double numerator = flip_sign ? -input[axis] : input[axis];
+    rounded_scaled_axis[axis] = numerator / scale;
+    exact_scaled_axis[axis] = quotient_enclosure(numerator, scale);
+  }
+  const double rounded_norm = std::hypot(
+    rounded_scaled_axis[0], rounded_scaled_axis[1], rounded_scaled_axis[2]);
+  if (!(rounded_norm > 0.0) || !std::isfinite(rounded_norm)) {
+    return false;
+  }
+  for (std::size_t axis = 0U; axis < output.size(); ++axis) {
+    output[axis] = rounded_scaled_axis[axis] / rounded_norm;
+    if (output[axis] == 0.0) {
+      output[axis] = 0.0;
+    }
+  }
+  if (!finite_vector(output)) {
+    return false;
+  }
+  rounding_angle_upper_rad = axis_box_plane_angle_upper(
+    exact_scaled_axis, point_axis_box(output));
+  return std::isfinite(rounding_angle_upper_rad);
+}
+
+bool valid_observation_fields(const GateObservation & observation)
 {
   return known_shape(observation.shape) &&
          finite_vector(observation.center) &&
-         finite_nonzero_vector(observation.normal) &&
          std::isfinite(observation.quality) && observation.quality >= 0.0 &&
          observation.quality <= 1.0 &&
-         std::isfinite(observation.stamp_s);
+         std::isfinite(observation.stamp_s) &&
+         std::isfinite(observation.center_uncertainty_m) &&
+         observation.center_uncertainty_m >= 0.0 &&
+         std::isfinite(observation.normal_angle_uncertainty_rad) &&
+         observation.normal_angle_uncertainty_rad >= 0.0;
 }
 
-double squared_distance(
+double absolute_difference_upper(const double left, const double right) noexcept
+{
+  if (left == right) {
+    return 0.0;
+  }
+  const double difference = left - right;
+  if (!std::isfinite(difference)) {
+    return std::numeric_limits<double>::infinity();
+  }
+  return next_up(std::abs(difference));
+}
+
+double absolute_difference_lower(const double left, const double right) noexcept
+{
+  if (left == right) {
+    return 0.0;
+  }
+  const double difference = left - right;
+  if (!std::isfinite(difference)) {
+    // A binary64 interval cannot represent the overflowing exact difference.
+    // Returning zero keeps every association edge possible and fails closed.
+    return 0.0;
+  }
+  return std::max(0.0, next_down(std::abs(difference)));
+}
+
+double center_distance_upper(
   const std::array<double, 3> & left, const std::array<double, 3> & right)
 {
-  const double dx = left[0] - right[0];
-  const double dy = left[1] - right[1];
-  const double dz = left[2] - right[2];
-  return dx * dx + dy * dy + dz * dz;
+  double l1_upper = 0.0;
+  for (std::size_t axis = 0U; axis < left.size(); ++axis) {
+    l1_upper = nonnegative_sum_upper(
+      l1_upper, absolute_difference_upper(left[axis], right[axis]));
+  }
+  return l1_upper;
+}
+
+double nonnegative_difference_lower(
+  const double lower_bound, const double upper_bound) noexcept
+{
+  if (!(lower_bound > 0.0) || !std::isfinite(lower_bound) ||
+    !std::isfinite(upper_bound) || lower_bound <= upper_bound)
+  {
+    return 0.0;
+  }
+  return std::max(0.0, next_down(lower_bound - upper_bound));
+}
+
+double possible_center_separation_lower(
+  const std::array<double, 3> & left, const double left_error_radius_m,
+  const std::array<double, 3> & right, const double right_error_radius_m)
+{
+  if (!std::isfinite(left_error_radius_m) ||
+    !std::isfinite(right_error_radius_m))
+  {
+    return 0.0;
+  }
+  double linf_lower = 0.0;
+  for (std::size_t axis = 0U; axis < left.size(); ++axis) {
+    linf_lower = std::max(
+      linf_lower, absolute_difference_lower(left[axis], right[axis]));
+  }
+  return nonnegative_difference_lower(
+    nonnegative_difference_lower(linf_lower, left_error_radius_m),
+    right_error_radius_m);
+}
+
+double sign_invariant_plane_angle_upper(
+  const std::array<double, 3> & left, const std::array<double, 3> & right)
+{
+  return axis_box_plane_angle_upper(
+    point_axis_box(left), point_axis_box(right));
 }
 
 auto observation_key(const GateObservation & observation)
@@ -60,12 +413,15 @@ auto observation_key(const GateObservation & observation)
     static_cast<std::uint8_t>(observation.shape),
     observation.center[0], observation.center[1], observation.center[2],
     observation.normal[0], observation.normal[1], observation.normal[2],
-    observation.stamp_s, observation.partial, observation.quality};
+    observation.stamp_s, observation.partial, observation.quality,
+    observation.center_uncertainty_m,
+    observation.normal_angle_uncertainty_rad};
 }
 
 struct AssociationCandidate
 {
-  double squared_distance_m2{std::numeric_limits<double>::infinity()};
+  double distance_m{std::numeric_limits<double>::infinity()};
+  bool certainly_within_radius{false};
   std::size_t track_index{0U};
   std::size_t canonical_observation_index{0U};
 };
@@ -80,11 +436,44 @@ GateTrackManager::GateTrackManager(const GateTrackConfig config)
   {
     throw std::invalid_argument("gate association distance must be finite and positive");
   }
-  if (config_.confirmations_required == 0U) {
-    throw std::invalid_argument("gate confirmations required must be positive");
+  if (config_.confirmations_required == 0U ||
+    config_.confirmations_required > kHardMaximumStabilityWindowSamples)
+  {
+    throw std::invalid_argument(
+            "gate confirmations required exceeds the stability-window cap");
   }
   if (!std::isfinite(config_.max_age_s) || config_.max_age_s < 0.0) {
     throw std::invalid_argument("gate track maximum age must be finite and nonnegative");
+  }
+  if (!std::isfinite(config_.maximum_stable_center_deviation_m) ||
+    config_.maximum_stable_center_deviation_m < 0.0)
+  {
+    throw std::invalid_argument(
+            "stable gate center deviation must be finite and nonnegative");
+  }
+  if (!std::isfinite(config_.maximum_stable_normal_angle_rad) ||
+    config_.maximum_stable_normal_angle_rad < 0.0 ||
+    config_.maximum_stable_normal_angle_rad >= kHalfPiRad)
+  {
+    throw std::invalid_argument(
+            "stable gate plane-axis angle must be finite and below pi/2");
+  }
+  if (!std::isfinite(config_.maximum_identity_center_deviation_m) ||
+    config_.maximum_identity_center_deviation_m < 0.0)
+  {
+    throw std::invalid_argument(
+            "identity-anchor center deviation must be finite and nonnegative");
+  }
+  if (!std::isfinite(config_.maximum_identity_normal_angle_rad) ||
+    config_.maximum_identity_normal_angle_rad < 0.0 ||
+    config_.maximum_identity_normal_angle_rad >= kHalfPiRad)
+  {
+    throw std::invalid_argument(
+            "identity-anchor plane-axis angle must be finite and below pi/2");
+  }
+  if (!tracker_numeric_environment_supported()) {
+    throw std::runtime_error(
+            "gate tracker requires strict binary64 round-to-nearest with gradual underflow");
   }
 }
 
@@ -94,50 +483,67 @@ void GateTrackManager::update(
   if (!std::isfinite(now_s)) {
     throw std::invalid_argument("gate track update time must be finite");
   }
+  if (!tracker_numeric_environment_supported()) {
+    throw std::runtime_error(
+            "gate tracker floating-point environment changed to an unsupported profile");
+  }
 
   prune_expired(now_s);
 
-  std::vector<std::size_t> observation_indices;
-  observation_indices.reserve(observations.size());
-  for (std::size_t index = 0U; index < observations.size(); ++index) {
-    const double age_s = now_s - observations[index].stamp_s;
-    if (valid_observation(observations[index]) && age_s >= 0.0 &&
-      age_s <= config_.max_age_s) {
-      observation_indices.push_back(index);
+  std::vector<GateObservation> canonical_observations;
+  canonical_observations.reserve(observations.size());
+  for (const auto & observation : observations) {
+    const long double age_s =
+      static_cast<long double>(now_s) -
+      static_cast<long double>(observation.stamp_s);
+    GateObservation canonical = observation;
+    double normalization_rounding_angle_rad = 0.0;
+    if (valid_observation_fields(observation) &&
+      canonical_plane_axis(
+        observation.normal, canonical.normal,
+        normalization_rounding_angle_rad) &&
+      std::isfinite(age_s) && age_s >= 0.0L &&
+      age_s <= static_cast<long double>(config_.max_age_s))
+    {
+      canonical.normal_angle_uncertainty_rad = nonnegative_sum_upper(
+        observation.normal_angle_uncertainty_rad,
+        normalization_rounding_angle_rad);
+      canonical_observations.push_back(canonical);
     }
   }
   std::sort(
-    observation_indices.begin(), observation_indices.end(),
-    [&observations](const std::size_t left, const std::size_t right) {
-      return observation_key(observations[left]) < observation_key(observations[right]);
+    canonical_observations.begin(), canonical_observations.end(),
+    [](const GateObservation & left, const GateObservation & right) {
+      return observation_key(left) < observation_key(right);
     });
 
-  const double maximum_squared_distance =
-    config_.association_distance_m * config_.association_distance_m;
   std::vector<AssociationCandidate> candidates;
-  candidates.reserve(tracks_.size() * observation_indices.size());
-  std::vector<bool> observation_superseded(observation_indices.size(), false);
+  std::vector<bool> observation_superseded(canonical_observations.size(), false);
   for (std::size_t canonical_index = 0U;
-    canonical_index < observation_indices.size(); ++canonical_index)
+    canonical_index < canonical_observations.size(); ++canonical_index)
   {
-    const auto & observation = observations[observation_indices[canonical_index]];
+    const auto & observation = canonical_observations[canonical_index];
     for (std::size_t track_index = 0U; track_index < tracks_.size(); ++track_index) {
       const auto & track = tracks_[track_index];
-      if (track.shape != observation.shape) {
-        continue;
-      }
-      const double distance = squared_distance(track.center, observation.center);
-      if (distance > maximum_squared_distance) {
+      const double distance = center_distance_upper(
+        track.center, observation.center);
+      const double possible_separation = possible_center_separation_lower(
+        track.center, track.center_error_radius_m,
+        observation.center, observation.center_uncertainty_m);
+      if (possible_separation > config_.association_distance_m) {
         continue;
       }
       if (observation.stamp_s <= track.last_seen_s) {
         observation_superseded[canonical_index] = true;
         continue;
       }
-      if (observation.partial && !track.confirmed) {
-        continue;
-      }
-      candidates.push_back({distance, track_index, canonical_index});
+      const double worst_case_separation = nonnegative_sum_upper(
+        nonnegative_sum_upper(
+          distance, track.center_error_radius_m),
+        observation.center_uncertainty_m);
+      candidates.push_back(
+        {distance, worst_case_separation <= config_.association_distance_m,
+          track_index, canonical_index});
     }
   }
 
@@ -145,54 +551,265 @@ void GateTrackManager::update(
     candidates.begin(), candidates.end(),
     [this](const AssociationCandidate & left, const AssociationCandidate & right) {
       return std::tuple{
-        left.squared_distance_m2, tracks_[left.track_index].id,
+        left.distance_m, tracks_[left.track_index].id,
         left.canonical_observation_index} <
-             std::tuple{
-        right.squared_distance_m2, tracks_[right.track_index].id,
+      std::tuple{
+        right.distance_m, tracks_[right.track_index].id,
         right.canonical_observation_index};
     });
 
-  std::vector<bool> track_assigned(tracks_.size(), false);
-  std::vector<bool> observation_assigned(observation_indices.size(), false);
+  std::vector<std::size_t> track_degree(tracks_.size(), 0U);
+  std::vector<std::size_t> observation_degree(canonical_observations.size(), 0U);
   for (const auto & candidate : candidates) {
-    if (track_assigned[candidate.track_index] ||
+    ++track_degree[candidate.track_index];
+    ++observation_degree[candidate.canonical_observation_index];
+  }
+  std::vector<bool> ambiguous_track(tracks_.size(), false);
+  std::vector<bool> ambiguous_observation(canonical_observations.size(), false);
+  for (const auto & candidate : candidates) {
+    if (!candidate.certainly_within_radius) {
+      ambiguous_track[candidate.track_index] = true;
+      ambiguous_observation[candidate.canonical_observation_index] = true;
+    }
+  }
+  for (std::size_t index = 0U; index < track_degree.size(); ++index) {
+    ambiguous_track[index] = ambiguous_track[index] || track_degree[index] > 1U;
+  }
+  for (std::size_t index = 0U; index < observation_degree.size(); ++index) {
+    ambiguous_observation[index] =
+      ambiguous_observation[index] || observation_degree[index] > 1U;
+  }
+  bool ambiguity_expanded = true;
+  while (ambiguity_expanded) {
+    ambiguity_expanded = false;
+    for (const auto & candidate : candidates) {
+      if (ambiguous_track[candidate.track_index] ||
+        ambiguous_observation[candidate.canonical_observation_index])
+      {
+        if (!ambiguous_track[candidate.track_index]) {
+          ambiguous_track[candidate.track_index] = true;
+          ambiguity_expanded = true;
+        }
+        if (!ambiguous_observation[candidate.canonical_observation_index]) {
+          ambiguous_observation[candidate.canonical_observation_index] = true;
+          ambiguity_expanded = true;
+        }
+      }
+    }
+  }
+
+  const auto bump_geometry_revision = [](GateTrack & track) {
+      if (track.geometry_revision == std::numeric_limits<std::uint64_t>::max()) {
+        throw std::overflow_error("gate geometry revision exhausted");
+      }
+      ++track.geometry_revision;
+    };
+  const auto clear_geometry_authority = [this, &bump_geometry_revision](
+    const std::size_t track_index) {
+      auto & track = tracks_[track_index];
+      auto & window = stability_windows_[track_index];
+      window.consecutive_full_samples.clear();
+      track.confirmed = false;
+      bump_geometry_revision(track);
+    };
+  for (std::size_t index = 0U; index < ambiguous_track.size(); ++index) {
+    if (ambiguous_track[index]) {
+      clear_geometry_authority(index);
+    }
+  }
+
+  const auto update_track = [this, &bump_geometry_revision](
+    const std::size_t track_index, const GateObservation & observation) {
+      auto & track = tracks_[track_index];
+      auto & window = stability_windows_[track_index];
+      if (!window.identity_anchor_set) {
+        window.identity_authority_revoked = true;
+      } else if (!window.identity_authority_revoked) {
+        const auto & anchor = window.identity_anchor;
+        const double anchor_center_deviation = nonnegative_sum_upper(
+          nonnegative_sum_upper(
+            center_distance_upper(anchor.center, observation.center),
+            anchor.center_uncertainty_m),
+          observation.center_uncertainty_m);
+        const double anchor_normal_deviation = nonnegative_sum_upper(
+          nonnegative_sum_upper(
+            sign_invariant_plane_angle_upper(
+              anchor.plane_axis, observation.normal),
+            anchor.normal_angle_uncertainty_rad),
+          observation.normal_angle_uncertainty_rad);
+        if (!std::isfinite(anchor_center_deviation) ||
+          !std::isfinite(anchor_normal_deviation) ||
+          anchor_center_deviation >
+          config_.maximum_identity_center_deviation_m ||
+          anchor_normal_deviation >
+          config_.maximum_identity_normal_angle_rad)
+        {
+          window.identity_authority_revoked = true;
+          window.consecutive_full_samples.clear();
+        }
+      }
+      track.shape = observation.shape;
+      track.center = observation.center;
+      track.normal = observation.normal;
+      track.quality = observation.quality;
+      track.last_observation_partial = observation.partial;
+      track.last_seen_s = observation.stamp_s;
+      ++track.observation_count;
+
+      if (observation.partial) {
+        window.consecutive_full_samples.clear();
+        track.confirmed = false;
+        track.center_error_radius_m = nonnegative_sum_upper(
+          0.0, observation.center_uncertainty_m);
+        track.normal_angle_error_rad = nonnegative_sum_upper(
+          0.0, observation.normal_angle_uncertainty_rad);
+        bump_geometry_revision(track);
+        return;
+      }
+
+      ++track.full_observation_count;
+      window.consecutive_full_samples.push_back(
+        {observation.center, observation.normal,
+          observation.center_uncertainty_m,
+          observation.normal_angle_uncertainty_rad});
+      if (window.consecutive_full_samples.size() >
+        config_.confirmations_required)
+      {
+        window.consecutive_full_samples.erase(
+          window.consecutive_full_samples.begin());
+      }
+
+      double center_radius = 0.0;
+      double normal_radius = 0.0;
+      double maximum_pairwise_center_deviation = 0.0;
+      double maximum_pairwise_normal_angle = 0.0;
+      for (std::size_t left = 0U;
+        left < window.consecutive_full_samples.size(); ++left)
+      {
+        const auto & left_sample = window.consecutive_full_samples[left];
+        center_radius = std::max(
+          center_radius,
+          nonnegative_sum_upper(
+            center_distance_upper(track.center, left_sample.center),
+            left_sample.center_uncertainty_m));
+        normal_radius = std::max(
+          normal_radius,
+          nonnegative_sum_upper(
+            sign_invariant_plane_angle_upper(
+              track.normal, left_sample.plane_axis),
+            left_sample.normal_angle_uncertainty_rad));
+        for (std::size_t right = left + 1U;
+          right < window.consecutive_full_samples.size(); ++right)
+        {
+          const auto & right_sample = window.consecutive_full_samples[right];
+          maximum_pairwise_center_deviation = std::max(
+            maximum_pairwise_center_deviation,
+            nonnegative_sum_upper(
+              nonnegative_sum_upper(
+                center_distance_upper(left_sample.center, right_sample.center),
+                left_sample.center_uncertainty_m),
+              right_sample.center_uncertainty_m));
+          maximum_pairwise_normal_angle = std::max(
+            maximum_pairwise_normal_angle,
+            nonnegative_sum_upper(
+              nonnegative_sum_upper(
+                sign_invariant_plane_angle_upper(
+                  left_sample.plane_axis,
+                  right_sample.plane_axis),
+                left_sample.normal_angle_uncertainty_rad),
+              right_sample.normal_angle_uncertainty_rad));
+        }
+      }
+      const bool pairwise_stable =
+        maximum_pairwise_center_deviation <=
+        config_.maximum_stable_center_deviation_m &&
+        maximum_pairwise_normal_angle <=
+        config_.maximum_stable_normal_angle_rad;
+      if (!pairwise_stable) {
+        const GeometrySample latest_sample =
+          window.consecutive_full_samples.back();
+        window.consecutive_full_samples.clear();
+        window.consecutive_full_samples.push_back(latest_sample);
+        center_radius = nonnegative_sum_upper(
+          0.0, latest_sample.center_uncertainty_m);
+        normal_radius = nonnegative_sum_upper(
+          0.0, latest_sample.normal_angle_uncertainty_rad);
+      }
+      track.center_error_radius_m = center_radius;
+      track.normal_angle_error_rad = normal_radius;
+      track.confirmed =
+        !window.identity_authority_revoked &&
+        window.consecutive_full_samples.size() == config_.confirmations_required &&
+        std::isfinite(center_radius) && std::isfinite(normal_radius) &&
+        center_radius <= config_.maximum_stable_center_deviation_m &&
+        normal_radius <= config_.maximum_stable_normal_angle_rad &&
+        pairwise_stable;
+      bump_geometry_revision(track);
+    };
+
+  std::vector<bool> track_assigned(tracks_.size(), false);
+  std::vector<bool> observation_assigned(canonical_observations.size(), false);
+  for (const auto & candidate : candidates) {
+    if (ambiguous_track[candidate.track_index] ||
+      ambiguous_observation[candidate.canonical_observation_index] ||
+      track_assigned[candidate.track_index] ||
       observation_assigned[candidate.canonical_observation_index])
     {
       continue;
     }
 
-    auto & track = tracks_[candidate.track_index];
     const auto & observation =
-      observations[observation_indices[candidate.canonical_observation_index]];
+      canonical_observations[candidate.canonical_observation_index];
     track_assigned[candidate.track_index] = true;
     observation_assigned[candidate.canonical_observation_index] = true;
+    update_track(candidate.track_index, observation);
+  }
 
-    track.center = observation.center;
-    track.normal = observation.normal;
-    track.quality = observation.quality;
-    track.last_observation_partial = observation.partial;
-    track.last_seen_s = observation.stamp_s;
-    ++track.observation_count;
-    if (!observation.partial) {
-      ++track.full_observation_count;
-      track.confirmed =
-        track.full_observation_count >= config_.confirmations_required;
+  std::vector<bool> suppress_new_track = ambiguous_observation;
+  for (std::size_t left = 0U; left < canonical_observations.size(); ++left) {
+    if (observation_assigned[left] || observation_superseded[left] ||
+      canonical_observations[left].partial)
+    {
+      continue;
+    }
+    for (std::size_t right = left + 1U;
+      right < canonical_observations.size(); ++right)
+    {
+      if (observation_assigned[right] || observation_superseded[right] ||
+        canonical_observations[right].partial)
+      {
+        continue;
+      }
+      const double possible_separation = possible_center_separation_lower(
+        canonical_observations[left].center,
+        canonical_observations[left].center_uncertainty_m,
+        canonical_observations[right].center,
+        canonical_observations[right].center_uncertainty_m);
+      if (possible_separation <= config_.association_distance_m) {
+        suppress_new_track[left] = true;
+        suppress_new_track[right] = true;
+      }
     }
   }
 
   for (std::size_t canonical_index = 0U;
-    canonical_index < observation_indices.size(); ++canonical_index)
+    canonical_index < canonical_observations.size(); ++canonical_index)
   {
     if (observation_assigned[canonical_index] ||
-      observation_superseded[canonical_index]) {
+      observation_superseded[canonical_index] ||
+      suppress_new_track[canonical_index])
+    {
       continue;
     }
-    const auto & observation = observations[observation_indices[canonical_index]];
+    const auto & observation = canonical_observations[canonical_index];
     if (observation.partial) {
       continue;
     }
+    if (next_track_id_ == 0U) {
+      throw std::overflow_error("gate track identity exhausted");
+    }
     GateTrack track{};
-    track.id = next_track_id_++;
+    track.id = next_track_id_;
     track.shape = observation.shape;
     track.center = observation.center;
     track.normal = observation.normal;
@@ -201,8 +818,45 @@ void GateTrackManager::update(
     track.last_seen_s = observation.stamp_s;
     track.observation_count = 1U;
     track.full_observation_count = 1U;
-    track.confirmed = config_.confirmations_required == 1U;
+    track.center_error_radius_m = nonnegative_sum_upper(
+      0.0, observation.center_uncertainty_m);
+    track.normal_angle_error_rad = nonnegative_sum_upper(
+      0.0, observation.normal_angle_uncertainty_rad);
+    const bool identity_anchor_informative =
+      track.center_error_radius_m <=
+      config_.maximum_identity_center_deviation_m &&
+      track.normal_angle_error_rad <=
+      config_.maximum_identity_normal_angle_rad;
+    track.confirmed = config_.confirmations_required == 1U &&
+      identity_anchor_informative &&
+      track.center_error_radius_m <=
+      config_.maximum_stable_center_deviation_m &&
+      track.normal_angle_error_rad <=
+      config_.maximum_stable_normal_angle_rad;
+    track.geometry_revision = 1U;
+    StabilityWindow window;
+    // Complete every potentially allocating preparation before changing either
+    // parallel container. The reserved sample capacity also keeps later
+    // bounded window updates allocation-free, so an allocation failure cannot
+    // leave tracks_ and stability_windows_ with different sizes.
+    window.consecutive_full_samples.reserve(config_.confirmations_required);
+    window.consecutive_full_samples.push_back(
+      {observation.center, observation.normal,
+        observation.center_uncertainty_m,
+        observation.normal_angle_uncertainty_rad});
+    window.identity_anchor = window.consecutive_full_samples.front();
+    window.identity_anchor_set = true;
+    window.identity_authority_revoked = !identity_anchor_informative;
+    if (tracks_.size() == tracks_.max_size() ||
+      stability_windows_.size() == stability_windows_.max_size())
+    {
+      throw std::length_error("gate track storage exhausted");
+    }
+    tracks_.reserve(tracks_.size() + 1U);
+    stability_windows_.reserve(stability_windows_.size() + 1U);
     tracks_.push_back(track);
+    stability_windows_.push_back(std::move(window));
+    ++next_track_id_;
   }
 
   prune_expired(now_s);
@@ -215,13 +869,17 @@ const std::vector<GateTrack> & GateTrackManager::tracks() const noexcept
 
 void GateTrackManager::prune_expired(const double now_s)
 {
-  tracks_.erase(
-    std::remove_if(
-      tracks_.begin(), tracks_.end(),
-      [this, now_s](const GateTrack & track) {
-        return now_s - track.last_seen_s > config_.max_age_s;
-      }),
-    tracks_.end());
+  for (std::size_t index = tracks_.size(); index > 0U; --index) {
+    const std::size_t track_index = index - 1U;
+    const long double age_s =
+      static_cast<long double>(now_s) -
+      static_cast<long double>(tracks_[track_index].last_seen_s);
+    if (age_s > static_cast<long double>(config_.max_age_s)) {
+      tracks_.erase(tracks_.begin() + static_cast<std::ptrdiff_t>(track_index));
+      stability_windows_.erase(
+        stability_windows_.begin() + static_cast<std::ptrdiff_t>(track_index));
+    }
+  }
 }
 
 }  // namespace racing_planning
