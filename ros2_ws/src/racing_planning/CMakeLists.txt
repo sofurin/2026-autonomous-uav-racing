@@ -12,9 +12,18 @@ target_include_directories(
     $<INSTALL_INTERFACE:include>
 )
 
+add_library(gate_track_manager src/gate_track_manager.cpp)
+target_compile_features(gate_track_manager PUBLIC cxx_std_17)
+target_include_directories(
+  gate_track_manager
+  PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<INSTALL_INTERFACE:include>
+)
+
 install(DIRECTORY include/ DESTINATION include)
 install(
-  TARGETS quintic_segment
+  TARGETS quintic_segment gate_track_manager
   EXPORT export_${PROJECT_NAME}
   ARCHIVE DESTINATION lib
   LIBRARY DESTINATION lib
@@ -23,12 +32,15 @@ install(
 
 ament_export_targets(export_${PROJECT_NAME} HAS_LIBRARY_TARGET)
 ament_export_include_directories(include)
-ament_export_libraries(quintic_segment)
+ament_export_libraries(quintic_segment gate_track_manager)
 
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
   ament_add_gtest(test_quintic_segment test/test_quintic_segment.cpp)
   target_link_libraries(test_quintic_segment quintic_segment)
+
+  ament_add_gtest(test_gate_track_manager test/test_gate_track_manager.cpp)
+  target_link_libraries(test_gate_track_manager gate_track_manager)
 endif()
 
 ament_package()
