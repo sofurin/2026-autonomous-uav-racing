@@ -3,6 +3,7 @@ project(racing_planning)
 
 find_package(ament_cmake REQUIRED)
 find_package(Boost REQUIRED)
+find_package(Eigen3 3.3 REQUIRED NO_MODULE)
 
 add_library(quintic_segment src/quintic_segment.cpp)
 target_compile_features(quintic_segment PUBLIC cxx_std_17)
@@ -85,7 +86,46 @@ target_link_libraries(
     turnaround_evidence
 )
 
+add_library(
+  minimum_jerk_candidate_objects OBJECT
+  src/minimum_jerk_candidate.cpp
+)
+target_compile_features(minimum_jerk_candidate_objects PRIVATE cxx_std_17)
+set_target_properties(
+  minimum_jerk_candidate_objects
+  PROPERTIES POSITION_INDEPENDENT_CODE ON
+)
+target_include_directories(
+  minimum_jerk_candidate_objects
+  PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+    ${CMAKE_CURRENT_SOURCE_DIR}/third_party
+)
+target_link_libraries(minimum_jerk_candidate_objects PRIVATE Eigen3::Eigen)
+
+add_library(
+  minimum_jerk_candidate
+  $<TARGET_OBJECTS:minimum_jerk_candidate_objects>
+)
+target_compile_features(minimum_jerk_candidate PUBLIC cxx_std_17)
+target_include_directories(
+  minimum_jerk_candidate
+  PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<INSTALL_INTERFACE:include>
+)
+target_link_libraries(
+  minimum_jerk_candidate
+  PUBLIC piecewise_quintic_trajectory
+)
+
 install(DIRECTORY include/ DESTINATION include)
+install(
+  FILES third_party/gcopter_minco_e0444f6/LICENSE
+  DESTINATION share/${PROJECT_NAME}/licenses
+  RENAME GCOPTER-MIT.txt
+)
 install(
   TARGETS
     quintic_segment
@@ -95,6 +135,7 @@ install(
     serpentine_gate_selector
     turnaround_evidence
     terminal_stop_candidate
+    minimum_jerk_candidate
   EXPORT export_${PROJECT_NAME}
   ARCHIVE DESTINATION lib
   LIBRARY DESTINATION lib
@@ -106,6 +147,7 @@ ament_export_include_directories(include)
 # Legacy aggregate consumers receive static archives in consumer-first order.
 # Exported CMake targets additionally retain their transitive link interfaces.
 ament_export_libraries(
+  minimum_jerk_candidate
   terminal_stop_candidate
   pre_gate_reachability
   piecewise_quintic_trajectory
@@ -145,6 +187,16 @@ if(BUILD_TESTING)
   target_link_libraries(
     test_terminal_stop_candidate
     terminal_stop_candidate
+  )
+
+  ament_add_gtest(
+    test_minimum_jerk_candidate
+    test/test_minimum_jerk_candidate.cpp
+  )
+  target_link_libraries(
+    test_minimum_jerk_candidate
+    minimum_jerk_candidate
+    pre_gate_reachability
   )
 
   ament_add_gtest(test_gate_track_manager test/test_gate_track_manager.cpp)

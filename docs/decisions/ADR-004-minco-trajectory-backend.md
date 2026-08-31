@@ -55,6 +55,14 @@ The initial compatibility target is upstream GCOPTER commit
 `e0444f6d47b84f972ced91746b05feb36ce1fd4f`; imported files must retain their MIT
 notices and be recorded in the dependency lock.
 
+The first project-owned numeric policy is identified as
+`racing-planning-minco-s3nu-v1@gcopter-e0444f6d47b84f972ced91746b05feb36ce1fd4f`.
+The `v1` portion binds the global-time nondimensionalization, represented
+piece-duration ratio cap of 32, and scaled-pivot rejection policy in addition to
+the pinned upstream solver. The public profile query remains available after a
+failed candidate build so failure telemetry can still name the attempted
+implementation.
+
 An isolated compatibility probe compiled the pinned `MINCO_S3NU` header as C++17
 against the repository host's Eigen installation without ROS 1. A two-piece,
 `2.2 s` test trajectory reproduced endpoint position, velocity, and acceleration
@@ -235,3 +243,27 @@ backend.
 4. Replay retained flight state to show that the gate-plane speed cap is reachable
    before the terminal gate.
 5. Run shadow publication and SITL before any hardware-control integration.
+
+## Implementation note: 2026-09-01
+
+The fixed `MINCO_S3NU` constraint solver is now available only behind an
+`UncertifiedMinimumJerkCandidate` adapter. Eigen and the attributed upstream
+slice remain private. The adapter feeds nondimensionalized durations to the
+solver, then converts its ascending local-power rows into the canonical
+normalized Bernstein representation. The existing zero-terminal baseline
+remains unchanged.
+
+Before the private solve, V1 nondimensionalizes time by the largest represented
+piece duration and rejects a piece-duration ratio above 32. The retained
+no-pivot LU also rejects an active-row scaled pivot at or below the square root
+of binary64 epsilon. These are bounded candidate-quality gates, not a condition
+number proof or a trajectory safety certificate.
+
+This is intentionally not yet a selectable execution backend. A representative
+non-uniform multi-piece result is numerically C4, but independent binary64
+conversion does not satisfy the current exact-dyadic C3 join witness. The
+existing pre-gate checker therefore rejects it with `JoinContinuityRejected`.
+The next gate is a join-shared representation or a conservative bounded-residual
+continuity contract tied to the closed-loop certificate. An empirical epsilon
+check is not sufficient, and no MINCO candidate may be adopted before that gate
+is implemented and independently tested.

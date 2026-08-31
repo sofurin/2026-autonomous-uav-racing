@@ -11,6 +11,16 @@ branches.
 | PX4 ROS 2 interface library | `https://github.com/Auterion/px4-ros2-interface-lib.git` | `release/1.17` | `4a3370f084ac6f1ef001a4afa2b007845ffd0837` |
 | Micro XRCE-DDS Agent | `https://github.com/eProsima/Micro-XRCE-DDS-Agent.git` | `master` | `155cfaaf8b7abac2e85d4a62d3649b09ace0be55` |
 
+## Vendored source baseline
+
+| Dependency | Upstream | Source path | Commit | License |
+| --- | --- | --- | --- | --- |
+| GCOPTER MINCO s=3 non-uniform core | `https://github.com/ZJU-FAST-Lab/GCOPTER.git` | `gcopter/include/gcopter/minco.hpp` | `e0444f6d47b84f972ced91746b05feb36ce1fd4f` | MIT |
+
+Only the attributed boundary-constraint solver slice is adapted into the
+non-installed `racing_planning/third_party` tree. Its source hash, retained
+notice, and local safety/RAII changes are recorded beside the adapted file.
+
 ## Compatibility rule
 
 `px4_msgs` definitions and `px4_ros2_cpp` must remain compatible with the PX4

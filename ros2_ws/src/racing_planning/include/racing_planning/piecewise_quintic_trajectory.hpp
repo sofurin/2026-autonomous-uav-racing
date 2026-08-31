@@ -11,6 +11,11 @@
 namespace racing_planning
 {
 
+namespace detail
+{
+class CanonicalTrajectoryAssembler;
+}  // namespace detail
+
 struct YawState
 {
   // Yaw is an unwrapped continuous lift. Do not canonicalize each piece into
@@ -99,6 +104,8 @@ public:
     double local_time_s) const noexcept;
 
 private:
+  friend class detail::CanonicalTrajectoryAssembler;
+
   CanonicalPiecewiseTrajectory(
     std::vector<QuinticKnot> knots,
     std::vector<QuinticPieceCoefficients> pieces,
