@@ -30,9 +30,23 @@ target_include_directories(
     $<INSTALL_INTERFACE:include>
 )
 
+add_library(turnaround_evidence src/turnaround_evidence.cpp)
+target_compile_features(turnaround_evidence PUBLIC cxx_std_17)
+target_include_directories(
+  turnaround_evidence
+  PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<INSTALL_INTERFACE:include>
+)
+target_link_libraries(turnaround_evidence PUBLIC quintic_segment)
+
 install(DIRECTORY include/ DESTINATION include)
 install(
-  TARGETS quintic_segment gate_track_manager serpentine_gate_selector
+  TARGETS
+    quintic_segment
+    gate_track_manager
+    serpentine_gate_selector
+    turnaround_evidence
   EXPORT export_${PROJECT_NAME}
   ARCHIVE DESTINATION lib
   LIBRARY DESTINATION lib
@@ -45,6 +59,7 @@ ament_export_libraries(
   quintic_segment
   gate_track_manager
   serpentine_gate_selector
+  turnaround_evidence
 )
 
 if(BUILD_TESTING)
@@ -60,6 +75,12 @@ if(BUILD_TESTING)
     test/test_serpentine_gate_selector.cpp
   )
   target_link_libraries(test_serpentine_gate_selector serpentine_gate_selector)
+
+  ament_add_gtest(
+    test_turnaround_evidence
+    test/test_turnaround_evidence.cpp
+  )
+  target_link_libraries(test_turnaround_evidence turnaround_evidence)
 endif()
 
 ament_package()

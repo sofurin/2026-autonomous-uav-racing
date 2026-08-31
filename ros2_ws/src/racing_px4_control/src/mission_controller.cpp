@@ -279,7 +279,8 @@ MissionController::MissionController(MissionConfig config)
     !std::isfinite(config_.gate_trajectory_max_acceleration_m_s2) ||
     config_.gate_trajectory_nominal_speed_m_s <= 0.0 ||
     config_.gate_trajectory_crossing_speed_m_s <= 0.0 ||
-    config_.gate_trajectory_min_segment_s <= 0.0 ||
+    config_.gate_trajectory_min_segment_s <
+    racing_planning::kMinimumQuinticDurationS ||
     config_.gate_trajectory_max_speed_m_s <= 0.0 ||
     config_.gate_trajectory_max_acceleration_m_s2 <= 0.0 ||
     config_.gate_trajectory_crossing_speed_m_s > config_.gate_trajectory_max_speed_m_s ||

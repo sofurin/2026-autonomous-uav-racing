@@ -3936,6 +3936,19 @@ TEST(MissionController, ContinuousTrajectoryStartsWithTakeoff)
   EXPECT_TRUE(std::isfinite(climbing.target_acceleration[2]));
 }
 
+TEST(MissionController, RejectsContinuousTrajectoryDurationBelowPlannerDomain)
+{
+  MissionConfig config{};
+  config.enable_continuous_gate_trajectory = true;
+
+  config.gate_trajectory_min_segment_s = std::nextafter(
+    racing_planning::kMinimumQuinticDurationS, 0.0);
+  EXPECT_THROW(MissionController{config}, std::invalid_argument);
+
+  config.gate_trajectory_min_segment_s = racing_planning::kMinimumQuinticDurationS;
+  EXPECT_NO_THROW(MissionController{config});
+}
+
 TEST(MissionController, ContinuousGateTrajectoryCrossesPlaneWithNonzeroVelocity)
 {
   MissionConfig config{};

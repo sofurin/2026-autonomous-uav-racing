@@ -190,19 +190,29 @@ lost.
   arena boundary for the competition profile.
 - The active local corridor is the union of a safety bubble around the current
   vehicle hold point and a bounded corridor to the confirmed target plane.
-- Treat the turnaround input polygon as verified free space, not merely an outer
-  venue outline. Inflate every edge by airframe radius, control margin, and
-  boundary-source uncertainty. Check every segment of the returned polyline and
-  report its minimum remaining clearance; endpoint-only geofence checks are not
-  sufficient for a curved or concave boundary.
+- Treat the turnaround input as a revisioned sequence of verified convex safe
+  corridors, not merely an outer venue outline. Derive those corridors
+  conservatively from the measured venue and local obstacle evidence, and shrink
+  them by the propeller-inclusive horizontal airframe radius, tracking margin,
+  and boundary-source uncertainty.
+- Generate, validate, record, and sample one canonical time-indexed piecewise
+  polynomial trajectory. Prove the whole continuous polynomial remains within
+  its assigned convex corridors and derivative limits; endpoint-only or sampled-
+  polyline checks are not sufficient.
 - Require a matching world-frame epoch and explicit validity interval for dynamic
-  free-space data. A stale/mismatched boundary may still support no motion; it
-  cannot authorize a turn. A static venue profile must be explicitly marked by a
-  mission-scoped validity interval rather than inferred from sensor silence.
-- If no full directional turn is safe but the minimum verified post-plane stop is
-  safe, cross only at the computed reduced speed and hold there. Return
-  `NoFeasibleManeuver` only when even that swept airframe envelope cannot be kept
-  inside verified space; never substitute an unchecked turn.
+  free-space data. Bind every returned plan to the snapshot revision, epoch, and
+  `valid_until` value so a changed or expired map revokes downstream execution.
+  A stale/mismatched boundary may still support no motion; it cannot authorize a
+  turn. A static venue profile must be explicitly marked by a mission-scoped
+  validity interval rather than inferred from sensor silence.
+- Include the measured pre-gate position, velocity, acceleration, estimator
+  epoch, yaw/yaw rate, bounded state uncertainty, and timestamp. A reduced
+  gate-plane speed is usable only when the same continuous candidate proves it
+  can be reached before the gate.
+- If no full directional turn is safe but a complete pre-gate-to-post-plane stop
+  trajectory is safe, cross only on that verified trajectory and hold there.
+  Otherwise remain before the gate. Never substitute an unchecked turn or a
+  crossing-speed cap that the current vehicle state cannot reach.
 - A detected object cannot expand the corridor until it is stable, passable, and
   locked; one noisy depth frame must never enlarge the flight envelope.
 - Position/estimator failure, Offboard loss, global-boundary violation, search
@@ -291,24 +301,38 @@ Publish and record:
     ambiguity. No flight-controller or ROS-topic integration belongs to Task 6.
   - Files: planning header/source/tests, package CMake, and this specification.
 - [ ] Task 7: Add an adaptive terminal-row turnaround core.
-  - Acceptance: given a terminal gate, an optional uniquely validated next-leg
-    approach, and a fresh verified free-space polygon, return a flowing turn,
-    reduced-speed compact turn, cross-brake-yaw-translate turn, or bounded safe
-    stop. Return the crossing-speed cap, sampled planar path, maneuver phases, and
-    minimum remaining boundary clearance.
+  - Acceptance: given measured PVA state, a terminal gate, an optional uniquely
+    validated next-leg approach, and fresh verified convex corridors, return one
+    canonical continuous polynomial candidate for a flowing turn, reduced-speed
+    compact turn, stop-yaw-translate turn, or bounded safe stop. Return its
+    crossing state, duration, polynomial coefficients, time-aligned yaw schedule,
+    maneuver phases, certified derivative/clearance bounds, and latest start time.
+  - Authority separation: a next-leg preview carries its own unique-evidence ID,
+    revision, world epoch, and validity interval and never grants gate-crossing
+    authority. Both the preview and free-space evidence identify the locked
+    terminal-gate ID and terminal revision that produced them. The candidate
+    records every source revision/epoch/expiration and remains non-authoritative
+    until downstream compares them with authoritative current frame, clock, and
+    source-revision registries immediately before sampling.
   - Adaptation: decreasing post-gate clearance first reduces crossing speed and
     turn depth, then changes maneuver type. It produces no directional turn when
     the next leg is unavailable and no motion plan when the minimum post-plane
     swept envelope is unsafe.
-  - Fail closed: malformed/self-intersecting polygons, stale validity, world-frame
-    epoch mismatch, non-finite dynamics, excessive candidate/sample budgets, and
-    paths that cross a concave boundary produce no turn authority.
-  - Verify: pure `racing_planning` tests with wide, close, and infeasible virtual
-    fences; reversed polygon winding; concave free space; missing next-leg data;
-    speed-cap monotonicity; finite-input fuzz cases; and full package regression.
-    No ROS/controller connection or armed flight belongs to Task 7.
-  - Files: turnaround planning header/source/tests, package CMake, and this
-    specification.
+  - Fail closed: stale/mismatched state or evidence, non-finite dynamics,
+    unreachable gate-plane state, invalid/non-convex corridors, continuous-curve
+    containment or derivative failure, insufficient remaining snapshot lifetime,
+    and exhausted total work/deadline budgets produce no turn candidate.
+  - Verify: pure `racing_planning` tests for PVA continuity, pre-gate reachability,
+    wide/close/infeasible corridors, preview evidence expiry, certified polynomial
+    containment, terminal zero-state fallback, translational and yaw-rate limits,
+    cross-maneuver speed monotonicity, numeric fuzzing, and fixed work budgets.
+    Candidate-search exhaustion must remain distinct from proven infeasibility.
+    Then replay retained bags and run shadow/SITL validation. No ROS/controller
+    connection or armed flight belongs to Task 7.
+  - Trajectory backend: follow ADR-004. Adapt the pinned MIT MINCO core after the
+    compatibility spike; do not import the ROS 1 GCOPTER or Fast-Racing nodes.
+  - Files: continuous trajectory/validation headers, sources and tests; dependency
+    lock/notices; package CMake; ADR-004; and this specification.
 
 ## Commands
 
@@ -370,7 +394,8 @@ that sample.
 - `ros2_ws/src/racing_perception/test/`: pure geometry, association, exclusion,
   and selection tests.
 - `ros2_ws/src/racing_planning/`: ROS-independent track persistence, serpentine
-  spatial ordering, adaptive turnaround selection, and trajectory primitives.
+  spatial ordering, turnaround evidence/trajectory primitives, with adaptive
+  maneuver selection planned under Task 7.
 - `ros2_ws/src/racing_planning/test/`: deterministic ordering, ambiguity,
   locking, and progression tests.
 - `ros2_ws/src/racing_px4_control/`: target lifecycle, per-leg guidance, search,
