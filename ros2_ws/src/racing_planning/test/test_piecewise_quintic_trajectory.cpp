@@ -173,6 +173,51 @@ TEST(CanonicalPiecewiseTrajectory, SamplesTheExposedCanonicalCoefficients)
   }
 }
 
+TEST(CanonicalPiecewiseTrajectory, ExposesRealizedBoundariesSeparatelyFromRequests)
+{
+  const std::vector<QuinticKnot> knots{
+    make_knot(-0.8, 0.4, 0.1, 0.25, 0.02, 0.0),
+    make_knot(0.6, 0.0, 0.0, 0.25, 0.0, 0.0)};
+  auto result = CanonicalPiecewiseTrajectory::create(knots, {3.0});
+  ASSERT_EQ(result.status, CanonicalTrajectoryBuildStatus::Ready);
+  ASSERT_TRUE(result.trajectory.has_value());
+  const auto & trajectory = *result.trajectory;
+  const auto start_sample = trajectory.sample_at(0.0);
+  const auto terminal_sample = trajectory.sample_at(trajectory.duration_s());
+  ASSERT_TRUE(start_sample.has_value());
+  ASSERT_TRUE(terminal_sample.has_value());
+
+  EXPECT_DOUBLE_EQ(
+    trajectory.start_knot().translation.velocity[0], 0.4);
+  EXPECT_NE(
+    start_sample->translation.velocity[0],
+    trajectory.start_knot().translation.velocity[0]);
+  const auto realized_start = trajectory.realized_start_knot();
+  const auto realized_terminal = trajectory.realized_terminal_knot();
+  EXPECT_EQ(
+    realized_start.translation.position,
+    start_sample->translation.position);
+  EXPECT_EQ(
+    realized_start.translation.velocity,
+    start_sample->translation.velocity);
+  EXPECT_EQ(
+    realized_start.translation.acceleration,
+    start_sample->translation.acceleration);
+  EXPECT_EQ(realized_start.yaw.unwrapped_yaw_rad,
+    start_sample->yaw.unwrapped_yaw_rad);
+  EXPECT_EQ(
+    realized_terminal.translation.position,
+    terminal_sample->translation.position);
+  EXPECT_EQ(
+    realized_terminal.translation.velocity,
+    terminal_sample->translation.velocity);
+  EXPECT_EQ(
+    realized_terminal.translation.acceleration,
+    terminal_sample->translation.acceleration);
+  EXPECT_EQ(realized_terminal.yaw.yaw_rate_rad_s,
+    terminal_sample->yaw.yaw_rate_rad_s);
+}
+
 TEST(CanonicalPiecewiseTrajectory, RejectsOutOfRangeTimesInsteadOfClamping)
 {
   auto result = CanonicalPiecewiseTrajectory::create(

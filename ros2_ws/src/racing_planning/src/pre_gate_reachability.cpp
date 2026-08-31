@@ -169,8 +169,8 @@ PreGateReachabilityResult check_pre_gate_reachability(
     total_half_spaces += corridor.size();
   }
 
-  if (!same_knot(trajectory.start_knot(), required_start) ||
-    !same_knot(trajectory.terminal_knot(), required_crossing))
+  if (!same_knot(trajectory.realized_start_knot(), required_start) ||
+    !same_knot(trajectory.realized_terminal_knot(), required_crossing))
   {
     result.status = PreGateReachabilityStatus::BoundaryMismatch;
     return result;

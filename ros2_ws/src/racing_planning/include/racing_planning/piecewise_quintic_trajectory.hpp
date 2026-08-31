@@ -84,8 +84,14 @@ public:
   double duration_s() const noexcept;
   std::size_t piece_count() const noexcept;
   const QuinticPieceCoefficients & piece(std::size_t index) const;
+  // Construction-request metadata. Floating coefficient realization can make
+  // endpoint derivatives differ by a few ulps; safety code must use the
+  // realized accessors below and prove any capture residual separately.
   const QuinticKnot & start_knot() const noexcept;
   const QuinticKnot & terminal_knot() const noexcept;
+  // Exact boundary values emitted by sample_at() in the execution scalar.
+  QuinticKnot realized_start_knot() const noexcept;
+  QuinticKnot realized_terminal_knot() const noexcept;
 
   // Domain: [0, duration_s()]. Interior pieces are half-open, and an exact
   // join belongs to the following piece. Invalid or out-of-range times fail.

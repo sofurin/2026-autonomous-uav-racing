@@ -325,6 +325,18 @@ const QuinticKnot & CanonicalPiecewiseTrajectory::terminal_knot() const noexcept
   return knots_.back();
 }
 
+QuinticKnot CanonicalPiecewiseTrajectory::realized_start_knot() const noexcept
+{
+  const auto sample = sample_at(0.0);
+  return {sample->translation, sample->yaw};
+}
+
+QuinticKnot CanonicalPiecewiseTrajectory::realized_terminal_knot() const noexcept
+{
+  const auto sample = sample_at(total_duration_s_);
+  return {sample->translation, sample->yaw};
+}
+
 std::optional<CanonicalTrajectorySample>
 CanonicalPiecewiseTrajectory::sample_at(const double local_time_s) const noexcept
 {

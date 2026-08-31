@@ -62,7 +62,10 @@ struct PreGateReachabilityResult;
 
 // Tests one supplied trajectory witness. Rejection is not proof that no
 // trajectory exists, and WorkBudgetExceeded is explicitly an unknown result.
-// Every piece must be continuously contained in at least one convex member.
+// Required boundaries name the sampler-realized polynomial endpoints, not the
+// construction-request knot metadata. Every piece must be continuously
+// contained in at least one convex member. Evidence capture residuals belong
+// to a later evidence-bound certifier.
 PreGateReachabilityResult check_pre_gate_reachability(
   const CanonicalPiecewiseTrajectory & trajectory,
   const QuinticKnot & required_start,

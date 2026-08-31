@@ -352,11 +352,36 @@ TEST(PreGateReachability, RejectsBoundarySubstitutionAndInvalidConfiguration)
   auto too_short = permissive_limits();
   too_short.maximum_trajectory_duration_s = 0.5;
   const auto duration_rejected = check_pre_gate_reachability(
-    trajectory, knots.front(), knots.back(), {x_box(-1.0, 2.0)},
-    too_short);
+    trajectory, trajectory.realized_start_knot(),
+    trajectory.realized_terminal_knot(), {x_box(-1.0, 2.0)}, too_short);
   EXPECT_EQ(
     duration_rejected.status,
     PreGateReachabilityStatus::DynamicsWitnessRejected);
+}
+
+TEST(PreGateReachability, BindsSamplerRealizedBoundariesNotRequestedMetadata)
+{
+  const std::vector<QuinticKnot> requested{
+    knot(-0.8, 0.4, 0.1, 0.25, 0.02),
+    knot(0.6, 0.0, 0.0, 0.25, 0.0)};
+  const auto trajectory = build_trajectory(requested, {3.0});
+  const auto realized_start = trajectory.realized_start_knot();
+  const auto realized_terminal = trajectory.realized_terminal_knot();
+  ASSERT_NE(
+    realized_start.translation.velocity,
+    requested.front().translation.velocity);
+
+  const auto accepted = check_pre_gate_reachability(
+    trajectory, realized_start, realized_terminal,
+    {x_box(-1.0, 1.0)}, permissive_limits());
+  EXPECT_EQ(
+    accepted.status, PreGateReachabilityStatus::WitnessAccepted);
+
+  const auto rejected_metadata = check_pre_gate_reachability(
+    trajectory, requested.front(), requested.back(),
+    {x_box(-1.0, 1.0)}, permissive_limits());
+  EXPECT_EQ(
+    rejected_metadata.status, PreGateReachabilityStatus::BoundaryMismatch);
 }
 
 TEST(PreGateReachability, AppliesClearanceToTheContinuousCorridor)
