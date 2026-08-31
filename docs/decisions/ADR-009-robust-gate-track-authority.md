@@ -65,7 +65,8 @@ bound rebinding, and revoke stale generations.
   class still requires explicitly admitting it at this tracker boundary.
 - This change does not provide tracker-source provenance, a sealed snapshot,
   an ordered target intent, a passage proof, or flight authority.
-- Before hardware use, the next provenance layer must add observation/live
-  track resource caps and explicit handling of clock rollback/restart. The
-  perception and transform producers must supply calibrated conservative
-  uncertainty rather than test-only zero values.
+- ADR-010 adds bounded stamped ingress, sealed snapshots, and explicit clock
+  rollback/restart handling. Before hardware use, the perception and transform
+  producers must still supply calibrated conservative uncertainty rather than
+  test-only zero values, and the boot-persistent namespace authority described
+  there must be integrated.

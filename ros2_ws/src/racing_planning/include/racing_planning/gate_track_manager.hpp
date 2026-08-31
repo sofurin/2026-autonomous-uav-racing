@@ -17,8 +17,8 @@ enum class GateShape : std::uint8_t
 
 // The caller must express every center and normal passed to one manager in the
 // same fixed world frame and supply timestamps in the same clock domain as
-// update(now_s). This core does not transform frames, subscribe to ROS topics,
-// or command the vehicle.
+// the enclosing GateObservationBatch. This core does not transform frames,
+// subscribe to ROS topics, or command the vehicle.
 struct GateObservation
 {
   GateShape shape{GateShape::Unknown};
@@ -36,6 +36,19 @@ struct GateObservation
   // claiming perfect perception and transform accuracy.
   double center_uncertainty_m{-1.0};
   double normal_angle_uncertainty_rad{-1.0};
+};
+
+// Untrusted ingress envelope for exactly one detector batch. The target
+// tracker instance and both epochs must match the receiving manager, preventing
+// delayed old-frame or old-clock observations from being relabeled by a newer
+// snapshot namespace.
+struct GateObservationBatch
+{
+  std::uint64_t target_tracker_source_instance{0U};
+  std::uint64_t world_frame_epoch{0U};
+  std::uint64_t monotonic_clock_epoch{0U};
+  double snapshot_time_s{0.0};
+  std::vector<GateObservation> observations{};
 };
 
 struct GateTrack
@@ -89,6 +102,61 @@ struct GateTrackConfig
   // authority; it must expire before a new identity can be established.
   double maximum_identity_center_deviation_m{0.75};
   double maximum_identity_normal_angle_rad{0.35};
+  // Per-update and live-state resource budgets. Both are validated against
+  // implementation hard caps at construction, then enforced before any
+  // externally visible state or revision changes.
+  std::size_t maximum_observations_per_batch{64U};
+  std::size_t maximum_live_tracks{32U};
+};
+
+// The caller owns these namespace identities. tracker_source_instance must be
+// allocated by one external boot-persistent authority and never reused when a
+// tracker is recreated; this manager can validate nonzero but cannot establish
+// cross-process uniqueness. Epoch zero is invalid. A world-frame reset requires
+// a new manager; a clock reset uses reset_for_new_monotonic_clock_epoch().
+struct GateTrackManagerProvenance
+{
+  std::uint64_t tracker_source_instance{0U};
+  std::uint64_t world_frame_epoch{0U};
+  std::uint64_t monotonic_clock_epoch{0U};
+};
+
+class GateTrackManager;
+
+// Immutable, deep-copied planning input. Its private construction prevents
+// callers from manufacturing provenance around an arbitrary track vector.
+class GateTrackSnapshot final
+{
+public:
+  GateTrackSnapshot(const GateTrackSnapshot &) = default;
+  GateTrackSnapshot(GateTrackSnapshot && source) noexcept;
+  GateTrackSnapshot & operator=(const GateTrackSnapshot &) = delete;
+  GateTrackSnapshot & operator=(GateTrackSnapshot &&) = delete;
+
+  // A moved-from snapshot is explicitly invalid and must be rejected by every
+  // admission boundary before inspecting its contents.
+  bool valid() const noexcept;
+  std::uint64_t tracker_source_instance() const noexcept;
+  std::uint64_t world_frame_epoch() const noexcept;
+  std::uint64_t monotonic_clock_epoch() const noexcept;
+  std::uint64_t batch_revision() const noexcept;
+  double snapshot_time_s() const noexcept;
+  const std::vector<GateTrack> & tracks() const noexcept;
+
+private:
+  friend class GateTrackManager;
+
+  GateTrackSnapshot(
+    std::uint64_t tracker_source_instance, std::uint64_t world_frame_epoch,
+    std::uint64_t monotonic_clock_epoch, std::uint64_t batch_revision,
+    double snapshot_time_s, std::vector<GateTrack> tracks);
+
+  std::uint64_t tracker_source_instance_;
+  std::uint64_t world_frame_epoch_;
+  std::uint64_t monotonic_clock_epoch_;
+  std::uint64_t batch_revision_;
+  double snapshot_time_s_;
+  std::vector<GateTrack> tracks_;
 };
 
 class GateTrackManager
@@ -97,16 +165,31 @@ public:
   // Throws when the translation unit or current process does not provide the
   // strict binary64 round-to-nearest, gradual-underflow profile required by
   // the conservative association and stability bounds.
-  explicit GateTrackManager(GateTrackConfig config = {});
+  explicit GateTrackManager(
+    GateTrackManagerProvenance provenance, GateTrackConfig config = {});
 
   // Associates one batch of world-frame observations and then removes tracks
   // older than max_age_s. Invalid observations are ignored so one corrupt
-  // detector candidate cannot discard the rest of a frame.
-  void update(const std::vector<GateObservation> & observations, double now_s);
+  // detector candidate cannot discard the rest of a frame. The returned
+  // snapshot is a deep copy. Any exception leaves tracks, IDs, timestamps, and
+  // batch revision unchanged; detecting time regression only latches the
+  // current clock epoch as compromised until explicit reset.
+  GateTrackSnapshot update(const GateObservationBatch & batch);
 
-  const std::vector<GateTrack> & tracks() const noexcept;
+  // Explicitly starts a distinct monotonic-clock namespace. This clears every
+  // live track and permits timestamps to restart from an earlier numeric value.
+  // Track IDs and batch revisions continue increasing within the same source
+  // instance. The new epoch must be strictly greater so a prior snapshot
+  // namespace can never be reused.
+  void reset_for_new_monotonic_clock_epoch(std::uint64_t new_epoch);
+
+  // Test/diagnostic visibility only. This vector has no provenance stamp and
+  // must never be accepted as planning authority; use update()'s snapshot.
+  const std::vector<GateTrack> & unsafe_tracks_for_diagnostics() const noexcept;
 
 private:
+  GateTrackManager(const GateTrackManager &) = default;
+
   struct GeometrySample
   {
     std::array<double, 3> center{};
@@ -123,12 +206,19 @@ private:
     bool identity_authority_revoked{false};
   };
 
+  void update_in_place(
+    const std::vector<GateObservation> & observations, double now_s);
   void prune_expired(double now_s);
 
+  GateTrackManagerProvenance provenance_{};
   GateTrackConfig config_{};
   std::vector<GateTrack> tracks_{};
   std::vector<StabilityWindow> stability_windows_{};
   std::uint64_t next_track_id_{1U};
+  std::uint64_t batch_revision_{0U};
+  double last_update_time_s_{0.0};
+  bool has_last_update_time_{false};
+  bool clock_epoch_compromised_{false};
 };
 
 }  // namespace racing_planning

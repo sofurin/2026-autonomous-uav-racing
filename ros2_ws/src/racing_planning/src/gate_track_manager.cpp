@@ -26,6 +26,8 @@ constexpr double kHalfPiRad = 1.57079632679489661923;
 constexpr double kPlaneAngleFromSineUpperFactor = 1.571;
 constexpr double kUninformativePlaneAngleUpperRad = 1.571;
 constexpr std::size_t kHardMaximumStabilityWindowSamples = 64U;
+constexpr std::size_t kHardMaximumObservationsPerBatch = 256U;
+constexpr std::size_t kHardMaximumLiveTracks = 128U;
 
 #if defined(__SSE__)
 constexpr bool kTrackerCanInspectGradualUnderflowMode = true;
@@ -428,9 +430,87 @@ struct AssociationCandidate
 
 }  // namespace
 
-GateTrackManager::GateTrackManager(const GateTrackConfig config)
-: config_(config)
+GateTrackSnapshot::GateTrackSnapshot(
+  const std::uint64_t tracker_source_instance,
+  const std::uint64_t world_frame_epoch,
+  const std::uint64_t monotonic_clock_epoch,
+  const std::uint64_t batch_revision, const double snapshot_time_s,
+  std::vector<GateTrack> tracks)
+: tracker_source_instance_(tracker_source_instance),
+  world_frame_epoch_(world_frame_epoch),
+  monotonic_clock_epoch_(monotonic_clock_epoch),
+  batch_revision_(batch_revision),
+  snapshot_time_s_(snapshot_time_s),
+  tracks_(std::move(tracks))
 {
+}
+
+GateTrackSnapshot::GateTrackSnapshot(GateTrackSnapshot && source) noexcept
+: tracker_source_instance_(source.tracker_source_instance_),
+  world_frame_epoch_(source.world_frame_epoch_),
+  monotonic_clock_epoch_(source.monotonic_clock_epoch_),
+  batch_revision_(source.batch_revision_),
+  snapshot_time_s_(source.snapshot_time_s_),
+  tracks_(std::move(source.tracks_))
+{
+  source.tracker_source_instance_ = 0U;
+  source.world_frame_epoch_ = 0U;
+  source.monotonic_clock_epoch_ = 0U;
+  source.batch_revision_ = 0U;
+  source.snapshot_time_s_ = std::numeric_limits<double>::quiet_NaN();
+  source.tracks_.clear();
+}
+
+bool GateTrackSnapshot::valid() const noexcept
+{
+  return tracker_source_instance_ != 0U && world_frame_epoch_ != 0U &&
+         monotonic_clock_epoch_ != 0U && batch_revision_ != 0U &&
+         std::isfinite(snapshot_time_s_);
+}
+
+std::uint64_t GateTrackSnapshot::tracker_source_instance() const noexcept
+{
+  return tracker_source_instance_;
+}
+
+std::uint64_t GateTrackSnapshot::world_frame_epoch() const noexcept
+{
+  return world_frame_epoch_;
+}
+
+std::uint64_t GateTrackSnapshot::monotonic_clock_epoch() const noexcept
+{
+  return monotonic_clock_epoch_;
+}
+
+std::uint64_t GateTrackSnapshot::batch_revision() const noexcept
+{
+  return batch_revision_;
+}
+
+double GateTrackSnapshot::snapshot_time_s() const noexcept
+{
+  return snapshot_time_s_;
+}
+
+const std::vector<GateTrack> & GateTrackSnapshot::tracks() const noexcept
+{
+  return tracks_;
+}
+
+GateTrackManager::GateTrackManager(
+  GateTrackManagerProvenance provenance, const GateTrackConfig config)
+: provenance_(std::move(provenance)), config_(config)
+{
+  if (provenance_.tracker_source_instance == 0U) {
+    throw std::invalid_argument("gate tracker source instance must be nonzero");
+  }
+  if (provenance_.world_frame_epoch == 0U) {
+    throw std::invalid_argument("gate tracker world-frame epoch must be nonzero");
+  }
+  if (provenance_.monotonic_clock_epoch == 0U) {
+    throw std::invalid_argument("gate tracker monotonic-clock epoch must be nonzero");
+  }
   if (!std::isfinite(config_.association_distance_m) ||
     config_.association_distance_m <= 0.0)
   {
@@ -471,22 +551,103 @@ GateTrackManager::GateTrackManager(const GateTrackConfig config)
     throw std::invalid_argument(
             "identity-anchor plane-axis angle must be finite and below pi/2");
   }
+  if (config_.maximum_observations_per_batch == 0U ||
+    config_.maximum_observations_per_batch >
+    kHardMaximumObservationsPerBatch)
+  {
+    throw std::invalid_argument(
+            "gate observation batch limit must be between 1 and 256");
+  }
+  if (config_.maximum_live_tracks == 0U ||
+    config_.maximum_live_tracks > kHardMaximumLiveTracks)
+  {
+    throw std::invalid_argument(
+            "gate live-track limit must be between 1 and 128");
+  }
   if (!tracker_numeric_environment_supported()) {
     throw std::runtime_error(
             "gate tracker requires strict binary64 round-to-nearest with gradual underflow");
   }
 }
 
-void GateTrackManager::update(
-  const std::vector<GateObservation> & observations, const double now_s)
+GateTrackSnapshot GateTrackManager::update(const GateObservationBatch & batch)
 {
-  if (!std::isfinite(now_s)) {
-    throw std::invalid_argument("gate track update time must be finite");
-  }
   if (!tracker_numeric_environment_supported()) {
     throw std::runtime_error(
             "gate tracker floating-point environment changed to an unsupported profile");
   }
+  if (batch.target_tracker_source_instance !=
+    provenance_.tracker_source_instance)
+  {
+    throw std::invalid_argument(
+            "gate observation batch targets a different tracker source instance");
+  }
+  if (batch.world_frame_epoch != provenance_.world_frame_epoch) {
+    throw std::invalid_argument(
+            "gate observation batch world-frame epoch does not match tracker");
+  }
+  if (batch.monotonic_clock_epoch != provenance_.monotonic_clock_epoch) {
+    throw std::invalid_argument(
+            "gate observation batch monotonic-clock epoch does not match tracker");
+  }
+  if (!std::isfinite(batch.snapshot_time_s)) {
+    throw std::invalid_argument("gate track snapshot time must be finite");
+  }
+  if (batch.observations.size() > config_.maximum_observations_per_batch) {
+    throw std::length_error("gate observation batch exceeds configured resource limit");
+  }
+  if (clock_epoch_compromised_) {
+    throw std::runtime_error(
+            "gate tracker clock epoch is compromised and requires reset");
+  }
+  if (has_last_update_time_ && batch.snapshot_time_s < last_update_time_s_) {
+    clock_epoch_compromised_ = true;
+    throw std::invalid_argument(
+            "gate tracker update time regressed within one monotonic-clock epoch");
+  }
+  if (batch_revision_ == std::numeric_limits<std::uint64_t>::max()) {
+    throw std::overflow_error("gate track batch revision exhausted");
+  }
+
+  // Run the complete update against a deep working copy. Snapshot allocation
+  // is also completed before the no-throw state swap, providing the strong
+  // exception guarantee for input, allocation, and arithmetic failures.
+  GateTrackManager working{*this};
+  working.update_in_place(batch.observations, batch.snapshot_time_s);
+  const std::uint64_t next_batch_revision = batch_revision_ + 1U;
+  GateTrackSnapshot snapshot{
+    provenance_.tracker_source_instance, provenance_.world_frame_epoch,
+    provenance_.monotonic_clock_epoch, next_batch_revision,
+    batch.snapshot_time_s,
+    working.tracks_};
+
+  tracks_.swap(working.tracks_);
+  stability_windows_.swap(working.stability_windows_);
+  next_track_id_ = working.next_track_id_;
+  batch_revision_ = next_batch_revision;
+  last_update_time_s_ = batch.snapshot_time_s;
+  has_last_update_time_ = true;
+  return snapshot;
+}
+
+void GateTrackManager::reset_for_new_monotonic_clock_epoch(
+  const std::uint64_t new_epoch)
+{
+  if (new_epoch <= provenance_.monotonic_clock_epoch) {
+    throw std::invalid_argument(
+            "new gate tracker monotonic-clock epoch must strictly increase");
+  }
+  tracks_.clear();
+  stability_windows_.clear();
+  last_update_time_s_ = 0.0;
+  has_last_update_time_ = false;
+  clock_epoch_compromised_ = false;
+  provenance_.monotonic_clock_epoch = new_epoch;
+}
+
+void GateTrackManager::update_in_place(
+  const std::vector<GateObservation> & observations, const double now_s)
+{
 
   prune_expired(now_s);
 
@@ -805,6 +966,9 @@ void GateTrackManager::update(
     if (observation.partial) {
       continue;
     }
+    if (tracks_.size() >= config_.maximum_live_tracks) {
+      throw std::length_error("gate live tracks exceed configured resource limit");
+    }
     if (next_track_id_ == 0U) {
       throw std::overflow_error("gate track identity exhausted");
     }
@@ -862,7 +1026,8 @@ void GateTrackManager::update(
   prune_expired(now_s);
 }
 
-const std::vector<GateTrack> & GateTrackManager::tracks() const noexcept
+const std::vector<GateTrack> &
+GateTrackManager::unsafe_tracks_for_diagnostics() const noexcept
 {
   return tracks_;
 }
