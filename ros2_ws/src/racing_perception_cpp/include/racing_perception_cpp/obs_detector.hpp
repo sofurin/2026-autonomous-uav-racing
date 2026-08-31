@@ -115,6 +115,7 @@ detect_square_frame(const std::vector<Eigen::Vector3d> &points,
                         estimate->height,
                         0.0,
                         false};
+      obstacle.axis_x = estimate->axis_x;
       obstacle.guidance_confidence = full_frame_guidance_confidence(
           estimate->frame_score, prior_quality);
       return obstacle;
@@ -129,16 +130,18 @@ detect_square_frame(const std::vector<Eigen::Vector3d> &points,
         config.min_partial_frame_post_length_m,
         config.min_partial_frame_crossbar_coverage);
     if (partial && -partial->normal.z() >= config.min_facing_normal_z) {
-      return Obstacle{ObstacleKind::SquareFrame,
-                      partial->center,
-                      partial->normal,
-                      partial->plane_rms,
-                      partial->frame_score,
-                      static_cast<int>(points.size()),
-                      partial->width,
-                      partial->height,
-                      0.0,
-                      true};
+      Obstacle obstacle{ObstacleKind::SquareFrame,
+                        partial->center,
+                        partial->normal,
+                        partial->plane_rms,
+                        partial->frame_score,
+                        static_cast<int>(points.size()),
+                        partial->width,
+                        partial->height,
+                        0.0,
+                        true};
+      obstacle.axis_x = partial->axis_x;
+      return obstacle;
     }
   }
   return std::nullopt;

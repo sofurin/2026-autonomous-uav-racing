@@ -8,6 +8,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 find_package(ament_cmake REQUIRED)
 find_package(Eigen3 REQUIRED)
 find_package(geometry_msgs REQUIRED)
+find_package(racing_interfaces REQUIRED)
 find_package(rclcpp REQUIRED)
 find_package(sensor_msgs REQUIRED)
 find_package(std_msgs REQUIRED)
@@ -18,7 +19,7 @@ target_include_directories(square_gate_detector PUBLIC
   ${CMAKE_CURRENT_SOURCE_DIR}/include
 )
 ament_target_dependencies(square_gate_detector
-  geometry_msgs rclcpp sensor_msgs std_msgs
+  geometry_msgs racing_interfaces rclcpp sensor_msgs std_msgs
 )
 install(TARGETS square_gate_detector DESTINATION lib/${PROJECT_NAME})
 install(DIRECTORY include/ DESTINATION include)
@@ -29,6 +30,14 @@ if(BUILD_TESTING)
   target_include_directories(test_detector PRIVATE
     ${EIGEN3_INCLUDE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/include
+  )
+  ament_add_gtest(test_gate_detection_batch test/test_gate_detection_batch.cpp)
+  target_include_directories(test_gate_detection_batch PRIVATE
+    ${EIGEN3_INCLUDE_DIR}
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
+  )
+  ament_target_dependencies(test_gate_detection_batch
+    geometry_msgs racing_interfaces sensor_msgs std_msgs
   )
 endif()
 

@@ -3,7 +3,8 @@
 # diagnostics expose missing/failed/rate-limited input frames.
 
 uint8 STATUS_OK=0
-uint8 STATUS_INSUFFICIENT_DEPTH=1
+uint8 STATUS_FLAG_INSUFFICIENT_DEPTH=1
+uint8 STATUS_FLAG_REJECTED_CANDIDATE=2
 
 # Independent bit constants. Do not derive them from GateDetection.shape.
 uint8 EVALUATED_RECTANGLE=1
@@ -21,10 +22,12 @@ uint32 source_image_height
 sensor_msgs/RegionOfInterest roi
 bool is_full_frame
 
-# Fraction of ROI pixels whose depth lies inside the configured detector range.
-# STATUS_INSUFFICIENT_DEPTH means an empty batch is not negative gate evidence.
+# Fraction of detector-sampled ROI pixels whose depth lies inside the configured
+# detector range.
+# STATUS_FLAG_INSUFFICIENT_DEPTH means an empty batch is not negative gate
+# evidence. Status flags may be combined.
 float32 valid_depth_fraction
-uint8 status
+uint8 status_flags
 
 # A bit is set only when that shape detector completed for this pass. Every
 # emitted known shape must have its corresponding bit set.
@@ -32,5 +35,8 @@ uint8 evaluated_shape_mask
 
 # The producer caps each batch at 32 accepted hypotheses. When true, detections
 # is incomplete and an empty/non-matching remainder must not be inferred.
+# Non-finite or invariant-violating candidates are dropped and counted; their
+# presence also sets STATUS_FLAG_REJECTED_CANDIDATE.
+uint32 rejected_detection_count
 bool is_truncated
 racing_interfaces/GateDetection[<=32] detections

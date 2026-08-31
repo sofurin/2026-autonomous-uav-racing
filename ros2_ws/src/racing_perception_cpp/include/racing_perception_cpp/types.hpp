@@ -34,6 +34,9 @@ struct SquareFrameEstimate {
   double plane_rms = 0.0;
   double frame_score = 0.0;
   bool partial = false;
+  // Measured in-plane axis associated with width. Its sign is arbitrary until
+  // serialized, where the batch contract canonicalizes it in camera frame.
+  Eigen::Vector3d axis_x{Eigen::Vector3d::UnitX()};
 };
 
 // ============================================================
@@ -127,6 +130,9 @@ struct Obstacle {
   // NaN means "use quality", preserving the existing behaviour for partial
   // squares, rings, and manually constructed test obstacles.
   double guidance_confidence = std::numeric_limits<double>::quiet_NaN();
+  // SquareFrame only: measured in-plane width axis. CircularRing roll is
+  // generated deterministically from the camera frame when serialized.
+  Eigen::Vector3d axis_x{Eigen::Vector3d::UnitX()};
 };
 
 // ============================================================

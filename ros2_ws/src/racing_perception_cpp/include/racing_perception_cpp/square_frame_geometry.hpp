@@ -242,8 +242,10 @@ estimate_square_frame(const std::vector<Eigen::Vector3d> &points,
   if (frame_normal.z() > 0.0)
     frame_normal = -frame_normal;
 
-  return SquareFrameEstimate{center, frame_normal, width,
-                             height, plane_rms,    frame_score};
+  SquareFrameEstimate estimate{center, frame_normal, width,
+                               height, plane_rms,    frame_score};
+  estimate.axis_x = best_axis_x;
+  return estimate;
 }
 
 inline std::optional<SquareFrameEstimate> estimate_partial_square_frame(
@@ -459,8 +461,10 @@ inline std::optional<SquareFrameEstimate> estimate_partial_square_frame(
       0.0, 1.0);
   const double score = 0.30 * plane_quality + 0.30 * spacing_quality +
                        0.25 * post_quality + 0.15 * bar_quality;
-  return SquareFrameEstimate{full_center, frame_normal, full_width, full_height,
-                             plane_rms, score, true};
+  SquareFrameEstimate estimate{full_center, frame_normal, full_width,
+                               full_height, plane_rms, score, true};
+  estimate.axis_x = axis_x;
+  return estimate;
 }
 
 } // namespace racing_perception_cpp
