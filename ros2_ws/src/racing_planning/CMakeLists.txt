@@ -70,6 +70,21 @@ target_include_directories(
 )
 target_link_libraries(turnaround_evidence PUBLIC quintic_segment)
 
+add_library(terminal_stop_candidate src/terminal_stop_candidate.cpp)
+target_compile_features(terminal_stop_candidate PUBLIC cxx_std_17)
+target_include_directories(
+  terminal_stop_candidate
+  PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<INSTALL_INTERFACE:include>
+)
+target_link_libraries(
+  terminal_stop_candidate
+  PUBLIC
+    piecewise_quintic_trajectory
+    turnaround_evidence
+)
+
 install(DIRECTORY include/ DESTINATION include)
 install(
   TARGETS
@@ -79,6 +94,7 @@ install(
     gate_track_manager
     serpentine_gate_selector
     turnaround_evidence
+    terminal_stop_candidate
   EXPORT export_${PROJECT_NAME}
   ARCHIVE DESTINATION lib
   LIBRARY DESTINATION lib
@@ -87,13 +103,16 @@ install(
 
 ament_export_targets(export_${PROJECT_NAME} HAS_LIBRARY_TARGET)
 ament_export_include_directories(include)
+# Legacy aggregate consumers receive static archives in consumer-first order.
+# Exported CMake targets additionally retain their transitive link interfaces.
 ament_export_libraries(
-  quintic_segment
-  piecewise_quintic_trajectory
+  terminal_stop_candidate
   pre_gate_reachability
+  piecewise_quintic_trajectory
+  turnaround_evidence
+  quintic_segment
   gate_track_manager
   serpentine_gate_selector
-  turnaround_evidence
 )
 
 if(BUILD_TESTING)
@@ -117,6 +136,15 @@ if(BUILD_TESTING)
   target_link_libraries(
     test_pre_gate_reachability
     pre_gate_reachability
+  )
+
+  ament_add_gtest(
+    test_terminal_stop_candidate
+    test/test_terminal_stop_candidate.cpp
+  )
+  target_link_libraries(
+    test_terminal_stop_candidate
+    terminal_stop_candidate
   )
 
   ament_add_gtest(test_gate_track_manager test/test_gate_track_manager.cpp)
