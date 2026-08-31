@@ -20,7 +20,10 @@ namespace
 
 constexpr std::string_view kCanonicalMagic{
   "racing-planning-canonical-content-id"};
-constexpr std::uint64_t kCanonicalSchemaVersion = 1U;
+constexpr std::uint64_t kGlobalTrajectorySchemaVersion = 1U;
+constexpr std::uint64_t kContinuousWitnessSchemaVersion = 1U;
+constexpr std::uint64_t kBaseEvidenceSchemaVersion = 2U;
+constexpr std::uint64_t kDirectionalEvidenceSchemaVersion = 2U;
 constexpr std::string_view kGlobalTrajectoryDomain{"global-trajectory"};
 constexpr std::string_view kContinuousWitnessDomain{
   "global-spline-continuous-witness"};
@@ -47,14 +50,15 @@ bool binary64_and_uint64_layouts_match() noexcept
 class CanonicalEncoder final
 {
 public:
-  bool begin(const std::string_view domain) noexcept
+  bool begin(
+    const std::string_view domain, const std::uint64_t schema_version) noexcept
   {
-    // v1 begins with the raw, fixed ASCII magic, followed by a u64-length-
+    // Every schema begins with the raw, fixed ASCII magic, followed by a u64-length-
     // prefixed object domain and the u64 schema version. Every integer and
     // length below is big-endian; every binary64 is its raw big-endian bit
     // pattern. Arrays and vectors are emitted in declaration order.
     return append_raw(kCanonicalMagic) && append_string(domain) &&
-           append_u64(kCanonicalSchemaVersion);
+           append_u64(schema_version);
   }
 
   bool append_u64(const std::uint64_t value) noexcept
@@ -500,6 +504,8 @@ bool append_motion_envelope(
          encoder.append_double(envelope.maximum_yaw_tracking_error_rad) &&
          encoder.append_double(
     envelope.maximum_yaw_rate_tracking_error_rad_s) &&
+         encoder.append_u64(
+    static_cast<std::uint64_t>(envelope.guaranteed_braking_model)) &&
          encoder.append_double(envelope.maximum_actuation_delay_s) &&
          encoder.append_double(envelope.maximum_brake_build_up_s) &&
          encoder.append_double(
@@ -552,7 +558,7 @@ std::optional<std::array<std::uint8_t, 32>> compute_base_digest(
   const PlanningEvidenceBinding & binding) noexcept
 {
   CanonicalEncoder encoder{};
-  if (!encoder.begin(kBaseEvidenceDomain) ||
+  if (!encoder.begin(kBaseEvidenceDomain, kBaseEvidenceSchemaVersion) ||
     !append_base_evidence(encoder, evidence) ||
     !append_planning_binding(encoder, binding))
   {
@@ -701,7 +707,8 @@ compute_global_trajectory_content_id(
 {
   try {
     CanonicalEncoder encoder{};
-    if (!encoder.begin(kGlobalTrajectoryDomain) ||
+    if (!encoder.begin(
+        kGlobalTrajectoryDomain, kGlobalTrajectorySchemaVersion) ||
       !append_global_trajectory(encoder, trajectory))
     {
       return std::nullopt;
@@ -727,7 +734,8 @@ compute_global_spline_continuous_witness_content_id(
       return std::nullopt;
     }
     CanonicalEncoder encoder{};
-    if (!encoder.begin(kContinuousWitnessDomain) ||
+    if (!encoder.begin(
+        kContinuousWitnessDomain, kContinuousWitnessSchemaVersion) ||
       !encoder.append_digest(trajectory_id->bytes()) ||
       !append_quintic_knot(encoder, witness.required_start()) ||
       !append_quintic_knot(encoder, witness.required_terminal()) ||
@@ -781,7 +789,8 @@ compute_directional_evidence_snapshot_content_id(
       return std::nullopt;
     }
     CanonicalEncoder encoder{};
-    if (!encoder.begin(kDirectionalEvidenceDomain) ||
+    if (!encoder.begin(
+        kDirectionalEvidenceDomain, kDirectionalEvidenceSchemaVersion) ||
       !encoder.append_digest(*base_digest) ||
       !append_next_leg_evidence(encoder, admitted.next_leg_evidence()) ||
       !append_next_leg_binding(encoder, *bindings.next_leg))

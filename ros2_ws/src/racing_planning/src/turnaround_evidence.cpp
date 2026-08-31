@@ -534,6 +534,8 @@ EvidenceCheck TurnaroundEvidenceValidator::check(
     envelope.maximum_yaw_rate_tracking_error_rad_s < 0.0 ||
     envelope.maximum_yaw_rate_tracking_error_rad_s >
     kHardMaximumYawRateRadps ||
+    envelope.guaranteed_braking_model !=
+    GuaranteedBrakingModel::ScalarSpeedPathLengthBoundV1 ||
     !std::isfinite(envelope.maximum_actuation_delay_s) ||
     envelope.maximum_actuation_delay_s < 0.0 ||
     envelope.maximum_actuation_delay_s >

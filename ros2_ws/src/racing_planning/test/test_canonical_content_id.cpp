@@ -232,6 +232,8 @@ TurnaroundPlanningEvidence valid_evidence()
   envelope.maximum_acceleration_tracking_error_m_s2 = 0.20;
   envelope.maximum_yaw_tracking_error_rad = 0.08;
   envelope.maximum_yaw_rate_tracking_error_rad_s = 0.10;
+  envelope.guaranteed_braking_model =
+    GuaranteedBrakingModel::ScalarSpeedPathLengthBoundV1;
   envelope.maximum_actuation_delay_s = 0.08;
   envelope.maximum_brake_build_up_s = 0.10;
   envelope.maximum_forward_acceleration_before_braking_m_s2 = 1.0;
@@ -404,7 +406,7 @@ TEST(CanonicalContentId, BaseBindsRawEvidenceAndCorridorOrder)
   EXPECT_NE(*first_id, *changed_id);
 }
 
-TEST(CanonicalContentId, BaseBindsStampRevisionAndMotionEnvelopeBits)
+TEST(CanonicalContentId, BaseBindsStampRevisionMotionBitsAndBrakingModel)
 {
   const auto original = admit(valid_evidence());
   auto changed_stamp_evidence = valid_evidence();
@@ -417,8 +419,14 @@ TEST(CanonicalContentId, BaseBindsStampRevisionAndMotionEnvelopeBits)
   changed_envelope_evidence.motion_envelope.maximum_certified_speed_m_s =
     std::nextafter(8.0, std::numeric_limits<double>::infinity());
   const auto changed_envelope = admit(changed_envelope_evidence);
-
   ASSERT_TRUE(original.admitted_base.has_value());
+  auto changed_braking_model = *original.admitted_base;
+  auto & mutable_changed_braking_model =
+    const_cast<BaseTurnaroundPlanningEvidence &>(
+    changed_braking_model.evidence());
+  mutable_changed_braking_model.motion_envelope.guaranteed_braking_model =
+    GuaranteedBrakingModel::Invalid;
+
   ASSERT_TRUE(changed_stamp.admitted_base.has_value());
   ASSERT_TRUE(changed_envelope.admitted_base.has_value());
   const auto original_id =
@@ -427,12 +435,16 @@ TEST(CanonicalContentId, BaseBindsStampRevisionAndMotionEnvelopeBits)
     compute_base_evidence_snapshot_content_id(*changed_stamp.admitted_base);
   const auto changed_envelope_id =
     compute_base_evidence_snapshot_content_id(*changed_envelope.admitted_base);
+  const auto changed_braking_model_id =
+    compute_base_evidence_snapshot_content_id(changed_braking_model);
 
   ASSERT_TRUE(original_id.has_value());
   ASSERT_TRUE(changed_stamp_id.has_value());
   ASSERT_TRUE(changed_envelope_id.has_value());
+  ASSERT_TRUE(changed_braking_model_id.has_value());
   EXPECT_NE(*original_id, *changed_stamp_id);
   EXPECT_NE(*original_id, *changed_envelope_id);
+  EXPECT_NE(*original_id, *changed_braking_model_id);
 }
 
 TEST(CanonicalContentId, NonFiniteOwnedSnapshotFailsClosed)
@@ -483,6 +495,8 @@ TEST(CanonicalContentId, PreviewOnlyAffectsDirectionalSnapshot)
 
 TEST(CanonicalContentId, EvidenceGoldensBindBothSnapshotSchemas)
 {
+  // Independently reproduced with a Python big-endian encoder that first
+  // reproduced the two prior evidence-v1 goldens byte-for-byte.
   const auto checked = admit(valid_evidence());
   ASSERT_TRUE(checked.admitted_base.has_value());
   ASSERT_TRUE(checked.admitted_directional.has_value());
@@ -496,10 +510,10 @@ TEST(CanonicalContentId, EvidenceGoldensBindBothSnapshotSchemas)
   ASSERT_TRUE(directional.has_value());
   EXPECT_EQ(
     base->hex(),
-    "6907fc0def371c0d2e9f96f37f3ecd40251e88a79a61ff4c3cb281d28ab4baab");
+    "6332305a1f90e2287960ba18ea05c1f82c55b41d8e773b22ad92b18e1b754f77");
   EXPECT_EQ(
     directional->hex(),
-    "7258ce396899813f3172549259d56c4d4bbbc1bd87bdb47595794231b290249c");
+    "f1ac65423f8910f8d98ee362e276b081136ccb1a2b56334733900c1afc290821");
 }
 
 }  // namespace

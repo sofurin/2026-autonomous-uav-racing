@@ -116,6 +116,8 @@ TurnaroundPlanningEvidence valid_evidence()
   evidence.motion_envelope.maximum_acceleration_tracking_error_m_s2 = 0.20;
   evidence.motion_envelope.maximum_yaw_tracking_error_rad = 0.08;
   evidence.motion_envelope.maximum_yaw_rate_tracking_error_rad_s = 0.10;
+  evidence.motion_envelope.guaranteed_braking_model =
+    GuaranteedBrakingModel::ScalarSpeedPathLengthBoundV1;
   evidence.motion_envelope.maximum_actuation_delay_s = 0.08;
   evidence.motion_envelope.maximum_brake_build_up_s = 0.10;
   evidence.motion_envelope.maximum_forward_acceleration_before_braking_m_s2 = 1.0;
@@ -609,6 +611,12 @@ TEST(TurnaroundEvidenceValidator, RejectsMissingOrMalformedPlanarPassageGeometry
 TEST(TurnaroundEvidenceValidator, RequiresCurrentGuaranteedMotionEnvelope)
 {
   const TurnaroundEvidenceValidator validator{};
+  auto unspecified_braking_model = valid_evidence();
+  unspecified_braking_model.motion_envelope.guaranteed_braking_model =
+    GuaranteedBrakingModel::Invalid;
+  auto unknown_braking_model = valid_evidence();
+  unknown_braking_model.motion_envelope.guaranteed_braking_model =
+    static_cast<GuaranteedBrakingModel>(255U);
   auto no_braking = valid_evidence();
   no_braking.motion_envelope.guaranteed_braking_deceleration_m_s2 = 0.0;
   auto nonfinite_tracking = valid_evidence();
@@ -617,6 +625,12 @@ TEST(TurnaroundEvidenceValidator, RequiresCurrentGuaranteedMotionEnvelope)
   auto superseded_context = current_context();
   superseded_context.current_motion_envelope.revision = 16U;
 
+  EXPECT_EQ(
+    validator.check(unspecified_braking_model, current_context()).status,
+    EvidenceCheckStatus::InvalidInput);
+  EXPECT_EQ(
+    validator.check(unknown_braking_model, current_context()).status,
+    EvidenceCheckStatus::InvalidInput);
   EXPECT_EQ(
     validator.check(no_braking, current_context()).status,
     EvidenceCheckStatus::InvalidInput);

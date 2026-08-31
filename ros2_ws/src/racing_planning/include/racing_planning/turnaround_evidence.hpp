@@ -141,6 +141,20 @@ struct VerifiedCorridorEvidence
   GeometryCoverageInterval geometry_coverage{};
 };
 
+enum class GuaranteedBrakingModel : std::uint8_t
+{
+  Invalid = 0U,
+  // The physical closed-loop profile guarantees a bound on actual vehicle
+  // center-of-mass path length, independent of braking direction. During
+  // actuation delay plus brake build-up, speed magnitude can increase at no
+  // more than maximum_forward_acceleration_before_braking_m_s2. After full
+  // brake authority is established, speed magnitude decreases at no less
+  // than guaranteed_braking_deceleration_m_s2 until zero. This supports a
+  // conservative spherical reachable-set proof; it is not an axis-specific
+  // acceleration claim and does not imply that braking follows gate normal.
+  ScalarSpeedPathLengthBoundV1 = 1U,
+};
+
 struct MotionSafetyEnvelopeEvidence
 {
   // End-to-end physical guarantees, not desired limits. The profile includes
@@ -164,6 +178,8 @@ struct MotionSafetyEnvelopeEvidence
   double maximum_acceleration_tracking_error_m_s2{0.0};
   double maximum_yaw_tracking_error_rad{0.0};
   double maximum_yaw_rate_tracking_error_rad_s{0.0};
+  GuaranteedBrakingModel guaranteed_braking_model{
+    GuaranteedBrakingModel::Invalid};
   double maximum_actuation_delay_s{0.0};
   double maximum_brake_build_up_s{0.0};
   double maximum_forward_acceleration_before_braking_m_s2{0.0};

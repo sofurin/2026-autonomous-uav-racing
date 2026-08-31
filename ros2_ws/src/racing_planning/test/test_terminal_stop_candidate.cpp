@@ -113,6 +113,8 @@ TurnaroundPlanningEvidence evidence_with_preview()
   envelope.maximum_acceleration_tracking_error_m_s2 = 0.20;
   envelope.maximum_yaw_tracking_error_rad = 0.08;
   envelope.maximum_yaw_rate_tracking_error_rad_s = 0.10;
+  envelope.guaranteed_braking_model =
+    GuaranteedBrakingModel::ScalarSpeedPathLengthBoundV1;
   envelope.maximum_actuation_delay_s = 0.08;
   envelope.maximum_brake_build_up_s = 0.10;
   envelope.maximum_forward_acceleration_before_braking_m_s2 = 1.0;

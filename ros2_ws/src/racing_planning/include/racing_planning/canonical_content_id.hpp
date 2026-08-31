@@ -135,13 +135,16 @@ private:
   std::array<std::uint8_t, 32> bytes_{};
 };
 
-// These SHA-256 content identifiers bind canonical bytes only. v1 hashes a
-// fixed magic, a distinct object domain, and a schema version before the
-// declaration-ordered fields. Counts/integers are u64 big-endian and finite
-// IEEE-754 binary64 fields use their raw big-endian bit patterns (including
-// signed zero); no struct storage or padding is hashed. They are not a
-// mathematical proof, signature, freshness check, execution lease, or motion
-// authorization. A non-finite binary64 field fails closed with std::nullopt.
+// These SHA-256 content identifiers bind canonical bytes only. Global
+// trajectory and continuous-witness identities use schema v1; base and
+// directional evidence identities use schema v2, which includes the explicit
+// braking model. Every schema hashes a fixed magic, a distinct object domain,
+// and its version before the declaration-ordered fields. Counts/integers are
+// u64 big-endian and finite IEEE-754 binary64 fields use their raw big-endian
+// bit patterns (including signed zero); no struct storage or padding is hashed.
+// They are not a mathematical proof, signature, freshness check, execution
+// lease, or motion authorization. A non-finite binary64 field fails closed
+// with std::nullopt.
 std::optional<GlobalTrajectoryContentId>
 compute_global_trajectory_content_id(
   const GlobalQuinticBsplineTrajectory & trajectory) noexcept;
