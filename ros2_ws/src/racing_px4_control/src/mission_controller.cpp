@@ -521,16 +521,25 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
         if (acquisition_confirmed && vertical_ready) {
           begin_gate_alignment(telemetry, now_s);
         } else if (now_s >= inter_gate_ready_s_ &&
-          gate_acquisition_guidance_fresh_ && gate_acquire_started_ && !vertical_ready)
+          gate_acquisition_guidance_fresh_ && gate_acquire_started_)
         {
-          // Keep the post-gate position/yaw continuous while coarse altitude
-          // correction runs in GateSearchHold.
+          const double search_target_dt_s = std::clamp(
+            now_s - search_last_update_s_, 0.0, 0.5);
           search_center_heading_ = telemetry.heading;
           search_heading_ = telemetry.heading;
           search_is_reacquisition_ = false;
-          update_gate_search_vertical_target(telemetry);
+          update_gate_search_horizontal_target(telemetry, search_target_dt_s);
           search_last_update_s_ = now_s;
-          transition(MissionState::GateSearchHold, now_s);
+          if (!vertical_ready) {
+            // Keep the post-gate position/yaw continuous while coarse
+            // altitude correction runs in GateSearchHold.
+            update_gate_search_vertical_target(telemetry);
+            transition(MissionState::GateSearchHold, now_s);
+          } else if (now_s - phase_started_s_ >=
+            std::max(0.0, config_.post_gate_forward_acquire_s))
+          {
+            transition(MissionState::GateSearchHold, now_s);
+          }
         } else if (now_s - phase_started_s_ >=
           std::max(0.0, config_.post_gate_forward_acquire_s))
         {
@@ -555,9 +564,14 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
         return fail(now_s, telemetry, "gate search timed out without valid guidance");
       } else if (gate_acquisition_guidance_fresh_ && gate_acquire_started_) {
         // A fresh candidate keeps the search pointed at the current target.
-        // When its vertical error is large, take a bounded coarse step toward
-        // the gate before handing off to the anchored GateAlign controller.
+        // Use bounded lateral/vertical coarse corrections to keep a sparse
+        // provisional target in view before enough evidence exists to hand
+        // off to the anchored GateAlign controller.  Forward position remains
+        // fixed and no correction is integrated during a guidance dropout.
+        const double search_target_dt_s = std::clamp(
+          now_s - search_last_update_s_, 0.0, 0.5);
         search_heading_ = telemetry.heading;
+        update_gate_search_horizontal_target(telemetry, search_target_dt_s);
         if (vertical_ready) {
           gate_search_hold_z_ = telemetry.z;
         } else {
@@ -977,6 +991,7 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
           active_gate_lock_valid_ = false;
           search_center_heading_ = active_gate_heading_;
           search_heading_ = search_center_heading_;
+          search_last_update_s_ = now_s;
           transition(MissionState::PostGateAcquire, now_s);
         } else {
           if (config_.use_landing_target) {
@@ -1710,6 +1725,45 @@ bool MissionController::gate_vertical_error_within_search_band(
   return std::isfinite(telemetry.gate_vertical_error_m) &&
          std::abs(telemetry.gate_vertical_error_m) <=
          std::max(0.0, config_.gate_search_align_vertical_band_m);
+}
+
+void MissionController::update_gate_search_horizontal_target(
+  const Telemetry & telemetry, const double dt_s)
+{
+  const double target_speed =
+    std::max(0.0, config_.max_alignment_horizontal_target_speed_m_s);
+  const double maximum_step =
+    std::max(0.0, config_.max_alignment_horizontal_step_m);
+  if (target_speed <= 0.0 || maximum_step <= 0.0 || dt_s <= 0.0 ||
+    !std::isfinite(telemetry.x) || !std::isfinite(telemetry.y) ||
+    !std::isfinite(telemetry.heading) ||
+    !std::isfinite(telemetry.gate_horizontal_error_m))
+  {
+    return;
+  }
+
+  const double forward_x = std::cos(telemetry.heading);
+  const double forward_y = std::sin(telemetry.heading);
+  const double right_x = -forward_y;
+  const double right_y = forward_x;
+  const double fixed_forward =
+    gate_search_hold_x_ * forward_x + gate_search_hold_y_ * forward_y;
+  const double current_lateral = telemetry.x * right_x + telemetry.y * right_y;
+  const double desired_lateral = current_lateral + std::clamp(
+    config_.alignment_gain * telemetry.gate_horizontal_error_m,
+    -maximum_step, maximum_step);
+  const double target_lateral =
+    gate_search_hold_x_ * right_x + gate_search_hold_y_ * right_y;
+  const double maximum_delta =
+    target_speed * std::clamp(vio_search_rate_scale(telemetry), 0.0, 1.0) * dt_s;
+  const double next_lateral = moved_towards(
+    target_lateral, desired_lateral, maximum_delta);
+  const double next_x = fixed_forward * forward_x + next_lateral * right_x;
+  const double next_y = fixed_forward * forward_y + next_lateral * right_y;
+  if (target_within_flight_boundary(next_x, next_y, gate_search_hold_z_)) {
+    gate_search_hold_x_ = next_x;
+    gate_search_hold_y_ = next_y;
+  }
 }
 
 void MissionController::update_gate_search_vertical_target(

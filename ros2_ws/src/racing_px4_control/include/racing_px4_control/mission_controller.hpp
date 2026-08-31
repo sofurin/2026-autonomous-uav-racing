@@ -301,6 +301,8 @@ private:
   double vio_search_rate_scale(const Telemetry & telemetry) const;
   bool gate_normal_is_fresh(const Telemetry & telemetry) const;
   bool gate_vertical_error_within_search_band(const Telemetry & telemetry) const;
+  void update_gate_search_horizontal_target(
+    const Telemetry & telemetry, double dt_s);
   void update_gate_search_vertical_target(const Telemetry & telemetry);
   void update_search_heading(double now_s, const Telemetry & telemetry);
   bool flight_boundary_exceeded(const Telemetry & telemetry) const;
