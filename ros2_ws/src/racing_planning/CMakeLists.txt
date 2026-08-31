@@ -44,6 +44,40 @@ target_link_libraries(
   PUBLIC piecewise_quintic_trajectory
 )
 
+add_library(
+  global_spline_continuous_witness
+  src/global_spline_continuous_witness.cpp
+)
+target_compile_features(global_spline_continuous_witness PUBLIC cxx_std_17)
+if(MSVC)
+  target_compile_options(global_spline_continuous_witness PRIVATE /fp:strict)
+  target_compile_definitions(
+    global_spline_continuous_witness
+    PRIVATE RACING_PLANNING_STRICT_FP_CERTIFIER=1
+  )
+elseif(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+  target_compile_options(
+    global_spline_continuous_witness
+    PRIVATE
+      -fno-fast-math
+      -ffp-contract=off
+  )
+  target_compile_definitions(
+    global_spline_continuous_witness
+    PRIVATE RACING_PLANNING_STRICT_FP_CERTIFIER=1
+  )
+endif()
+target_include_directories(
+  global_spline_continuous_witness
+  PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<INSTALL_INTERFACE:include>
+)
+target_link_libraries(
+  global_spline_continuous_witness
+  PUBLIC global_quintic_bspline_trajectory
+)
+
 add_library(pre_gate_reachability src/pre_gate_reachability.cpp)
 target_compile_features(pre_gate_reachability PUBLIC cxx_std_17)
 target_include_directories(
@@ -187,6 +221,7 @@ install(
     quintic_segment
     piecewise_quintic_trajectory
     global_quintic_bspline_trajectory
+    global_spline_continuous_witness
     pre_gate_reachability
     gate_track_manager
     serpentine_gate_selector
@@ -207,6 +242,7 @@ ament_export_include_directories(include)
 ament_export_libraries(
   global_spline_minimum_jerk_candidate
   minimum_jerk_candidate
+  global_spline_continuous_witness
   global_quintic_bspline_trajectory
   terminal_stop_candidate
   pre_gate_reachability
@@ -238,6 +274,15 @@ if(BUILD_TESTING)
   target_link_libraries(
     test_global_quintic_bspline_trajectory
     global_quintic_bspline_trajectory
+  )
+
+  ament_add_gtest(
+    test_global_spline_continuous_witness
+    test/test_global_spline_continuous_witness.cpp
+  )
+  target_link_libraries(
+    test_global_spline_continuous_witness
+    global_spline_continuous_witness
   )
 
   ament_add_gtest(
