@@ -62,6 +62,12 @@ lost.
    three and `[3, 3, 3]` for the rules diagram. If the measured six-gate layout is
    different, only this profile changes; no gate coordinate, shape, or height is
    added to code.
+8. A terminal-row turn receives an explicit, verified local free-space polygon
+   in the same world-frame epoch as the gate tracks. The polygon may come from a
+   measured venue profile or a later obstacle-fusion stage. Missing fence returns
+   or an empty point cloud never mean that the area behind a gate is free. The
+   current fence-free classroom uses a configurable virtual boundary through the
+   same contract.
 
 ## Architecture
 
@@ -142,6 +148,21 @@ lost.
 
 - Derive each leg heading from the locked gate center/normal; do not reuse
   `home_heading` for every leg.
+- Before crossing the terminal gate of a leg, plan the post-gate maneuver against
+  a fresh local free-space snapshot. Do not use one fixed turn radius or blindly
+  continue forward after the gate.
+- Evaluate candidates in performance order: a continuous flowing turn, a
+  reduced-speed compact turn, then a cross-brake-yaw-translate maneuver. If the
+  next leg is not yet uniquely known, produce a bounded post-gate safe-stop plan
+  and defer the directional turn instead of guessing a row.
+- Compute a gate-crossing speed cap from command/estimator latency, configured
+  braking acceleration, lateral-acceleration/curvature limits, and available
+  post-gate depth. Shrinking verified space may reduce speed or change maneuver
+  type; it must never increase the speed cap.
+- Hold the terminal-gate altitude during this planar turn increment. A later
+  next-gate approach may change altitude only under its own vertical corridor and
+  ceiling checks; the turn planner must not assume that climbing or descending is
+  an unobserved escape route.
 - Slew yaw at a configurable maximum rate while holding a safe position and
   altitude.
 - When no target is visible, execute a bounded yaw search centered on the last
@@ -169,6 +190,19 @@ lost.
   arena boundary for the competition profile.
 - The active local corridor is the union of a safety bubble around the current
   vehicle hold point and a bounded corridor to the confirmed target plane.
+- Treat the turnaround input polygon as verified free space, not merely an outer
+  venue outline. Inflate every edge by airframe radius, control margin, and
+  boundary-source uncertainty. Check every segment of the returned polyline and
+  report its minimum remaining clearance; endpoint-only geofence checks are not
+  sufficient for a curved or concave boundary.
+- Require a matching world-frame epoch and explicit validity interval for dynamic
+  free-space data. A stale/mismatched boundary may still support no motion; it
+  cannot authorize a turn. A static venue profile must be explicitly marked by a
+  mission-scoped validity interval rather than inferred from sensor silence.
+- If no full directional turn is safe but the minimum verified post-plane stop is
+  safe, cross only at the computed reduced speed and hold there. Return
+  `NoFeasibleManeuver` only when even that swept airframe envelope cannot be kept
+  inside verified space; never substitute an unchecked turn.
 - A detected object cannot expand the corridor until it is stable, passable, and
   locked; one noisy depth frame must never enlarge the flight envelope.
 - Position/estimator failure, Offboard loss, global-boundary violation, search
@@ -246,7 +280,7 @@ Publish and record:
   - Status: local regression, metric-bag inspection, and seeded five-gate
     synthetic completion pass. Historical NUC bag replay remains pending because
     the recorded NUC address was unreachable on 2026-08-21.
-- [ ] Task 6: Add a shape/height-independent serpentine spatial-order core.
+- [x] Task 6: Add a shape/height-independent serpentine spatial-order core.
   - Acceptance: runtime profiles support the current six-gate course and the
     future three-by-three course; randomized input order, shape labels, and Z
     values do not change the selected spatial slots.
@@ -256,6 +290,25 @@ Publish and record:
     verified crossing, direction reversal, completed exclusion, and adversarial
     ambiguity. No flight-controller or ROS-topic integration belongs to Task 6.
   - Files: planning header/source/tests, package CMake, and this specification.
+- [ ] Task 7: Add an adaptive terminal-row turnaround core.
+  - Acceptance: given a terminal gate, an optional uniquely validated next-leg
+    approach, and a fresh verified free-space polygon, return a flowing turn,
+    reduced-speed compact turn, cross-brake-yaw-translate turn, or bounded safe
+    stop. Return the crossing-speed cap, sampled planar path, maneuver phases, and
+    minimum remaining boundary clearance.
+  - Adaptation: decreasing post-gate clearance first reduces crossing speed and
+    turn depth, then changes maneuver type. It produces no directional turn when
+    the next leg is unavailable and no motion plan when the minimum post-plane
+    swept envelope is unsafe.
+  - Fail closed: malformed/self-intersecting polygons, stale validity, world-frame
+    epoch mismatch, non-finite dynamics, excessive candidate/sample budgets, and
+    paths that cross a concave boundary produce no turn authority.
+  - Verify: pure `racing_planning` tests with wide, close, and infeasible virtual
+    fences; reversed polygon winding; concave free space; missing next-leg data;
+    speed-cap monotonicity; finite-input fuzz cases; and full package regression.
+    No ROS/controller connection or armed flight belongs to Task 7.
+  - Files: turnaround planning header/source/tests, package CMake, and this
+    specification.
 
 ## Commands
 
@@ -317,7 +370,7 @@ that sample.
 - `ros2_ws/src/racing_perception/test/`: pure geometry, association, exclusion,
   and selection tests.
 - `ros2_ws/src/racing_planning/`: ROS-independent track persistence, serpentine
-  spatial ordering, and trajectory primitives.
+  spatial ordering, adaptive turnaround selection, and trajectory primitives.
 - `ros2_ws/src/racing_planning/test/`: deterministic ordering, ambiguity,
   locking, and progression tests.
 - `ros2_ws/src/racing_px4_control/`: target lifecycle, per-leg guidance, search,
