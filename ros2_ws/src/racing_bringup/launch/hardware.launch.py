@@ -108,6 +108,9 @@ def generate_launch_description():
     post_gate_forward_acquire_s = LaunchConfiguration(
         "post_gate_forward_acquire_s"
     )
+    post_gate_forward_continue_m = LaunchConfiguration(
+        "post_gate_forward_continue_m"
+    )
     post_gate_local_search_amplitude_rad = LaunchConfiguration(
         "post_gate_local_search_amplitude_rad"
     )
@@ -256,6 +259,7 @@ def generate_launch_description():
             "gate_search_yaw_amplitude_rad": gate_search_yaw_amplitude_rad,
             "gate_search_yaw_rate_rad_s": gate_search_yaw_rate_rad_s,
             "post_gate_forward_acquire_s": post_gate_forward_acquire_s,
+            "post_gate_forward_continue_m": post_gate_forward_continue_m,
             "post_gate_local_search_amplitude_rad": (
                 post_gate_local_search_amplitude_rad
             ),
@@ -390,6 +394,9 @@ def generate_launch_description():
             ),
             DeclareLaunchArgument(
                 "post_gate_forward_acquire_s", default_value="1.5"
+            ),
+            DeclareLaunchArgument(
+                "post_gate_forward_continue_m", default_value="0.0"
             ),
             DeclareLaunchArgument(
                 "post_gate_local_search_amplitude_rad", default_value="0.25"

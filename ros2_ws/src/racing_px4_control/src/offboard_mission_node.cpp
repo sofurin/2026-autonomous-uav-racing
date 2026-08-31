@@ -67,6 +67,8 @@ public:
     config.inter_gate_settle_s = declare_parameter("inter_gate_settle_s", 0.5);
     config.post_gate_forward_acquire_s = declare_parameter(
       "post_gate_forward_acquire_s", 1.5);
+    config.post_gate_forward_continue_m = declare_parameter(
+      "post_gate_forward_continue_m", 0.0);
     config.post_gate_local_search_amplitude_rad = declare_parameter(
       "post_gate_local_search_amplitude_rad", 0.25);
     config.gate_search_min_altitude_m = declare_parameter(

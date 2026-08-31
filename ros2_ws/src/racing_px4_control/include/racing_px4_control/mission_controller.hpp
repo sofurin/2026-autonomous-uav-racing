@@ -133,6 +133,7 @@ struct MissionConfig
   std::vector<GateShape> task_sequence{};
   double inter_gate_settle_s{0.5};
   double post_gate_forward_acquire_s{1.5};
+  double post_gate_forward_continue_m{0.0};
   double post_gate_local_search_amplitude_rad{0.25};
   double gate_search_min_altitude_m{0.30};
   double gate_search_timeout_s{8.0};

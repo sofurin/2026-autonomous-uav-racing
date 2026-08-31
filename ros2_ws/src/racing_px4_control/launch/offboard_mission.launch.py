@@ -67,6 +67,9 @@ def generate_launch_description():
             DeclareLaunchArgument(
                 "post_gate_local_search_amplitude_rad", default_value="0.25"
             ),
+            DeclareLaunchArgument(
+                "post_gate_forward_continue_m", default_value="0.0"
+            ),
             DeclareLaunchArgument("enable_per_gate_heading", default_value="false"),
             DeclareLaunchArgument(
                 "max_gate_heading_step_rad", default_value="0.35"
@@ -210,6 +213,9 @@ def generate_launch_description():
                         ),
                         "post_gate_local_search_amplitude_rad": LaunchConfiguration(
                             "post_gate_local_search_amplitude_rad"
+                        ),
+                        "post_gate_forward_continue_m": LaunchConfiguration(
+                            "post_gate_forward_continue_m"
                         ),
                         "enable_per_gate_heading": LaunchConfiguration(
                             "enable_per_gate_heading"

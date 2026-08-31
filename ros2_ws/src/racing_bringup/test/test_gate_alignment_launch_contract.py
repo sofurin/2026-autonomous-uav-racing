@@ -142,6 +142,14 @@ class GateAlignmentLaunchContractTest(unittest.TestCase):
         )
         self.assertIn(
             'DeclareLaunchArgument(\n'
+            '                "post_gate_forward_continue_m", default_value="0.30"',
+            source,
+        )
+        self.assertIn(
+            '"post_gate_forward_continue_m": post_gate_forward_continue_m', source
+        )
+        self.assertIn(
+            'DeclareLaunchArgument(\n'
             '                "post_gate_local_search_amplitude_rad", default_value="0.25"',
             source,
         )
@@ -294,6 +302,14 @@ class GateAlignmentLaunchContractTest(unittest.TestCase):
         )
         self.assertIn(
             '"active_gate_lock_radius_m": active_gate_lock_radius_m', source
+        )
+        self.assertIn(
+            'DeclareLaunchArgument(\n'
+            '                "post_gate_forward_continue_m", default_value="0.0"',
+            source,
+        )
+        self.assertIn(
+            '"post_gate_forward_continue_m": post_gate_forward_continue_m', source
         )
         self.assertIn(
             '"enable_per_gate_heading": enable_per_gate_heading', source

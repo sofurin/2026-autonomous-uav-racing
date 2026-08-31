@@ -223,6 +223,11 @@ MissionController::MissionController(MissionConfig config)
   {
     throw std::invalid_argument("post-gate forward acquire duration cannot be negative");
   }
+  if (!std::isfinite(config_.post_gate_forward_continue_m) ||
+    config_.post_gate_forward_continue_m < 0.0)
+  {
+    throw std::invalid_argument("post-gate forward continuation cannot be negative");
+  }
   if (!std::isfinite(config_.post_gate_local_search_amplitude_rad) ||
     config_.post_gate_local_search_amplitude_rad < 0.0)
   {
@@ -869,12 +874,12 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
         }
         const double reacquire_timeout_s =
           std::max(0.0, config_.gate_alignment_reacquire_timeout_s);
-        // The reacquisition timer must not expire before the configured
-        // guidance-dropout grace.  Otherwise a short initial-alignment gap
-        // would release the target and restart the full acquisition lifecycle
-        // even though the caller still considers the last guidance usable.
-        const double reacquire_after_s = std::max(
-          reacquire_timeout_s, dropout_grace_s);
+        // First let the configured guidance grace preserve usable alignment
+        // evidence, then keep the confirmed target identity and safe position
+        // target for one additional lifecycle timeout.  Treating these as
+        // overlapping timers made a 1.6 s gap release a target configured with
+        // 1.5 s guidance grace and 1.0 s reassociation hysteresis.
+        const double reacquire_after_s = dropout_grace_s + reacquire_timeout_s;
         if (config_.gate_search_hold_mode && reacquire_timeout_s > 0.0 &&
           std::isfinite(telemetry.gate_guidance_age_s) &&
           telemetry.gate_guidance_age_s > reacquire_after_s &&
@@ -948,6 +953,23 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
           gate_search_hold_x_ = gate_cross_target_x_;
           gate_search_hold_y_ = gate_cross_target_y_;
           gate_search_hold_z_ = gate_cross_target_z_;
+          const double continuation_m =
+            std::max(0.0, config_.post_gate_forward_continue_m);
+          const double continuation_x = gate_cross_target_x_ + continuation_m *
+            (active_gate_normal_valid_ ?
+            active_gate_direction_x_ : std::cos(active_gate_heading_));
+          const double continuation_y = gate_cross_target_y_ + continuation_m *
+            (active_gate_normal_valid_ ?
+            active_gate_direction_y_ : std::sin(active_gate_heading_));
+          const double continuation_z = gate_cross_target_z_ + continuation_m *
+            (active_gate_normal_valid_ ? active_gate_direction_z_ : 0.0);
+          if (target_within_flight_boundary(
+              continuation_x, continuation_y, continuation_z))
+          {
+            gate_search_hold_x_ = continuation_x;
+            gate_search_hold_y_ = continuation_y;
+            gate_search_hold_z_ = continuation_z;
+          }
           inter_gate_ready_s_ = now_s + std::max(0.0, config_.inter_gate_settle_s);
           alignment_centered_ = false;
           alignment_centered_dropout_active_ = false;
