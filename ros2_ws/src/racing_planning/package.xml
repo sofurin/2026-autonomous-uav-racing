@@ -2,7 +2,7 @@
 <package format="3">
   <name>racing_planning</name>
   <version>0.1.0</version>
-  <description>Lightweight continuous trajectory primitives for UAV racing.</description>
+  <description>ROS-independent tracking, gate ordering, and trajectory primitives for UAV racing.</description>
   <maintainer email="486rem22@users.noreply.github.com">ZJUT UAV Racing Team</maintainer>
   <license>Apache-2.0</license>
 

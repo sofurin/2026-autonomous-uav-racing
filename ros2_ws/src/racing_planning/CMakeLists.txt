@@ -21,9 +21,18 @@ target_include_directories(
     $<INSTALL_INTERFACE:include>
 )
 
+add_library(serpentine_gate_selector src/serpentine_gate_selector.cpp)
+target_compile_features(serpentine_gate_selector PUBLIC cxx_std_17)
+target_include_directories(
+  serpentine_gate_selector
+  PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<INSTALL_INTERFACE:include>
+)
+
 install(DIRECTORY include/ DESTINATION include)
 install(
-  TARGETS quintic_segment gate_track_manager
+  TARGETS quintic_segment gate_track_manager serpentine_gate_selector
   EXPORT export_${PROJECT_NAME}
   ARCHIVE DESTINATION lib
   LIBRARY DESTINATION lib
@@ -32,7 +41,11 @@ install(
 
 ament_export_targets(export_${PROJECT_NAME} HAS_LIBRARY_TARGET)
 ament_export_include_directories(include)
-ament_export_libraries(quintic_segment gate_track_manager)
+ament_export_libraries(
+  quintic_segment
+  gate_track_manager
+  serpentine_gate_selector
+)
 
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
@@ -41,6 +54,12 @@ if(BUILD_TESTING)
 
   ament_add_gtest(test_gate_track_manager test/test_gate_track_manager.cpp)
   target_link_libraries(test_gate_track_manager gate_track_manager)
+
+  ament_add_gtest(
+    test_serpentine_gate_selector
+    test/test_serpentine_gate_selector.cpp
+  )
+  target_link_libraries(test_serpentine_gate_selector serpentine_gate_selector)
 endif()
 
 ament_package()

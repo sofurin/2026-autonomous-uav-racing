@@ -46,8 +46,9 @@ lost.
    obstacle dimensions/colors may be supplied as configuration when the official
    rules make them available, but an unknown or empty shape sequence must not
    collapse selection to nearest-gate behavior.
-2. At least one candidate matching the current task becomes observable from a
-   bounded search near the previous task's completion point.
+2. Sufficient fresh candidates to fit the current configured leg become
+   observable or persist in world-frame tracking during bounded search near the
+   previous leg's completion point.
 3. The forward-facing D435, OpenVINS, PX4 local position, and vehicle attitude are
    the only navigation inputs.
 4. An obstacle is physically unique by its estimated local-frame geometry and
@@ -105,10 +106,11 @@ lost.
 
 ### Qualification spatial-order contract (current increment)
 
-- Represent the known course topology with runtime `leg_gate_counts`; do not
-  compile in six gates, nine gates, three rows, or any obstacle coordinates. Each
-  configured leg reverses the expected horizontal travel direction to express a
-  serpentine course. The measured start position and heading anchor the first
+- Represent the known course topology with runtime `leg_gate_counts` and a
+  left/right `sweep_lateral_sign`; do not compile in six gates, nine gates, three
+  rows, or any obstacle coordinates. Each configured leg reverses the expected
+  horizontal travel direction while every row progresses on the configured
+  global sweep side. The measured start position and heading anchor the first
   leg; the last verified crossing anchors the next leg.
 - Infer a leg only from fresh, confirmed world-frame tracks that support a
   geometrically consistent horizontal row. Use XY position, course progress,
@@ -119,7 +121,9 @@ lost.
   alternatives by a configurable score margin. Missing tracks, two equally
   plausible rows, or an extra equally plausible same-row detection returns an
   explicit `NeedMoreEvidence` or `Ambiguous` result with no target; it never falls
-  back to the legacy nearest-forward candidate.
+  back to the legacy nearest-forward candidate. Candidate count and hypothesis
+  enumeration have hard resource caps, and configured first/adjacent-leg
+  corridor ranges must not overlap.
 - A selected target is locked as logical `(leg, slot)` plus a world-frame spatial
   snapshot, not only as a detector track ID. Track-ID loss or shape
   reclassification may rebind the same slot only when exactly one fresh track is
