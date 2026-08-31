@@ -170,6 +170,18 @@ TEST(GlobalSplineContinuousWitness, BindsExactSamplerRealizedBoundaries)
       {box(-1.0, 2.0)}, permissive_requirements(),
       permissive_work_limits()).status,
     GlobalSplineContinuousStatus::BoundaryMismatch);
+
+  wrong_start = trajectory.realized_start_knot();
+  wrong_start.translation.position[0] = -0.0;
+  ASSERT_FALSE(
+    std::signbit(
+      trajectory.realized_start_knot().translation.position[0]));
+  EXPECT_EQ(
+    check_global_spline_continuous_witness(
+      trajectory, wrong_start, trajectory.realized_terminal_knot(),
+      {box(-1.0, 2.0)}, permissive_requirements(),
+      permissive_work_limits()).status,
+    GlobalSplineContinuousStatus::BoundaryMismatch);
 }
 
 TEST(GlobalSplineContinuousWitness, ChecksActualAndIdealDiagonalDynamics)

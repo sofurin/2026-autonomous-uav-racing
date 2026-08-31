@@ -132,8 +132,9 @@ directly.
 - Bounded interval De Boor subdivision may later tighten the enclosure without
   changing the executed representation. Any such algorithm requires a new
   certifier profile and hard work budget.
-- Canonical bit-pattern digests are deferred until the evidence/adoption
-  boundary is introduced. Until then, the proof product binds content by owned
-  immutable values rather than a caller-provided identifier.
+- ADR-007 introduces canonical strong content identities before the
+  ordered-passage and adoption boundaries. The proof product continues to own
+  immutable values; the digest supplements that ownership when later layers
+  compose exact snapshots and does not confer execution authority.
 - Replay, resource benchmarking, SITL shadow publication and hardware work
   remain separate later gates.

@@ -121,6 +121,26 @@ target_include_directories(
 )
 target_link_libraries(turnaround_evidence PUBLIC quintic_segment)
 
+add_library(
+  canonical_content_id
+  src/canonical_content_id.cpp
+  src/canonical_sha256.cpp
+)
+target_compile_features(canonical_content_id PUBLIC cxx_std_17)
+target_include_directories(
+  canonical_content_id
+  PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<INSTALL_INTERFACE:include>
+  PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src
+)
+target_link_libraries(
+  canonical_content_id
+  PUBLIC
+    global_spline_continuous_witness
+    turnaround_evidence
+)
+
 add_library(terminal_stop_candidate src/terminal_stop_candidate.cpp)
 target_compile_features(terminal_stop_candidate PUBLIC cxx_std_17)
 target_include_directories(
@@ -226,6 +246,7 @@ install(
     gate_track_manager
     serpentine_gate_selector
     turnaround_evidence
+    canonical_content_id
     terminal_stop_candidate
     minimum_jerk_candidate
     global_spline_minimum_jerk_candidate
@@ -242,6 +263,7 @@ ament_export_include_directories(include)
 ament_export_libraries(
   global_spline_minimum_jerk_candidate
   minimum_jerk_candidate
+  canonical_content_id
   global_spline_continuous_witness
   global_quintic_bspline_trajectory
   terminal_stop_candidate
@@ -336,6 +358,19 @@ if(BUILD_TESTING)
     test/test_turnaround_evidence.cpp
   )
   target_link_libraries(test_turnaround_evidence turnaround_evidence)
+
+  ament_add_gtest(test_canonical_sha256 test/test_canonical_sha256.cpp)
+  target_include_directories(
+    test_canonical_sha256
+    PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src
+  )
+  target_link_libraries(test_canonical_sha256 canonical_content_id)
+
+  ament_add_gtest(
+    test_canonical_content_id
+    test/test_canonical_content_id.cpp
+  )
+  target_link_libraries(test_canonical_content_id canonical_content_id)
 endif()
 
 ament_package()

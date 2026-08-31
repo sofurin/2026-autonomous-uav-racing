@@ -5,6 +5,8 @@
 #include <cfloat>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
+#include <cstring>
 #include <limits>
 #include <new>
 #include <stdexcept>
@@ -254,15 +256,39 @@ bool finite_knot(const QuinticKnot & knot)
          finite_yaw(knot.yaw);
 }
 
-bool same_knot(const QuinticKnot & left, const QuinticKnot & right)
+bool same_binary64(const double left, const double right) noexcept
 {
-  return left.translation.position == right.translation.position &&
-         left.translation.velocity == right.translation.velocity &&
-         left.translation.acceleration == right.translation.acceleration &&
-         left.yaw.unwrapped_yaw_rad == right.yaw.unwrapped_yaw_rad &&
-         left.yaw.yaw_rate_rad_s == right.yaw.yaw_rate_rad_s &&
-         left.yaw.yaw_acceleration_rad_s2 ==
-         right.yaw.yaw_acceleration_rad_s2;
+  static_assert(sizeof(double) == sizeof(std::uint64_t));
+  std::uint64_t left_bits = 0U;
+  std::uint64_t right_bits = 0U;
+  std::memcpy(&left_bits, &left, sizeof(left_bits));
+  std::memcpy(&right_bits, &right, sizeof(right_bits));
+  return left_bits == right_bits;
+}
+
+bool same_vector_bits(
+  const std::array<double, 3> & left,
+  const std::array<double, 3> & right) noexcept
+{
+  return same_binary64(left[0], right[0]) &&
+         same_binary64(left[1], right[1]) &&
+         same_binary64(left[2], right[2]);
+}
+
+bool same_knot(const QuinticKnot & left, const QuinticKnot & right) noexcept
+{
+  return same_vector_bits(
+    left.translation.position, right.translation.position) &&
+         same_vector_bits(
+    left.translation.velocity, right.translation.velocity) &&
+         same_vector_bits(
+    left.translation.acceleration, right.translation.acceleration) &&
+         same_binary64(
+    left.yaw.unwrapped_yaw_rad, right.yaw.unwrapped_yaw_rad) &&
+         same_binary64(left.yaw.yaw_rate_rad_s, right.yaw.yaw_rate_rad_s) &&
+         same_binary64(
+    left.yaw.yaw_acceleration_rad_s2,
+    right.yaw.yaw_acceleration_rad_s2);
 }
 
 bool valid_requirements(
