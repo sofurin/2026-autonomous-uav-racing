@@ -12,10 +12,13 @@ colored knife flag (obs5).
 
 Obstacle positions, heights, colors, dimensions, and appearance may change for
 each event. The system must not depend on hard-coded obstacle coordinates. It may
-accept the committee-published task sequence and late supplementary dimensions as
-configuration, then must localize and execute each task autonomously. It must
-preserve conservative safety limits and retain enough telemetry to prove which
-obstacle was selected, completed, rejected, or lost.
+accept a measured course-topology profile, a committee-published task sequence,
+and late supplementary dimensions as configuration, then must localize and
+execute each task autonomously. Gate count is also a profile value: the current
+six-ring course and a future nine-obstacle course must use the same planner
+without recompilation. It must preserve conservative safety limits and retain
+enough telemetry to prove which obstacle was selected, completed, rejected, or
+lost.
 
 ## Rules-Derived Constraints
 
@@ -38,9 +41,11 @@ obstacle was selected, completed, rejected, or lost.
 
 ## Assumptions
 
-1. Obstacle coordinates are unknown before takeoff. A committee-published task
-   sequence and supplementary obstacle dimensions/colors may be supplied as
-   configuration when the official rules make them available.
+1. Obstacle coordinates, heights, and the shape occupying each spatial slot are
+   unknown before takeoff. A committee-published task sequence and supplementary
+   obstacle dimensions/colors may be supplied as configuration when the official
+   rules make them available, but an unknown or empty shape sequence must not
+   collapse selection to nearest-gate behavior.
 2. At least one candidate matching the current task becomes observable from a
    bounded search near the previous task's completion point.
 3. The forward-facing D435, OpenVINS, PX4 local position, and vehicle attitude are
@@ -51,6 +56,11 @@ obstacle was selected, completed, rejected, or lost.
    predicate in sequence and reaching the designated automatic landing state.
 6. Flight testing remains staged; software tests and bag replay do not authorize
    an immediate full-course real flight, especially not an obs4 somersault.
+7. The current test course contains six circular gates. A serpentine profile is
+   expressed as runtime per-leg gate counts, for example `[3, 3]` for two legs of
+   three and `[3, 3, 3]` for the rules diagram. If the measured six-gate layout is
+   different, only this profile changes; no gate coordinate, shape, or height is
+   added to code.
 
 ## Architecture
 
@@ -77,11 +87,13 @@ obstacle was selected, completed, rejected, or lost.
 
 - Add an explicit task lifecycle: `search -> acquire -> align -> execute ->
   confirm -> retire` with task-specific execution plugins.
-- Store the active target ID, obstacle type, geometry, acquisition timestamp, task
-  subphase, and completed target IDs.
-- Select the next candidate by expected task type, passability, observation
+- Store the active logical course slot, target ID, spatial lock snapshot, obstacle
+  type, geometry, acquisition timestamp, task subphase, and completed targets.
+- Select the next spatial slot by configured topology, passability, observation
   stability, exclusion from completed obstacles, reachable turn angle, and
-  progress from the last completed task. Shape alone never determines order.
+  progress from the last completed task. Identify the maneuver type only after
+  spatial selection unless a venue profile explicitly publishes a task sequence.
+  Shape alone never determines order.
 - Confirm obs1/obs2 crossings from local-frame plane-side transition plus
   clearance/progress, rather than distance travelled along takeoff heading.
 - Confirm obs3 only after entry through one opening, a safe turnaround, and return
@@ -90,6 +102,37 @@ obstacle was selected, completed, rejected, or lost.
   around the correctly colored flag while respecting orbit radius and altitude.
 - Confirm obs4 only from the complete lower-entry/somersault/upper-crossing/lower-
   exit sequence; it requires a separately gated attitude/rate-control maneuver.
+
+### Qualification spatial-order contract (current increment)
+
+- Represent the known course topology with runtime `leg_gate_counts`; do not
+  compile in six gates, nine gates, three rows, or any obstacle coordinates. Each
+  configured leg reverses the expected horizontal travel direction to express a
+  serpentine course. The measured start position and heading anchor the first
+  leg; the last verified crossing anchors the next leg.
+- Infer a leg only from fresh, confirmed world-frame tracks that support a
+  geometrically consistent horizontal row. Use XY position, course progress,
+  straightness, spacing bounds, and transition reachability for ordering. Shape,
+  color, and Z height do not participate in spatial order. The selected track's
+  current Z remains available to later trajectory generation.
+- Enumerate complete current-leg hypotheses. Require one hypothesis to beat all
+  alternatives by a configurable score margin. Missing tracks, two equally
+  plausible rows, or an extra equally plausible same-row detection returns an
+  explicit `NeedMoreEvidence` or `Ambiguous` result with no target; it never falls
+  back to the legacy nearest-forward candidate.
+- A selected target is locked as logical `(leg, slot)` plus a world-frame spatial
+  snapshot, not only as a detector track ID. Track-ID loss or shape
+  reclassification may rebind the same slot only when exactly one fresh track is
+  geometrically compatible. Rebinding never counts a crossing or advances the
+  mission.
+- Do not activate a future leg until every slot in the active leg has an
+  independently verified plane crossing. A wrong, duplicate, or stale crossing
+  event is rejected; the expected index advances exactly once for the locked
+  slot.
+- This increment is a deterministic `racing_planning` core with unit tests. It
+  remains disconnected from the flight controller and cannot authorize takeoff;
+  ROS messages, controller consumption, and staged NUC integration are later
+  increments after the pure contract passes adversarial tests.
 
 ### Guidance: turns, task maneuvers, and bounded search
 
@@ -199,6 +242,16 @@ Publish and record:
   - Status: local regression, metric-bag inspection, and seeded five-gate
     synthetic completion pass. Historical NUC bag replay remains pending because
     the recorded NUC address was unreachable on 2026-08-21.
+- [ ] Task 6: Add a shape/height-independent serpentine spatial-order core.
+  - Acceptance: runtime profiles support the current six-gate course and the
+    future three-by-three course; randomized input order, shape labels, and Z
+    values do not change the selected spatial slots.
+  - Fail closed: incomplete rows, competing rows, plausible same-row false
+    positives, stale tracks, and non-unique ID rebinding produce no new target.
+  - Verify: pure `racing_planning` unit tests for leg inference, target locking,
+    verified crossing, direction reversal, completed exclusion, and adversarial
+    ambiguity. No flight-controller or ROS-topic integration belongs to Task 6.
+  - Files: planning header/source/tests, package CMake, and this specification.
 
 ## Commands
 
@@ -208,10 +261,12 @@ Development and tests run from the repository root in WSL:
 source /opt/ros/humble/setup.bash
 source /home/lenovo/uav/px4_msgs_ws/install/setup.bash
 colcon build --base-paths ros2_ws/src --packages-select \
-  racing_perception racing_px4_control racing_bringup --symlink-install
+  racing_planning racing_perception racing_px4_control racing_bringup \
+  --symlink-install
 pytest -q ros2_ws/src/racing_perception/test
 colcon test --base-paths ros2_ws/src --packages-select \
-  racing_px4_control racing_bringup --event-handlers console_direct+
+  racing_planning racing_px4_control racing_bringup \
+  --event-handlers console_direct+
 colcon test-result --verbose
 ```
 
@@ -234,17 +289,14 @@ value retains the legacy radial boundary. The task sequence may contain only
 the obs1/obs2 obstacles currently available in the classroom; complete-course
 acceptance still uses at least three randomized tasks in simulation.
 
-When obstacle order and position are unknown, leave `task_sequence` empty and
-set only the required `gate_count`. The qualification launch enables an in-place
-full-rotation search, so a next gate may be acquired anywhere around the current
-hold point without a stored obstacle bearing or distance. The legacy bounded
-left/right sweep remains the default outside this qualification launch. After a
-crossing, the controller stores that gate center in VIO-world coordinates and
-rejects later detections inside the qualification profile's configurable 0.8 m
-exclusion radius. This prevents a full turn from counting the back side of an
-already-completed gate as the next obstacle. A VIO position reset can shift this
-local coordinate frame, so reset metrics must still be inspected during staged
-flight acceptance.
+Until Task 6 is integrated, leaving `task_sequence` empty still exercises the
+legacy full-rotation/nearest-candidate behavior and is not sufficient evidence
+for a multi-row race flight. The Task 6 core instead consumes a runtime
+`leg_gate_counts` profile and fails closed when spatial order is not unique.
+After a crossing, completed-slot geometry remains excluded in VIO-world
+coordinates so a full turn cannot count the back side of an already-completed
+gate. A VIO position reset can shift this local coordinate frame, so reset
+metrics must still be inspected during staged flight acceptance.
 
 Qualification bags also record `completed_gate_count`, `relocalization_count`,
 `reset_counters`, `boundary_ok`, and `mission_elapsed_s` under the
@@ -260,6 +312,10 @@ that sample.
   tracking, target identities, and target-lock protocol.
 - `ros2_ws/src/racing_perception/test/`: pure geometry, association, exclusion,
   and selection tests.
+- `ros2_ws/src/racing_planning/`: ROS-independent track persistence, serpentine
+  spatial ordering, and trajectory primitives.
+- `ros2_ws/src/racing_planning/test/`: deterministic ordering, ambiguity,
+  locking, and progression tests.
 - `ros2_ws/src/racing_px4_control/`: target lifecycle, per-leg guidance, search,
   dynamic corridor, and flight safety logic.
 - `ros2_ws/src/racing_px4_control/test/`: deterministic mission-state tests.
@@ -285,7 +341,8 @@ inputs at module boundaries.
 ## Testing Strategy
 
 1. Unit tests first for spatial association, completed-gate exclusion, candidate
-   ranking, turn-angle bounds, plane crossing, yaw slew, and dynamic corridors.
+   ranking, configurable six/nine-gate topology, ambiguous-row fail-closed
+   behavior, turn-angle bounds, plane crossing, yaw slew, and dynamic corridors.
 2. Mission integration tests for ordered mixed tasks with lateral, vertical, and
    heading offsets; duplicate detections must not increment count.
 3. Recorded-bag replay tests using the successful one/two-gate bags before new
@@ -329,6 +386,10 @@ inputs at module boundaries.
 9. Final hardware acceptance is five consecutive full configured-course
    completions with full bags, no collision, no operator takeover, no severe VIO
    reset, designated-zone landing, and automatic terminal shutdown.
+10. The same spatial-order binary accepts a six-gate classroom profile and a
+    nine-gate competition profile. Randomized shape labels and heights leave the
+    logical order unchanged; incomplete or non-unique evidence leaves the target
+    unset.
 
 ## Open Questions Requiring Venue Confirmation
 
