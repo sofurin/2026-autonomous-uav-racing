@@ -65,7 +65,7 @@ NUC/flight integration.
 The planning boundary is:
 
 ```text
-gate evidence and ordered mission state
+certified passage/free-space evidence and ordered mission state
   -> maneuver/corridor constraints
   -> continuous MINCO candidate trajectory
   -> independent continuous collision, dynamics, freshness, and budget checks
@@ -79,25 +79,88 @@ The following rules are mandatory:
    and a yaw schedule on the same clock. A sampled waypoint list is diagnostic
    output only.
 2. The head state includes measured position, velocity, acceleration, yaw, yaw
-   rate, bounded state uncertainty, state timestamp, and estimator epoch. A
-   requested gate-plane speed is accepted only when the pre-gate trajectory can
-   reach it within the verified corridor.
-3. Next-leg geometry carries its own unique-evidence identity, revision, world
-   epoch, and validity interval. Both it and the free-space corridor name the
-   locked terminal-gate ID and terminal-gate revision from which they were
-   derived. A Boolean trust flag is insufficient.
-4. Every candidate is bound to its input revisions and has a latest start time.
-   Downstream code must compare those dependencies with authoritative current
-   frame, clock, and source-revision registries before each use; planner status
-   is never flight authorization.
-5. Until a continuation beyond the next-leg standoff has been verified, the
-   candidate terminates there at zero velocity and acceleration. It cannot coast
-   through the next gate on preview data.
-6. Collision and translational/yaw dynamics checks cover the same continuous
+   rate, bounded state uncertainty, state timestamp, estimator epoch, and the
+   physical vehicle-instance ID. The state, active vehicle registry, and
+   closed-loop motion certificate must identify the same vehicle. A requested
+   gate-plane speed is accepted only when the pre-gate trajectory can reach it
+   within the verified corridor.
+3. Every evidence stamp contains a source-instance ID as well as a revision, so
+   a producer restart cannot silently reuse an old identity. Next-leg and
+   free-space evidence name the locked terminal-passage ID, passage producer
+   instance, and passage revision from which they were derived. A Boolean trust
+   flag or source-local revision alone is insufficient.
+4. The current evidence validator performs planning-snapshot admission only. At
+   that instant it may require the vehicle sample to be the authoritative latest
+   sample. Nonzero planning time is expected to advance the estimator revision,
+   so candidate adoption never requires that initial revision to remain latest.
+   Adoption instead checks the latest sample's frame/clock, age and estimator
+   health, then proves its PVA/yaw uncertainty lies inside the candidate's
+   certified start-capture tube. Otherwise it replans or holds.
+5. Every candidate stores the complete per-source planning stamps and closed-loop
+   profile identity actually used by its proof. It has a candidate-specific
+   latest start computed from trajectory duration, braking/guard time, and the
+   last time each source is used. No minimum of raw source expirations is exposed
+   as an execution deadline; the short-lived initial vehicle stamp is provenance
+   only after the start-capture check.
+6. Candidate adoption atomically acquires and revalidates immutable execution
+   leases for the terminal passage, free-space corridor, motion-safety envelope and,
+   only for a directional proof, next-leg preview. A later source revision does
+   not by itself revoke an old snapshot that remains leased; expiry or explicit
+   revocation does. A producer unable to retain old snapshots must revoke their
+   leases on update. Frame/clock reset, estimator-health or tracking-tube failure
+   also revokes execution. The adoption layer is intentionally not implemented
+   by this admission contract; when introduced, its sealed proof must carry the
+   admitted geometry coverage and prove the complete execution and guard window
+   is contained in both that interval and every evidence lease. No public lease
+   aggregate is execution authority. Planner status is never flight authorization.
+7. The validator returns a non-forgeable admitted base product and, when valid,
+   one indivisible directional product containing that same check's base,
+   preview, and compound bindings. Candidate generators never consume
+   producer-populated evidence directly or combine base and preview products
+   from separate checks. A preview-free fallback is generated from a type that
+   cannot access the preview and ends at a certified post-terminal-passage
+   stop/hold witness with zero
+   velocity and acceleration. Only a directional proof may use and terminate at
+   a next-leg standoff. Changing or corrupting an unused preview must not change
+   the base stop trajectory.
+8. The first shape-independent passage proof product is
+   `CertifiedPlanarPassageEvidence`, composed of a fixed-size, center-relative,
+   right-handed `GuaranteedInnerPrismV1` and a `RobustPlanarSeparator`. The
+   producer guarantees the prism is an inner subset of the real opening across
+   all admitted perception uncertainty. Round gates use an inscribed prism,
+   rectangular gates use an eroded prism, and a static irregular planar opening
+   may use the same interface if its adapter can conservatively produce one.
+   Raw radius, width, contour, and shape-class fields never enter the trajectory
+   core. An opening that cannot supply this proof fails closed; non-passage or
+   curved/high-dynamic tasks remain separate task plugins that still output the
+   same canonical time-indexed motion. Ordinary obstacles remain represented by
+   verified free-space corridors. The
+   admission layer also enforces configured arena-coordinate and minimum passage
+   scales and rejects any prism whose eight vertices are non-finite or collapse
+   in the execution scalar type. Vehicle, separator, and preview coordinate
+   uncertainty balls must also remain inside that numerical domain. Vehicle yaw
+   and next-leg approach headings are admitted only in canonical `[-pi, pi]`
+   form, and vehicle yaw uncertainty is capped at `pi`. Passage geometry carries
+   no independent yaw claim: later yaw policy derives from the robust separator
+   and next-leg policy. A next-leg heading cone reaching
+   `pi/2` is not directionally unique and degrades to the preview-free fallback.
+   The airframe, closed-loop position-tracking, and corridor-boundary uncertainty
+   radii are outward-summed at admission and must remain inside the configured
+   numerical length domain before any later corridor erosion.
+9. Evidence validity is only an admissibility interval, not proof that geometry
+   is unchanged. Passage, corridor, and preview evidence therefore carry an
+   explicit half-open geometry coverage interval on the same monotonic-clock
+   epoch. V1 accepts only a fixed-world region guaranteed valid at every instant
+   of that interval, and requires it to cover the entire evidence interval. A
+   moving-scene producer may publish a conservative fixed-world intersection,
+   but V1 cannot exploit obstacle motion. Doing so later requires a separate
+   time-indexed passage/corridor proof evaluated against absolute trajectory
+   time; a faster update rate or fresh timestamp is not a substitute.
+10. Collision and translational/yaw dynamics checks cover the same continuous
    motion object. Sampling alone is not a proof; the validator must use
    conservative subdivision or outward-rounded bounds and a conservative
    guaranteed braking deceleration.
-7. Optimization failure, stale evidence, insufficient pre-gate reachability, or
+11. Optimization failure, stale evidence, insufficient pre-gate reachability, or
    exhausted time/work budget returns a bounded stop/hold requirement, not an
    unchecked directional trajectory.
 

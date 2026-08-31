@@ -199,12 +199,17 @@ lost.
   polynomial trajectory. Prove the whole continuous polynomial remains within
   its assigned convex corridors and derivative limits; endpoint-only or sampled-
   polyline checks are not sufficient.
-- Require a matching world-frame epoch and explicit validity interval for dynamic
-  free-space data. Bind every returned plan to the snapshot revision, epoch, and
-  `valid_until` value so a changed or expired map revokes downstream execution.
-  A stale/mismatched boundary may still support no motion; it cannot authorize a
-  turn. A static venue profile must be explicitly marked by a mission-scoped
-  validity interval rather than inferred from sensor silence.
+- Require a matching world-frame epoch plus separate evidence-admissibility and
+  geometry-coverage intervals for free-space data. V1 admits only a fixed-world
+  safe region guaranteed at every instant of its half-open coverage interval;
+  that interval must cover the evidence interval. Bind every returned plan to
+  both intervals, the snapshot revision, and epoch. Advancing the source's latest
+  revision does not revoke an
+  older immutable snapshot while its execution lease remains active; expiry or
+  explicit revocation does. A source that cannot retain old snapshots must
+  revoke them on update. A stale/mismatched boundary may still support no motion;
+  it cannot authorize a turn. A static venue profile must be explicitly marked
+  by a mission-scoped validity interval rather than inferred from sensor silence.
 - Include the measured pre-gate position, velocity, acceleration, estimator
   epoch, yaw/yaw rate, bounded state uncertainty, and timestamp. A reduced
   gate-plane speed is usable only when the same continuous candidate proves it
@@ -301,31 +306,103 @@ Publish and record:
     ambiguity. No flight-controller or ROS-topic integration belongs to Task 6.
   - Files: planning header/source/tests, package CMake, and this specification.
 - [ ] Task 7: Add an adaptive terminal-row turnaround core.
-  - Acceptance: given measured PVA state, a terminal gate, an optional uniquely
+  - Acceptance: given measured PVA state, a certified terminal passage, an optional uniquely
     validated next-leg approach, and fresh verified convex corridors, return one
     canonical continuous polynomial candidate for a flowing turn, reduced-speed
     compact turn, stop-yaw-translate turn, or bounded safe stop. Return its
     crossing state, duration, polynomial coefficients, time-aligned yaw schedule,
     maneuver phases, certified derivative/clearance bounds, and latest start time.
+    The producer-facing `CertifiedPlanarPassageEvidence` is split into a
+    `GuaranteedInnerPrismV1` and `RobustPlanarSeparator`; the trajectory core
+    consumes only the validator-created admitted proof product, never unchecked
+    producer evidence or raw shape metadata. Formally, with the actual
+    binary vectors `(n, u, v)`, the guaranteed opening is
+    `P = {c + d n + s u + t v}` over six finite bounds that strictly contain
+    zero. The producer guarantees `P` is an inner subset of the real opening for
+    every passage pose/opening admitted by that evidence revision; vehicle and
+    tracking tubes are eroded later by the trajectory certifier. A bounded true
+    center set and outward-normal cone define the robust separating planes and
+    preserve outbound sign. A horizontal heading and center alone are
+    insufficient to prove a physical crossing. Round gates provide an inscribed
+    prism, rectangular gates an eroded prism, and any static irregular planar
+    opening may use the same contract when its adapter can conservatively produce
+    a sufficient prism. Radius, width, contour and shape class never enter the
+    trajectory core. Unsupported non-planar/non-convex passages fail closed or
+    use a separate task plugin; non-passage obstacles remain verified free-space
+    corridors. Passage yaw is derived later from the robust separator and
+    mission policy rather than accepted as a second potentially contradictory
+    geometry claim.
   - Authority separation: a next-leg preview carries its own unique-evidence ID,
-    revision, world epoch, and validity interval and never grants gate-crossing
-    authority. Both the preview and free-space evidence identify the locked
-    terminal-gate ID and terminal revision that produced them. The candidate
-    records every source revision/epoch/expiration and remains non-authoritative
-    until downstream compares them with authoritative current frame, clock, and
-    source-revision registries immediately before sampling.
-  - Adaptation: decreasing post-gate clearance first reduces crossing speed and
-    turn depth, then changes maneuver type. It produces no directional turn when
-    the next leg is unavailable and no motion plan when the minimum post-plane
-    swept envelope is unsafe.
+    source-instance ID, revision, world epoch, and validity interval and never
+    grants gate-crossing authority. Both preview and free-space evidence identify
+    the locked terminal-passage ID, producer instance, and revision that produced
+    them. Planning-snapshot admission checks exact current identities, including
+    the then-latest vehicle state. Candidate adoption is separate: it atomically
+    acquires passage/free-space/motion-envelope and optional preview leases, checks a
+    candidate-specific latest start, and proves the latest vehicle PVA/yaw state
+    and uncertainty lies inside the certified start-capture tube. It never
+    requires the original high-rate vehicle revision to remain latest. Execution
+    revokes on frame/clock reset, estimator or tracking failure, lease expiry, or
+    explicit revocation—not merely because a source publishes a newer revision.
+    A preview-free base stop receives the validator's non-forgeable admitted base
+    product and records no preview provenance or lease. A directional generator
+    receives one indivisible admitted product containing the same validation
+    call's base, preview and compound bindings; it cannot mix products from two
+    checks.
+  - Temporal geometry authority: an evidence stamp says only when a snapshot may
+    be admitted. Passage, corridor and preview geometry additionally carry an
+    explicit half-open coverage interval and the
+    `FixedWorldForEntireIntervalV1` model. The fixed-world region must be safe at
+    every instant in that interval and must cover the complete evidence interval.
+    The execution/adoption authority type is deliberately absent in this
+    increment. Candidate adoption later introduces a separately sealed product
+    and proves its absolute execution plus tracking/braking
+    guard window lies within both the geometry coverage and immutable lease. A
+    moving-scene producer may publish a conservative fixed-world intersection;
+    exploiting obstacle motion requires a future time-indexed corridor/passage
+    certifier. Fresh timestamps or faster publication alone grant no authority.
+  - Physical applicability: the tracking and braking envelope is tied to the
+    active vehicle, closed-loop configuration, operating mode, producer instance
+    and revision; the initial state evidence identifies that same physical
+    vehicle. It declares a finite certified duration and speed,
+    acceleration, jerk, yaw-rate and yaw-acceleration domain. The planning start
+    state and every final candidate must lie inside that domain, and the motion
+    envelope remains an active execution lease. Its producer revokes the lease
+    if health or admitted disturbance conditions cease to hold. An independent
+    trust-store cap limits optimistic braking deceleration. Arena-coordinate and
+    minimum passage-scale limits, plus finite/full-dimensional rounded-prism
+    checks, reject
+    geometry that cannot be represented by the execution scalar type. Vehicle,
+    robust-separator and preview uncertainty balls stay within the same numeric
+    domain, and all state plus estimator plus closed-loop tracking bounds are
+    combined with outward arithmetic before comparison to the certified domain.
+    Nominal vehicle and preview angles are canonical in `[-pi, pi]`; vehicle yaw
+    uncertainty is at most `pi`, and a preview heading cone reaching `pi/2`
+    degrades to the preview-free stop branch. The airframe radius, maximum
+    position-tracking error and corridor-boundary uncertainty are outward-summed
+    and must remain inside the configured numerical length domain before the
+    continuous corridor certifier performs erosion.
+  - Adaptation: a fixed-budget policy enumerates lower crossing speeds, shorter
+    turn depths, and more conservative maneuver types as post-gate clearance
+    decreases, independently certifying every witness. It does not assume that
+    lower speed or longer duration makes a fixed-end-state polynomial feasible.
+    It produces no directional turn when the next leg is unavailable and no
+    motion plan when the minimum post-plane swept envelope is unsafe.
   - Fail closed: stale/mismatched state or evidence, non-finite dynamics,
-    unreachable gate-plane state, invalid/non-convex corridors, continuous-curve
+    no certified gate-plane witness within budget, invalid/non-convex corridors,
+    continuous-curve
     containment or derivative failure, insufficient remaining snapshot lifetime,
     and exhausted total work/deadline budgets produce no turn candidate.
   - Verify: pure `racing_planning` tests for PVA continuity, pre-gate reachability,
     wide/close/infeasible corridors, preview evidence expiry, certified polynomial
-    containment, terminal zero-state fallback, translational and yaw-rate limits,
-    cross-maneuver speed monotonicity, numeric fuzzing, and fixed work budgets.
+    containment, robust passage-prism topology for round, rectangular and one
+    static-irregular adapter, full-interval geometry coverage and clock-epoch
+    mismatch rejection,
+    terminal zero-state fallback and preview-independence,
+    translational and yaw-rate limits, a controller-guaranteed tracking/error
+    tube, guaranteed braking authority, conservative braking-cap monotonicity
+    with usable depth, non-monotonic speed/duration witnesses, numeric fuzzing,
+    and fixed work budgets.
     Candidate-search exhaustion must remain distinct from proven infeasibility.
     Then replay retained bags and run shadow/SITL validation. No ROS/controller
     connection or armed flight belongs to Task 7.
