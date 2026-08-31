@@ -1,5 +1,6 @@
 #include "racing_perception_cpp/depth_geometry.hpp"
 #include "racing_perception_cpp/gate_contract.hpp"
+#include "racing_perception_cpp/gate_detection_batch.hpp"
 #include "racing_perception_cpp/obs_detector.hpp"
 #include "racing_perception_cpp/obs_guidance.hpp"
 #include "racing_perception_cpp/obs_tracker.hpp"
@@ -8,6 +9,7 @@
 
 #include <geometry_msgs/msg/pose_stamped.hpp>
 #include <geometry_msgs/msg/vector3_stamped.hpp>
+#include <racing_interfaces/msg/gate_detection_array.hpp>
 #include <rclcpp/rclcpp.hpp>
 #include <sensor_msgs/msg/camera_info.hpp>
 #include <sensor_msgs/msg/image.hpp>
@@ -70,6 +72,8 @@ public:
         "target_epoch_topic", "/offboard_mission/target_epoch");
     mission_state_topic_ = declare_parameter<std::string>(
         "mission_state_topic", "/offboard_mission/state");
+    detection_array_topic_ = declare_parameter<std::string>(
+        "detection_array_topic", "perception/gates/detections");
 
     const double rate_hz =
         declare_parameter<double>("processing_rate_hz", 30.0);
@@ -102,6 +106,18 @@ public:
         declare_parameter<double>("expected_circle_opening_diameter_m", 1.0);
     expected_center_height_m_ =
         declare_parameter<double>("expected_center_height_m", 1.5);
+    const auto max_detection_batch_size =
+        declare_parameter<int64_t>("max_detection_batch_size", 16);
+    if (max_detection_batch_size < 1 || max_detection_batch_size > 32)
+      throw std::invalid_argument(
+          "max_detection_batch_size must be between 1 and 32");
+    detection_batch_cfg_ = {
+        expected_opening_w_, expected_opening_h_,
+        0.5 * expected_circle_opening_diameter_m_,
+        static_cast<size_t>(max_detection_batch_size),
+        declare_parameter<double>(
+            "min_valid_depth_fraction_for_negative_observation", 0.05)};
+    validate_gate_detection_batch_config(detection_batch_cfg_);
     detector_cfg_.expected_opening_width_m = expected_opening_w_;
     detector_cfg_.expected_opening_height_m = expected_opening_h_;
     detector_cfg_.max_aspect_ratio_log_error =
@@ -227,6 +243,10 @@ public:
     centered_pub_ = create_publisher<std_msgs::msg::Bool>(centered_topic_, 10);
     guidance_valid_pub_ =
         create_publisher<std_msgs::msg::Bool>(guidance_valid_topic_, 10);
+    detection_array_pub_ =
+        create_publisher<racing_interfaces::msg::GateDetectionArray>(
+            detection_array_topic_,
+            rclcpp::QoS(rclcpp::KeepLast(1)).reliable());
     // --- Subscriptions -------------------------------------------------
     // realsense2_camera publishes depth/infra images with RELIABLE QoS.
     // A best-effort subscription (SensorDataQoS) downgrades the ~814 KB depth
@@ -258,9 +278,9 @@ public:
     RCLCPP_INFO(
         get_logger(),
         "C++ multi-shape depth detector ready; nominal opening %.2f x %.2f m; "
-        "safe center window +/-%.2f x +/-%.2f m",
+        "safe center window +/-%.2f x +/-%.2f m; candidate batch %s",
         expected_opening_w_, expected_opening_h_, passage_.safe_half_width_m(),
-        passage_.safe_half_height_m());
+        passage_.safe_half_height_m(), detection_array_topic_.c_str());
   }
 
 private:
@@ -300,6 +320,7 @@ private:
   }
 
   void depth_callback(const sensor_msgs::msg::Image::SharedPtr msg) {
+    const uint32_t source_frame_index = ++source_frame_index_;
     if (!intrinsics_)
       return;
 
@@ -313,6 +334,7 @@ private:
         msg->header.stamp.sec + msg->header.stamp.nanosec * 1e-9;
     const auto processing_started = std::chrono::steady_clock::now();
     DetectorTiming frame_timing;
+    DetectionPassMetadata pass_metadata;
 
     try {
       if (msg->encoding != "16UC1" && msg->encoding != "mono16")
@@ -326,8 +348,9 @@ private:
       DetectorConfig proc_cfg = detector_cfg_;
 
       const bool target_locked = target_lock_.locked();
+      const auto locked_kind = target_lock_.locked_kind();
       const bool square_locked =
-          target_lock_.locked_kind() == ObstacleKind::SquareFrame;
+          locked_kind == ObstacleKind::SquareFrame;
       if (target_locked && square_locked) {
         auto [cropped, cropped_ci] =
             crop_depth_roi(depth_image_, *intrinsics_, locked_roi_[0],
@@ -341,8 +364,13 @@ private:
       const bool run_lookahead =
           processed_frames_ % static_cast<size_t>(lookahead_detection_divisor_) ==
           0;
+      const auto pass_plan = detection_pass_plan(
+          target_locked, target_locked ? locked_kind : std::nullopt,
+          enable_circle_detection_, run_lookahead);
       if (!target_locked) {
-        detections_ = enable_circle_detection_
+        detections_ = (pass_plan.evaluated_shape_mask &
+                       racing_interfaces::msg::GateDetectionArray::
+                           EVALUATED_CIRCLE)
                           ? detect_obstacles(
                                 depth_image_, *intrinsics_, detector_cfg_,
                                 {ObstacleKind::SquareFrame,
@@ -353,9 +381,7 @@ private:
                                              {ObstacleKind::SquareFrame},
                                              &frame_timing);
       } else if (square_locked) {
-        detections_ = use_shared_full_frame_lookahead(
-                          target_locked, target_lock_.locked_kind(),
-                          enable_circle_detection_, run_lookahead)
+        detections_ = pass_plan.use_full_frame
                           ? detect_obstacles(
                                 depth_image_, *intrinsics_, detector_cfg_,
                                 {ObstacleKind::SquareFrame,
@@ -366,7 +392,9 @@ private:
                                              {ObstacleKind::SquareFrame},
                                              &frame_timing);
       } else if (enable_circle_detection_) {
-        detections_ = run_lookahead
+        detections_ =
+            (pass_plan.evaluated_shape_mask &
+             racing_interfaces::msg::GateDetectionArray::EVALUATED_RECTANGLE)
                           ? detect_obstacles(
                                 depth_image_, *intrinsics_, detector_cfg_,
                                 {ObstacleKind::SquareFrame,
@@ -376,6 +404,32 @@ private:
                                              detector_cfg_,
                                              {ObstacleKind::CircularRing},
                                              &frame_timing);
+      }
+
+      pass_metadata.source_frame_index = source_frame_index;
+      pass_metadata.source_image_width = msg->width;
+      pass_metadata.source_image_height = msg->height;
+      pass_metadata.is_full_frame = pass_plan.use_full_frame;
+      pass_metadata.evaluated_shape_mask = pass_plan.evaluated_shape_mask;
+      if (pass_plan.use_full_frame) {
+        pass_metadata.roi.x_offset = 0;
+        pass_metadata.roi.y_offset = 0;
+        pass_metadata.roi.width = msg->width;
+        pass_metadata.roi.height = msg->height;
+        pass_metadata.valid_depth_fraction = sampled_valid_depth_fraction(
+            frame_timing.point_count, static_cast<size_t>(depth_image_.rows()),
+            static_cast<size_t>(depth_image_.cols()),
+            detector_cfg_.pixel_stride);
+      } else {
+        pass_metadata.roi.x_offset = static_cast<uint32_t>(
+            std::floor(static_cast<double>(msg->width) * locked_roi_[0]));
+        pass_metadata.roi.y_offset = static_cast<uint32_t>(
+            std::floor(static_cast<double>(msg->height) * locked_roi_[2]));
+        pass_metadata.roi.width = static_cast<uint32_t>(proc_depth.cols());
+        pass_metadata.roi.height = static_cast<uint32_t>(proc_depth.rows());
+        pass_metadata.valid_depth_fraction = sampled_valid_depth_fraction(
+            frame_timing.point_count, static_cast<size_t>(proc_depth.rows()),
+            static_cast<size_t>(proc_depth.cols()), proc_cfg.pixel_stride);
       }
       obstacles_ = detections_;
       obstacles_.erase(std::remove_if(obstacles_.begin(), obstacles_.end(),
@@ -451,6 +505,25 @@ private:
     }
 
     publish_obs_measurement(msg->header, stamp_s);
+    publish_detection_array(msg->header, pass_metadata);
+  }
+
+  void publish_detection_array(const std_msgs::msg::Header &header,
+                               const DetectionPassMetadata &metadata) {
+    try {
+      auto batch_header = header;
+      if (batch_header.frame_id.empty())
+        batch_header.frame_id = frame_id_;
+      detection_array_pub_->publish(make_gate_detection_array(
+          batch_header, metadata, detections_, detection_batch_cfg_));
+    } catch (const std::exception &error) {
+      ++batch_publication_errors_;
+      if (batch_publication_errors_ <= 5 ||
+          batch_publication_errors_ % 50 == 0) {
+        RCLCPP_ERROR(get_logger(), "Candidate batch publication error #%d: %s",
+                     batch_publication_errors_, error.what());
+      }
+    }
   }
 
   Eigen::Matrix<uint16_t, Eigen::Dynamic, Eigen::Dynamic>
@@ -662,6 +735,7 @@ private:
       valid_topic_, guidance_error_topic_, safe_half_topic_,
       geometry_passable_topic_, centered_topic_, guidance_valid_topic_;
   std::string expected_shape_topic_, target_epoch_topic_, mission_state_topic_;
+  std::string detection_array_topic_;
   bool enable_circle_detection_ = false;
   int64_t period_ns_ = 0;
   double expected_opening_w_ = 1.2, expected_opening_h_ = 0.7;
@@ -678,6 +752,7 @@ private:
 
   DetectorConfig detector_cfg_;
   DetectorConfig locked_cfg_;
+  GateDetectionBatchConfig detection_batch_cfg_;
   PassageEnvelope passage_;
   ObsCenterTracker tracker_;
   ObsTargetLock target_lock_;
@@ -690,6 +765,8 @@ private:
   std::string frame_id_;
   std::optional<int64_t> last_processed_ns_;
   int errors_ = 0;
+  int batch_publication_errors_ = 0;
+  uint32_t source_frame_index_ = 0;
   size_t processed_frames_ = 0;
   size_t detected_frames_ = 0;
   double processing_total_s_ = 0.0;
@@ -721,6 +798,8 @@ private:
   rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr geometry_passable_pub_;
   rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr centered_pub_;
   rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr guidance_valid_pub_;
+  rclcpp::Publisher<racing_interfaces::msg::GateDetectionArray>::SharedPtr
+      detection_array_pub_;
 };
 
 } // namespace racing_perception_cpp

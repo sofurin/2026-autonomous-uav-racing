@@ -258,6 +258,8 @@ inline racing_interfaces::msg::GateDetectionArray make_gate_detection_array(
     const GateDetectionBatchConfig &config) {
   validate_gate_detection_batch_config(config);
   validate_detection_pass_metadata(metadata);
+  if (header.frame_id.empty())
+    throw std::invalid_argument("gate detection frame_id must not be empty");
 
   racing_interfaces::msg::GateDetectionArray batch;
   batch.header = header;

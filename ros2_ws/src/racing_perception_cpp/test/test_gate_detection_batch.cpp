@@ -40,6 +40,13 @@ DetectionPassMetadata full_frame_metadata() {
   return metadata;
 }
 
+std_msgs::msg::Header test_header() {
+  std_msgs::msg::Header header;
+  header.frame_id = "camera_depth_optical_frame";
+  header.stamp.sec = 10;
+  return header;
+}
+
 Obstacle rectangle_obstacle() {
   Obstacle obstacle;
   obstacle.kind = ObstacleKind::SquareFrame;
@@ -118,7 +125,7 @@ TEST(GateDetectionBatch, CircleUsesShapeSpecificRadiusAndFallbackConfidence) {
 TEST(GateDetectionBatch, InvalidCandidateIsDroppedAndMakesBatchDegraded) {
   auto invalid = rectangle_obstacle();
   invalid.center.x() = std::numeric_limits<double>::quiet_NaN();
-  const std_msgs::msg::Header header;
+  const auto header = test_header();
   const auto batch = make_gate_detection_array(
       header, full_frame_metadata(), {invalid}, test_config());
 
@@ -135,7 +142,7 @@ TEST(GateDetectionBatch, BatchCapIsExplicitAndDoesNotCreateSelectionSemantics) {
   config.max_detections = 1;
   auto second = rectangle_obstacle();
   second.center.z() = 1.0;
-  const std_msgs::msg::Header header;
+  const auto header = test_header();
   const auto batch = make_gate_detection_array(
       header, full_frame_metadata(), {rectangle_obstacle(), second}, config);
 
@@ -155,7 +162,7 @@ TEST(GateDetectionBatch, EmptyLowCoverageRoiIsNotNegativeEvidence) {
   metadata.valid_depth_fraction = 0.01;
   metadata.evaluated_shape_mask =
       racing_interfaces::msg::GateDetectionArray::EVALUATED_RECTANGLE;
-  const std_msgs::msg::Header header;
+  const auto header = test_header();
   const auto batch =
       make_gate_detection_array(header, metadata, {}, test_config());
 
@@ -171,6 +178,13 @@ TEST(GateDetectionBatch, EmptyLowCoverageRoiIsNotNegativeEvidence) {
 
 TEST(GateDetectionBatch, ValidDepthFractionUsesDetectorSampleGrid) {
   EXPECT_DOUBLE_EQ(sampled_valid_depth_fraction(3, 3, 5, 2), 0.5);
+}
+
+TEST(GateDetectionBatch, RejectsMissingGeometryFrame) {
+  EXPECT_THROW(
+      make_gate_detection_array(std_msgs::msg::Header{}, full_frame_metadata(),
+                                {}, test_config()),
+      std::invalid_argument);
 }
 
 TEST(GateDetectionBatch, DetectionPassPlanDescribesEveryExistingMode) {

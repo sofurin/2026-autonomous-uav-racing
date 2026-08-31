@@ -64,6 +64,7 @@ def _start_bag(context):
         "/perception/square_gate/guidance_error",
         "/perception/square_gate/guidance_valid",
         "/perception/square_gate/centered",
+        "/perception/gates/detections",
         "/offboard_mission/state",
         "/offboard_mission/expected_gate_shape",
         "/offboard_mission/target_epoch",

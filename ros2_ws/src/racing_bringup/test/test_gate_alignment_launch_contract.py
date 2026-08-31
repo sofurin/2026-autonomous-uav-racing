@@ -694,6 +694,10 @@ class GateAlignmentLaunchContractTest(unittest.TestCase):
         self.assertIn('strftime("%Y-%m-%d")', source)
         self.assertIn("output_dir / date_directory / bag_name", source)
 
+    def test_gate_alignment_records_all_gate_candidates(self) -> None:
+        source = (LAUNCH_DIR / "gate_alignment.launch.py").read_text(encoding="utf-8")
+        self.assertIn('"/perception/gates/detections"', source)
+
     def test_gate_alignment_stops_bag_after_terminal_mission_state(self) -> None:
         source = (LAUNCH_DIR / "gate_alignment.launch.py").read_text(encoding="utf-8")
 
