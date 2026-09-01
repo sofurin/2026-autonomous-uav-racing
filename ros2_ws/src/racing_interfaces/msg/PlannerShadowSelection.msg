@@ -15,8 +15,9 @@ bool shadow_only
 
 # Header of the world-aligned input snapshot evaluated by the selector. stamp
 # is the numeric event time passed to the tracker/selector, scoped by the clock
-# epoch below; frame_id names its fixed world frame. A zero stamp is valid at a
-# clock epoch's origin and MUST NOT by itself be treated as invalid input.
+# epoch below; frame_id names its fixed world frame. A zero stamp is invalid:
+# this boundary reserves it for an unassigned event and requires an exact,
+# nonzero sec/nsec identity token.
 std_msgs/Header header
 
 # Snapshot provenance copied without relabeling. A valid snapshot requires all

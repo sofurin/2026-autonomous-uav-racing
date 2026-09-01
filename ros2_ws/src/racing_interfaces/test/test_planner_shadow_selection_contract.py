@@ -129,7 +129,7 @@ def test_shadow_message_has_exact_bounded_non_authority_shape():
     assert "different publication cadence" in text.lower()
     assert "exactly when status_target_ready" in text.lower()
     assert "reason_target_resolved" in text.lower()
-    assert "zero stamp is valid" in text.lower()
+    assert "zero stamp is invalid" in text.lower()
     assert "uint32_max means a saturated lower bound" in text.lower()
     assert "not evaluated" in text.lower()
     assert "capped at 2" in text.lower()
