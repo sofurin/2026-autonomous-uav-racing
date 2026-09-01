@@ -263,6 +263,41 @@ target_link_libraries(
     minimum_jerk_candidate
 )
 
+add_library(
+  rolling_minco_shadow_request
+  src/rolling_minco_shadow_request.cpp
+)
+target_compile_features(rolling_minco_shadow_request PUBLIC cxx_std_17)
+if(MSVC)
+  target_compile_options(
+    rolling_minco_shadow_request
+    PRIVATE
+      /fp:strict
+      /we4062
+  )
+elseif(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+  target_compile_options(
+    rolling_minco_shadow_request
+    PRIVATE
+      -fno-fast-math
+      -ffp-contract=off
+      -Wswitch-enum
+      -Werror=switch-enum
+  )
+endif()
+target_include_directories(
+  rolling_minco_shadow_request
+  PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<INSTALL_INTERFACE:include>
+)
+target_link_libraries(
+  rolling_minco_shadow_request
+  PUBLIC
+    global_spline_minimum_jerk_candidate
+    serpentine_gate_selector
+)
+
 install(DIRECTORY include/ DESTINATION include)
 install(
   FILES third_party/gcopter_minco_e0444f6/LICENSE
@@ -283,6 +318,7 @@ install(
     terminal_stop_candidate
     minimum_jerk_candidate
     global_spline_minimum_jerk_candidate
+    rolling_minco_shadow_request
   EXPORT export_${PROJECT_NAME}
   ARCHIVE DESTINATION lib
   LIBRARY DESTINATION lib
@@ -294,6 +330,7 @@ ament_export_include_directories(include)
 # Legacy aggregate consumers receive static archives in consumer-first order.
 # Exported CMake targets additionally retain their transitive link interfaces.
 ament_export_libraries(
+  rolling_minco_shadow_request
   global_spline_minimum_jerk_candidate
   minimum_jerk_candidate
   canonical_content_id
@@ -375,6 +412,15 @@ if(BUILD_TESTING)
   target_link_libraries(
     test_global_spline_minimum_jerk_candidate
     global_spline_minimum_jerk_candidate
+  )
+
+  ament_add_gtest(
+    test_rolling_minco_shadow_request
+    test/test_rolling_minco_shadow_request.cpp
+  )
+  target_link_libraries(
+    test_rolling_minco_shadow_request
+    rolling_minco_shadow_request
   )
 
   ament_add_gtest(test_gate_track_manager test/test_gate_track_manager.cpp)
