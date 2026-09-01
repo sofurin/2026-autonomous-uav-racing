@@ -1,6 +1,6 @@
 # ADR-009: Robust gate-track geometry authority
 
-- Status: Accepted
+- Status: Accepted; partially superseded by ADR-015
 - Date: 2026-09-01
 
 ## Context

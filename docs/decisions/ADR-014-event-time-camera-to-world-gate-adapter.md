@@ -1,6 +1,6 @@
 # ADR-014: Event-time camera-to-world gate observation boundary
 
-- Status: Accepted
+- Status: Accepted; partially superseded by ADR-015
 - Date: 2026-09-01
 
 ## Context

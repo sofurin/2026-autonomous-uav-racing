@@ -113,11 +113,12 @@ lost.
 ### Qualification spatial-order contract (current increment)
 
 - Represent the known course topology with runtime `leg_gate_counts` and a
-  left/right `sweep_lateral_sign`; do not compile in six gates, nine gates, three
-  rows, or any obstacle coordinates. Each configured leg reverses the expected
-  horizontal travel direction while every row progresses on the configured
-  global sweep side. The measured start position and heading anchor the first
-  leg; the last verified crossing anchors the next leg.
+  `sweep_lateral_sign`; do not compile in six gates, nine gates, three rows, or
+  any obstacle coordinates. `-1`/`+1` fixes the global row side, while `0`
+  requires the first uniquely robust noninitial row to infer and seal it. Each
+  configured leg reverses the expected horizontal travel direction. The
+  measured start position and heading anchor the first leg; the last verified
+  crossing anchors the next leg.
 - Infer a leg only from fresh, confirmed world-frame tracks that support a
   geometrically consistent horizontal row. Use XY position, course progress,
   straightness, spacing bounds, and transition reachability for ordering. Shape,
@@ -132,6 +133,12 @@ lost.
   without a target. It never falls back to the legacy nearest-forward candidate.
   Candidate count and hypothesis enumeration have hard resource caps, and
   configured first/adjacent-leg corridor ranges must not overlap.
+- An explicitly enabled shadow mode may expose the longest uniquely ordered
+  observed prefix before the full current leg is visible. New same-row evidence
+  may extend or transactionally rebase that prefix before its first crossing.
+  The selector must recheck even an already full prefix when a new same-row
+  candidate appears. An incomplete leg cannot accept a crossing, and after any
+  crossing the established slot order is immutable.
 - A selected target is locked as logical `(leg, slot)` plus a world-frame spatial
   snapshot, not only as a detector track ID. Track-ID loss or shape
   reclassification may rebind the same slot only when exactly one fresh track is
@@ -152,10 +159,11 @@ lost.
   source ID inside the selector, so an A-to-B-to-A namespace bounce cannot reopen
   an old snapshot. Crossing proofs still require the later sealed intent and
   generation binding before this core may be connected to flight execution.
-- This increment is a deterministic `racing_planning` core with unit tests. It
-  remains disconnected from the flight controller and cannot authorize takeoff;
-  ROS messages, controller consumption, and staged NUC integration are later
-  increments after the pure contract passes adversarial tests.
+- This increment is a deterministic `racing_planning` core with unit tests and a
+  read-only ROS shadow adapter. It remains disconnected from the flight
+  controller and cannot authorize takeoff or motion; controller consumption and
+  staged authority integration remain later increments after bag and hardware
+  acceptance.
 
 ### Guidance: turns, task maneuvers, and bounded search
 
