@@ -1,5 +1,6 @@
 #include "racing_planning_ros/planner_shadow_selection_adapter.hpp"
 #include "racing_planning_ros/ros_event_time_token.hpp"
+#include "planner_shadow_selection_adapter_test_seam.hpp"
 
 #include <gtest/gtest.h>
 
@@ -86,7 +87,7 @@ PlannerShadowSelectionConversionResult try_make_planner_shadow_selection(
   const racing_planning::GateTrackSnapshot & snapshot,
   const SerpentineSelection & selection)
 {
-  return racing_planning_ros::try_make_planner_shadow_selection(
+  return racing_planning_ros::detail::try_make_planner_shadow_selection(
     "global", header, ros_event_time_token(header.stamp), snapshot, selection);
 }
 
@@ -384,7 +385,7 @@ TEST(PlannerShadowSelectionAdapter, RejectsWorldFrameRelabeling)
   auto camera_header = world_header();
   camera_header.frame_id = "camera_depth_optical_frame";
 
-  const auto result = racing_planning_ros::try_make_planner_shadow_selection(
+  const auto result = racing_planning_ros::detail::try_make_planner_shadow_selection(
     "global", camera_header, ros_event_time_token(camera_header.stamp),
     snapshot, selection);
 
@@ -469,7 +470,7 @@ TEST(PlannerShadowSelectionAdapter, RejectsOneNanosecondMismatchAtUnixEpochScale
   selection.status = SerpentineSelectionStatus::NeedMoreEvidence;
   selection.reason = SerpentineSelectionReason::CandidateTracksInsufficient;
 
-  const auto result = racing_planning_ros::try_make_planner_shadow_selection(
+  const auto result = racing_planning_ros::detail::try_make_planner_shadow_selection(
     "global", mismatched, ros_event_time_token(exact_header.stamp),
     snapshot, selection);
 
@@ -521,14 +522,14 @@ TEST(PlannerShadowSelectionAdapter, InvalidSnapshotStillRequiresExactEventToken)
   selection.status = SerpentineSelectionStatus::InvalidInput;
   selection.reason = SerpentineSelectionReason::InvalidSnapshot;
 
-  auto result = racing_planning_ros::try_make_planner_shadow_selection(
+  auto result = racing_planning_ros::detail::try_make_planner_shadow_selection(
     "global", world_header(), 0U, moved_from, selection);
   EXPECT_FALSE(result.accepted());
   EXPECT_EQ(
     result.rejection_reason,
     PlannerShadowSelectionRejectionReason::SnapshotEventTokenUnavailable);
 
-  result = racing_planning_ros::try_make_planner_shadow_selection(
+  result = racing_planning_ros::detail::try_make_planner_shadow_selection(
     "global", world_header(), ros_event_time_token(world_header().stamp) + 1U,
     moved_from, selection);
   EXPECT_FALSE(result.accepted());
@@ -565,7 +566,7 @@ TEST(PlannerShadowSelectionAdapter, RejectsMissingAdjacentEventToken)
   selection.status = SerpentineSelectionStatus::NeedMoreEvidence;
   selection.reason = SerpentineSelectionReason::CandidateTracksInsufficient;
 
-  const auto result = racing_planning_ros::try_make_planner_shadow_selection(
+  const auto result = racing_planning_ros::detail::try_make_planner_shadow_selection(
     "global", world_header(), 0U, snapshot, selection);
 
   EXPECT_FALSE(result.accepted());

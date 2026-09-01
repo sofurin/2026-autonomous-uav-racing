@@ -61,6 +61,13 @@ static_assert(
     std::declval<const VerifiedRigidTransformAtBatch &>(),
     std::declval<const racing_planning::GateTrackManagerProvenance &>(),
     std::declval<const GateObservationAdapterConfig &>())));
+static_assert(!std::is_copy_constructible_v<GateObservationBatchConversionResult>);
+static_assert(!std::is_default_constructible_v<GateObservationBatchConversionResult>);
+static_assert(!std::is_constructible_v<
+  GateObservationBatchConversionResult,
+  GateObservationBatchRejectionReason>);
+static_assert(
+  std::is_nothrow_move_constructible_v<GateObservationBatchConversionResult>);
 static_assert(
   static_cast<std::uint8_t>(GateObservationBatchRejectionReason::None) == 0U);
 static_assert(
@@ -175,8 +182,8 @@ void expect_rejection(
   const auto result = try_make_gate_observation_batch(
     batch, transform, provenance, config);
   EXPECT_FALSE(result.accepted());
-  EXPECT_FALSE(result.batch.has_value());
-  EXPECT_EQ(result.rejection_reason, expected);
+  EXPECT_FALSE(result.batch().has_value());
+  EXPECT_EQ(result.rejection_reason(), expected);
 }
 
 TEST(GateObservationAdapter, ConvertsFullThreeDimensionalGeometryAndBounds)
@@ -185,17 +192,19 @@ TEST(GateObservationAdapter, ConvertsFullThreeDimensionalGeometryAndBounds)
     valid_rectangle_batch(), valid_transform(), valid_provenance(), valid_config());
 
   ASSERT_TRUE(result.accepted());
-  ASSERT_TRUE(result.batch.has_value());
-  EXPECT_EQ(result.rejection_reason, GateObservationBatchRejectionReason::None);
-  EXPECT_EQ(result.batch->target_tracker_source_instance, 101U);
-  EXPECT_EQ(result.batch->world_frame_epoch, 202U);
-  EXPECT_EQ(result.batch->monotonic_clock_epoch, 303U);
-  EXPECT_DOUBLE_EQ(result.batch->snapshot_time_s, 12.25);
+  ASSERT_TRUE(result.batch().has_value());
+  EXPECT_EQ(result.rejection_reason(), GateObservationBatchRejectionReason::None);
+  EXPECT_EQ(result.batch()->target_tracker_source_instance, 101U);
+  EXPECT_EQ(result.batch()->world_frame_epoch, 202U);
+  EXPECT_EQ(result.batch()->monotonic_clock_epoch, 303U);
+  EXPECT_DOUBLE_EQ(result.batch()->snapshot_time_s, 12.25);
   EXPECT_EQ(
-    result.exact_event_time_token,
+    result.exact_event_time_token(),
     ros_event_time_token(valid_rectangle_batch().header.stamp));
-  ASSERT_EQ(result.batch->observations.size(), 1U);
-  const auto & observation = result.batch->observations.front();
+  EXPECT_EQ(result.source_frame_index(), 19U);
+  EXPECT_EQ(result.converted_world_frame_id(), "map");
+  ASSERT_EQ(result.batch()->observations.size(), 1U);
+  const auto & observation = result.batch()->observations.front();
   EXPECT_EQ(observation.shape, racing_planning::GateShape::Rectangle);
   EXPECT_NEAR(observation.center[0], 8.0, 1e-12);
   EXPECT_NEAR(observation.center[1], 0.0, 1e-12);
@@ -205,12 +214,24 @@ TEST(GateObservationAdapter, ConvertsFullThreeDimensionalGeometryAndBounds)
   EXPECT_NEAR(observation.normal[2], -1.0, 1e-12);
   EXPECT_FLOAT_EQ(static_cast<float>(observation.quality), 0.6F);
   EXPECT_FALSE(observation.partial);
-  EXPECT_DOUBLE_EQ(observation.stamp_s, result.batch->snapshot_time_s);
+  EXPECT_DOUBLE_EQ(observation.stamp_s, result.batch()->snapshot_time_s);
   const double source_range = std::sqrt(14.0);
   EXPECT_GE(
     observation.center_uncertainty_m,
     0.08 + static_cast<double>(0.02F) + 0.05 + source_range * 0.01);
   EXPECT_GE(observation.normal_angle_uncertainty_rad, 0.04 + 0.01);
+}
+
+TEST(GateObservationAdapter, MovedFromAcceptedConversionIsNotReusable)
+{
+  auto source = try_make_gate_observation_batch(
+    valid_rectangle_batch(), valid_transform(), valid_provenance(), valid_config());
+  ASSERT_TRUE(source.accepted());
+
+  auto destination = std::move(source);
+
+  EXPECT_TRUE(destination.accepted());
+  EXPECT_FALSE(source.accepted());
 }
 
 TEST(GateObservationAdapter, RejectsGateNormalPointingAwayFromObservingSensor)
@@ -223,9 +244,9 @@ TEST(GateObservationAdapter, RejectsGateNormalPointingAwayFromObservingSensor)
     batch, valid_transform(), valid_provenance(), valid_config());
 
   EXPECT_FALSE(result.accepted());
-  EXPECT_FALSE(result.batch.has_value());
+  EXPECT_FALSE(result.batch().has_value());
   EXPECT_EQ(
-    result.rejection_reason,
+    result.rejection_reason(),
     GateObservationBatchRejectionReason::InvalidDetection);
 }
 
@@ -244,7 +265,7 @@ TEST(GateObservationAdapter, RejectsEveryZeroProvenanceComponent)
       valid_rectangle_batch(), valid_transform(), provenance, valid_config());
     EXPECT_FALSE(result.accepted()) << field;
     EXPECT_EQ(
-      result.rejection_reason,
+      result.rejection_reason(),
       GateObservationBatchRejectionReason::InvalidProvenance) << field;
   }
 }
@@ -258,9 +279,9 @@ TEST(GateObservationAdapter, RejectsTransformForDifferentDetectorBatch)
     valid_rectangle_batch(), transform, valid_provenance(), valid_config());
 
   EXPECT_EQ(
-    result.rejection_reason,
+    result.rejection_reason(),
     GateObservationBatchRejectionReason::BatchIdentityMismatch);
-  EXPECT_FALSE(result.batch.has_value());
+  EXPECT_FALSE(result.batch().has_value());
 }
 
 TEST(GateObservationAdapter, RejectsZeroAndNonExactEventTimestamps)
@@ -273,17 +294,17 @@ TEST(GateObservationAdapter, RejectsZeroAndNonExactEventTimestamps)
   const auto zero_result = try_make_gate_observation_batch(
     zero_batch, zero_transform, valid_provenance(), valid_config());
   EXPECT_EQ(
-    zero_result.rejection_reason,
+    zero_result.rejection_reason(),
     GateObservationBatchRejectionReason::InvalidTimestamp);
-  EXPECT_FALSE(zero_result.batch.has_value());
-  EXPECT_EQ(zero_result.exact_event_time_token, 0U);
+  EXPECT_FALSE(zero_result.batch().has_value());
+  EXPECT_EQ(zero_result.exact_event_time_token(), 0U);
 
   auto shifted_transform = valid_transform();
   ++shifted_transform.target_from_source.header.stamp.nanosec;
   const auto shifted_result = try_make_gate_observation_batch(
     valid_rectangle_batch(), shifted_transform, valid_provenance(), valid_config());
   EXPECT_EQ(
-    shifted_result.rejection_reason,
+    shifted_result.rejection_reason(),
     GateObservationBatchRejectionReason::InvalidTimestamp);
 }
 
@@ -414,8 +435,8 @@ TEST(GateObservationAdapter, RejectsDepthCoverageBelowAuditedMinimum)
     exactly_minimum_empty_batch, valid_transform(), valid_provenance(),
     valid_config());
   EXPECT_TRUE(accepted.accepted());
-  ASSERT_TRUE(accepted.batch.has_value());
-  EXPECT_TRUE(accepted.batch->observations.empty());
+  ASSERT_TRUE(accepted.batch().has_value());
+  EXPECT_TRUE(accepted.batch()->observations.empty());
 }
 
 TEST(GateObservationAdapter, OutputIsInvariantToDetectorCandidatePermutation)
@@ -433,13 +454,13 @@ TEST(GateObservationAdapter, OutputIsInvariantToDetectorCandidatePermutation)
   ASSERT_TRUE(forward_result.accepted());
   ASSERT_TRUE(reversed_result.accepted());
   ASSERT_EQ(
-    forward_result.batch->observations.size(),
-    reversed_result.batch->observations.size());
+    forward_result.batch()->observations.size(),
+    reversed_result.batch()->observations.size());
   for (std::size_t index = 0U;
-    index < forward_result.batch->observations.size(); ++index)
+    index < forward_result.batch()->observations.size(); ++index)
   {
-    const auto & left = forward_result.batch->observations[index];
-    const auto & right = reversed_result.batch->observations[index];
+    const auto & left = forward_result.batch()->observations[index];
+    const auto & right = reversed_result.batch()->observations[index];
     EXPECT_EQ(left.shape, right.shape);
     EXPECT_EQ(left.center, right.center);
     EXPECT_EQ(left.normal, right.normal);
@@ -461,8 +482,8 @@ TEST(GateObservationAdapter, UsesCircleSpecificBoundsAndRejectsPartialCircle)
   const auto result = try_make_gate_observation_batch(
     circle_batch, valid_transform(), valid_provenance(), valid_config());
   ASSERT_TRUE(result.accepted());
-  ASSERT_EQ(result.batch->observations.size(), 1U);
-  const auto & observation = result.batch->observations.front();
+  ASSERT_EQ(result.batch()->observations.size(), 1U);
+  const auto & observation = result.batch()->observations.front();
   EXPECT_EQ(observation.shape, racing_planning::GateShape::Circle);
   EXPECT_GE(observation.center_uncertainty_m, 0.06 + 0.01 + 0.05);
   EXPECT_GE(observation.normal_angle_uncertainty_rad, 0.03 + 0.01);
@@ -482,8 +503,8 @@ TEST(GateObservationAdapter, PreservesRectanglePartialMarkerWithoutGrantingAutho
     batch, valid_transform(), valid_provenance(), valid_config());
 
   ASSERT_TRUE(result.accepted());
-  ASSERT_EQ(result.batch->observations.size(), 1U);
-  EXPECT_TRUE(result.batch->observations.front().partial);
+  ASSERT_EQ(result.batch()->observations.size(), 1U);
+  EXPECT_TRUE(result.batch()->observations.front().partial);
 }
 
 TEST(GateObservationAdapter, RejectsInvalidShapeSpecificDimensions)
@@ -631,13 +652,13 @@ TEST(GateObservationAdapter, InflatesBoundForLargeMagnitudeTransformRoundoff)
     huge_center, tiny_transform, valid_provenance(), tiny_config);
 
   ASSERT_TRUE(result.accepted());
-  ASSERT_EQ(result.batch->observations.size(), 1U);
+  ASSERT_EQ(result.batch()->observations.size(), 1U);
   // binary64 cannot represent 1e16 + 1, so the adapter's own arithmetic
   // envelope must dominate that lost metre instead of reporting tiny bounds.
-  EXPECT_DOUBLE_EQ(result.batch->observations.front().center[0], 1e16);
-  EXPECT_GE(result.batch->observations.front().center_uncertainty_m, 500.0);
+  EXPECT_DOUBLE_EQ(result.batch()->observations.front().center[0], 1e16);
+  EXPECT_GE(result.batch()->observations.front().center_uncertainty_m, 500.0);
   EXPECT_GE(
-    result.batch->observations.front().normal_angle_uncertainty_rad,
+    result.batch()->observations.front().normal_angle_uncertainty_rad,
     256.0 * std::numeric_limits<double>::epsilon());
 }
 
@@ -661,7 +682,7 @@ TEST(GateObservationAdapter, RejectsChangedFloatingPointRoundingMode)
   }
   EXPECT_FALSE(result.accepted());
   EXPECT_EQ(
-    result.rejection_reason,
+    result.rejection_reason(),
     GateObservationBatchRejectionReason::NumericEnvironmentUnsupported);
 }
 
@@ -717,7 +738,7 @@ TEST(GateObservationAdapter, RejectsChangedX87PrecisionControlAndRestoresTestSta
       batch, transform, provenance, config);
     EXPECT_FALSE(result.accepted());
     EXPECT_EQ(
-      result.rejection_reason,
+      result.rejection_reason(),
       GateObservationBatchRejectionReason::NumericEnvironmentUnsupported);
   }
   fpu_control_t restored = 0U;
@@ -746,7 +767,7 @@ TEST(GateObservationAdapter, RejectsUnmaskedOverflowTrapWithoutExecutingArithmet
       batch, transform, provenance, config);
     _exit(
       !result.accepted() &&
-      result.rejection_reason ==
+      result.rejection_reason() ==
       GateObservationBatchRejectionReason::NumericEnvironmentUnsupported ?
       0 : 1);
   }
@@ -779,11 +800,11 @@ TEST(GateObservationAdapter, TranslationNeverChangesTheTransformedNormal)
   ASSERT_TRUE(first.accepted());
   ASSERT_TRUE(second.accepted());
   EXPECT_EQ(
-    first.batch->observations.front().normal,
-    second.batch->observations.front().normal);
+    first.batch()->observations.front().normal,
+    second.batch()->observations.front().normal);
   EXPECT_NE(
-    first.batch->observations.front().center,
-    second.batch->observations.front().center);
+    first.batch()->observations.front().center,
+    second.batch()->observations.front().center);
 }
 
 TEST(GateObservationAdapter, PlaneRmsOnlyInflatesAnExistingPositiveBaseBound)
@@ -801,9 +822,9 @@ TEST(GateObservationAdapter, PlaneRmsOnlyInflatesAnExistingPositiveBaseBound)
   ASSERT_TRUE(zero_result.accepted());
   ASSERT_TRUE(measured_result.accepted());
   const double zero_bound =
-    zero_result.batch->observations.front().center_uncertainty_m;
+    zero_result.batch()->observations.front().center_uncertainty_m;
   const double measured_bound =
-    measured_result.batch->observations.front().center_uncertainty_m;
+    measured_result.batch()->observations.front().center_uncertainty_m;
   EXPECT_GT(zero_bound, valid_config().rectangle.center_m);
   EXPECT_GT(measured_bound, zero_bound);
   EXPECT_GE(measured_bound - zero_bound, static_cast<double>(0.02F));
@@ -840,9 +861,9 @@ TEST(GateObservationAdapter, ConvertsAllocationFailureToInternalFailure)
   allocation_fault::fail_next_allocation = false;
 
   EXPECT_FALSE(result.accepted());
-  EXPECT_FALSE(result.batch.has_value());
+  EXPECT_FALSE(result.batch().has_value());
   EXPECT_EQ(
-    result.rejection_reason,
+    result.rejection_reason(),
     GateObservationBatchRejectionReason::InternalFailure);
 }
 

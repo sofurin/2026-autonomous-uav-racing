@@ -3,6 +3,7 @@
 #include <geometry_msgs/msg/transform_stamped.hpp>
 #include <racing_interfaces/msg/gate_detection_array.hpp>
 #include <racing_planning/gate_track_manager.hpp>
+#include <std_msgs/msg/header.hpp>
 
 #include <cstddef>
 #include <cstdint>
@@ -11,6 +12,9 @@
 
 namespace racing_planning_ros
 {
+
+class GateTrackEventAdmission;
+struct GateTrackEventSnapshotBuildResult;
 
 // A transform lookup result tied to one detector callback. The adapter still
 // verifies the raw batch index, source frame, target frame, and timestamp; the
@@ -72,21 +76,61 @@ enum class GateObservationBatchRejectionReason : std::uint8_t
   InsufficientDepthCoverage = 16U,
 };
 
-struct GateObservationBatchConversionResult final
+class GateObservationBatchConversionResult final
 {
-  GateObservationBatchRejectionReason rejection_reason{
-    GateObservationBatchRejectionReason::InternalFailure};
-  std::optional<racing_planning::GateObservationBatch> batch{};
-  // Reversible ROS sec/nsec identity for the accepted event. It stays in the
-  // ROS boundary envelope so the ROS-independent GateTrackSnapshot ABI does
-  // not change. Zero means unavailable/rejected.
-  std::uint64_t exact_event_time_token{0U};
+public:
+  GateObservationBatchConversionResult(
+    const GateObservationBatchConversionResult &) = delete;
+  GateObservationBatchConversionResult & operator=(
+    const GateObservationBatchConversionResult &) = delete;
+  GateObservationBatchConversionResult(
+    GateObservationBatchConversionResult && source) noexcept;
+  GateObservationBatchConversionResult & operator=(
+    GateObservationBatchConversionResult &&) = delete;
+
+  GateObservationBatchRejectionReason rejection_reason() const noexcept;
+  const std::optional<racing_planning::GateObservationBatch> &
+  batch() const noexcept;
+  std::uint64_t exact_event_time_token() const noexcept;
+  std::uint32_t source_frame_index() const noexcept;
+  const std::string & converted_world_frame_id() const noexcept;
 
   bool accepted() const noexcept
   {
-    return rejection_reason == GateObservationBatchRejectionReason::None &&
-           batch.has_value() && exact_event_time_token != 0U;
+    return rejection_reason_ == GateObservationBatchRejectionReason::None &&
+           batch_.has_value() && exact_event_time_token_ != 0U &&
+           !converted_world_frame_id_.empty();
   }
+
+private:
+  friend GateObservationBatchConversionResult try_make_gate_observation_batch(
+    const racing_interfaces::msg::GateDetectionArray & detections,
+    const VerifiedRigidTransformAtBatch & transform,
+    const racing_planning::GateTrackManagerProvenance & provenance,
+    const GateObservationAdapterConfig & config) noexcept;
+  friend GateTrackEventSnapshotBuildResult try_make_gate_track_event_snapshot(
+    const std::string & expected_world_frame_id,
+    const std_msgs::msg::Header & world_snapshot_header,
+    GateObservationBatchConversionResult && conversion,
+    GateTrackEventAdmission & admission) noexcept;
+
+  explicit GateObservationBatchConversionResult(
+    GateObservationBatchRejectionReason rejection_reason) noexcept;
+
+  GateObservationBatchRejectionReason rejection_reason_{
+    GateObservationBatchRejectionReason::InternalFailure};
+  std::optional<racing_planning::GateObservationBatch> batch_{};
+  // Reversible ROS sec/nsec identity for the accepted event. It stays in the
+  // ROS boundary envelope so the ROS-independent GateTrackSnapshot ABI does
+  // not change. Zero means unavailable/rejected.
+  std::uint64_t exact_event_time_token_{0U};
+  // Detector-owned monotonic frame sequence for replay admission. Zero is a
+  // valid first value; accepted streams must advance it strictly thereafter.
+  std::uint32_t source_frame_index_{0U};
+  // Exact trusted target frame used by the transform that produced every
+  // observation in batch. Downstream envelopes must compare this value before
+  // accepting any separately supplied ROS header, preventing frame relabeling.
+  std::string converted_world_frame_id_{};
 };
 
 // Pure conversion only: no subscriptions, publishing, TF lookup, or vehicle

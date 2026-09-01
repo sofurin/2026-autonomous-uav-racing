@@ -133,14 +133,6 @@ enum class ObservationBuildStatus : std::uint8_t
   InvalidUncertainty,
 };
 
-GateObservationBatchConversionResult rejected(const Reason reason) noexcept
-{
-  GateObservationBatchConversionResult result;
-  result.rejection_reason = reason;
-  result.batch.reset();
-  return result;
-}
-
 bool finite_positive(const double value) noexcept
 {
   return std::isfinite(value) && value > 0.0;
@@ -448,12 +440,67 @@ ObservationBuildStatus make_observation(
 
 }  // namespace
 
+GateObservationBatchConversionResult::GateObservationBatchConversionResult(
+  const GateObservationBatchRejectionReason rejection_reason) noexcept
+: rejection_reason_(rejection_reason)
+{
+}
+
+GateObservationBatchConversionResult::GateObservationBatchConversionResult(
+  GateObservationBatchConversionResult && source) noexcept
+: rejection_reason_(source.rejection_reason_),
+  batch_(std::move(source.batch_)),
+  exact_event_time_token_(
+    std::exchange(source.exact_event_time_token_, 0U)),
+  source_frame_index_(source.source_frame_index_),
+  converted_world_frame_id_(std::move(source.converted_world_frame_id_))
+{
+  source.rejection_reason_ =
+    GateObservationBatchRejectionReason::InternalFailure;
+  source.batch_.reset();
+  source.source_frame_index_ = 0U;
+  source.converted_world_frame_id_.clear();
+}
+
+GateObservationBatchRejectionReason
+GateObservationBatchConversionResult::rejection_reason() const noexcept
+{
+  return rejection_reason_;
+}
+
+const std::optional<racing_planning::GateObservationBatch> &
+GateObservationBatchConversionResult::batch() const noexcept
+{
+  return batch_;
+}
+
+std::uint64_t
+GateObservationBatchConversionResult::exact_event_time_token() const noexcept
+{
+  return exact_event_time_token_;
+}
+
+std::uint32_t
+GateObservationBatchConversionResult::source_frame_index() const noexcept
+{
+  return source_frame_index_;
+}
+
+const std::string &
+GateObservationBatchConversionResult::converted_world_frame_id() const noexcept
+{
+  return converted_world_frame_id_;
+}
+
 GateObservationBatchConversionResult try_make_gate_observation_batch(
   const racing_interfaces::msg::GateDetectionArray & detections,
   const VerifiedRigidTransformAtBatch & transform,
   const racing_planning::GateTrackManagerProvenance & provenance,
   const GateObservationAdapterConfig & config) noexcept
 {
+  const auto rejected = [](const Reason reason) noexcept {
+      return GateObservationBatchConversionResult{reason};
+    };
   try {
     if (!adapter_numeric_environment_supported()) {
       return rejected(Reason::NumericEnvironmentUnsupported);
@@ -596,11 +643,12 @@ GateObservationBatchConversionResult try_make_gate_observation_batch(
         return left_key < right_key;
       });
 
-    GateObservationBatchConversionResult result;
-    result.rejection_reason = Reason::None;
-    result.batch.emplace(std::move(output));
-    result.exact_event_time_token = ros_event_time_token(detections.header.stamp);
-    if (result.exact_event_time_token == 0U) {
+    GateObservationBatchConversionResult result{Reason::None};
+    result.batch_.emplace(std::move(output));
+    result.exact_event_time_token_ = ros_event_time_token(detections.header.stamp);
+    result.source_frame_index_ = detections.source_frame_index;
+    result.converted_world_frame_id_ = config.world_frame_id;
+    if (result.exact_event_time_token_ == 0U) {
       return rejected(Reason::InvalidTimestamp);
     }
     return result;

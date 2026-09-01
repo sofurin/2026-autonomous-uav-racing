@@ -44,6 +44,23 @@ ament_target_dependencies(
   geometry_msgs
   racing_interfaces
   racing_planning
+  std_msgs
+)
+
+add_library(gate_track_event_snapshot src/gate_track_event_snapshot.cpp)
+target_compile_features(gate_track_event_snapshot PUBLIC cxx_std_17)
+target_include_directories(
+  gate_track_event_snapshot
+  PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<INSTALL_INTERFACE:include>
+)
+target_link_libraries(gate_track_event_snapshot gate_observation_adapter)
+ament_target_dependencies(
+  gate_track_event_snapshot
+  builtin_interfaces
+  racing_planning
+  std_msgs
 )
 
 add_library(
@@ -67,6 +84,10 @@ target_include_directories(
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     $<INSTALL_INTERFACE:include>
 )
+target_link_libraries(
+  planner_shadow_selection_adapter
+  gate_track_event_snapshot
+)
 ament_target_dependencies(
   planner_shadow_selection_adapter
   builtin_interfaces
@@ -79,6 +100,7 @@ install(DIRECTORY include/ DESTINATION include)
 install(
   TARGETS
     gate_observation_adapter
+    gate_track_event_snapshot
     planner_shadow_selection_adapter
   EXPORT export_${PROJECT_NAME}
   ARCHIVE DESTINATION lib
@@ -122,6 +144,10 @@ if(BUILD_TESTING)
     test_planner_shadow_selection_adapter
     planner_shadow_selection_adapter
   )
+  target_include_directories(
+    test_planner_shadow_selection_adapter
+    PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src
+  )
   ament_target_dependencies(
     test_planner_shadow_selection_adapter
     builtin_interfaces
@@ -129,6 +155,37 @@ if(BUILD_TESTING)
     racing_planning
     std_msgs
   )
+
+  ament_add_gtest(
+    test_gate_track_event_snapshot
+    test/test_gate_track_event_snapshot.cpp
+  )
+  target_link_libraries(
+    test_gate_track_event_snapshot
+    gate_observation_adapter
+    gate_track_event_snapshot
+    planner_shadow_selection_adapter
+  )
+  ament_target_dependencies(
+    test_gate_track_event_snapshot
+    builtin_interfaces
+    geometry_msgs
+    racing_interfaces
+    racing_planning
+    std_msgs
+  )
+
+  if(CMAKE_NM)
+    add_test(
+      NAME test_planner_shadow_selection_no_exported_raw_symbol
+      COMMAND
+        ${CMAKE_COMMAND}
+        -DNM_EXECUTABLE=${CMAKE_NM}
+        -DADAPTER_ARCHIVE=$<TARGET_FILE:planner_shadow_selection_adapter>
+        -P
+        ${CMAKE_CURRENT_SOURCE_DIR}/test/assert_no_exported_raw_shadow_symbol.cmake
+    )
+  endif()
 endif()
 
 ament_package()

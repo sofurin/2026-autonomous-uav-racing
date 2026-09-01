@@ -1,5 +1,7 @@
 #pragma once
 
+#include "racing_planning_ros/gate_track_event_snapshot.hpp"
+
 #include <racing_interfaces/msg/planner_shadow_selection.hpp>
 #include <racing_planning/gate_track_manager.hpp>
 #include <racing_planning/serpentine_gate_selector.hpp>
@@ -42,21 +44,11 @@ struct PlannerShadowSelectionConversionResult final
   }
 };
 
-// Pure conversion only. The snapshot and selection must come from adjacent
-// GateTrackManager::update()/SerpentineGateSelector::select() calls in one
-// callback; neither object carries a cryptographic binding to the other.
-// expected_world_frame_id must come from the trusted ingress configuration;
-// passing world_snapshot_header.frame_id would allow a relabelled header to
-// authenticate itself.
-// exact_event_time_token must be copied from the accepted adjacent
-// GateObservationBatchConversionResult, not recomputed from this header.
-// No trajectory, crossing, controller, or vehicle command is produced.
+// Production/shadow-node entry point. The opaque selected event proves that
+// header, exact event identity, tracker snapshot, and selector result were
+// created in one consuming conversion/update/select chain.
 [[nodiscard]] PlannerShadowSelectionConversionResult
 try_make_planner_shadow_selection(
-  const std::string & expected_world_frame_id,
-  const std_msgs::msg::Header & world_snapshot_header,
-  std::uint64_t exact_event_time_token,
-  const racing_planning::GateTrackSnapshot & snapshot,
-  const racing_planning::SerpentineSelection & selection) noexcept;
+  const GateTrackSelectionEvent & selected_event) noexcept;
 
 }  // namespace racing_planning_ros
