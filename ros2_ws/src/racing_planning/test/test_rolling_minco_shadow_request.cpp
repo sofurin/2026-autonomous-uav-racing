@@ -131,6 +131,10 @@ TEST(RollingMincoShadowRequest, BuildsOneThroughThreeGatePrefixesAsKPlusOnePiece
 
     ASSERT_EQ(
       built.status, RollingMincoShadowBuildStatus::UncertifiedCandidateBuilt);
+    ASSERT_TRUE(built.backend_status.has_value());
+    EXPECT_EQ(
+      *built.backend_status,
+      GlobalSplineMinimumJerkBuildStatus::UncertifiedCandidateBuilt);
     ASSERT_TRUE(built.candidate.has_value());
     const auto & candidate = *built.candidate;
     const auto & request = candidate.request();
@@ -284,6 +288,7 @@ TEST(RollingMincoShadowRequest, ReportsTotalDurationLimitBeforeCallingMinco)
 
   EXPECT_EQ(
     built.status, RollingMincoShadowBuildStatus::TotalDurationLimitExceeded);
+  EXPECT_FALSE(built.backend_status.has_value());
   EXPECT_FALSE(built.candidate.has_value());
 }
 
@@ -369,6 +374,10 @@ TEST(RollingMincoShadowRequest, PreservesTheMincoDurationRatioQualityGate)
 
   EXPECT_EQ(
     built.status, RollingMincoShadowBuildStatus::MincoQualityGateRejected);
+  ASSERT_TRUE(built.backend_status.has_value());
+  EXPECT_EQ(
+    *built.backend_status,
+    GlobalSplineMinimumJerkBuildStatus::LegacyQualityGateRejected);
   EXPECT_FALSE(built.candidate.has_value());
 }
 

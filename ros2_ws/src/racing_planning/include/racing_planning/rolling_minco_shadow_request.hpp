@@ -86,6 +86,10 @@ struct RollingMincoShadowBuildResult final
 {
   RollingMincoShadowBuildStatus status{
     RollingMincoShadowBuildStatus::InvalidPrefix};
+  // Populated exactly when the global MINCO backend was called, including a
+  // backend rejection. This keeps shadow telemetry from guessing whether a
+  // ResourceLimit happened while forming the request or inside MINCO.
+  std::optional<GlobalSplineMinimumJerkBuildStatus> backend_status{};
   std::optional<UncertifiedRollingMincoShadowCandidate> candidate{};
 };
 

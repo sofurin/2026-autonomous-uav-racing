@@ -92,9 +92,11 @@ std::optional<double> distance_between(
 }
 
 RollingMincoShadowBuildResult failure(
-  const RollingMincoShadowBuildStatus status) noexcept
+  const RollingMincoShadowBuildStatus status,
+  const std::optional<GlobalSplineMinimumJerkBuildStatus>
+  backend_status = std::nullopt) noexcept
 {
-  return {status, std::nullopt};
+  return {status, backend_status, std::nullopt};
 }
 
 RollingMincoShadowBuildStatus map_backend_status(
@@ -246,7 +248,7 @@ build_uncertified_rolling_minco_shadow_candidate(
       request, limits);
     const auto mapped_status = map_backend_status(backend.status);
     if (mapped_status != RollingMincoShadowBuildStatus::UncertifiedCandidateBuilt) {
-      return failure(mapped_status);
+      return failure(mapped_status, backend.status);
     }
     if (!backend.candidate.has_value()) {
       return failure(RollingMincoShadowBuildStatus::InternalFailure);
@@ -256,6 +258,7 @@ build_uncertified_rolling_minco_shadow_candidate(
       source_prefix, std::move(request), std::move(*backend.candidate)};
     return {
       RollingMincoShadowBuildStatus::UncertifiedCandidateBuilt,
+      backend.status,
       std::optional<UncertifiedRollingMincoShadowCandidate>{std::move(candidate)}};
   } catch (const std::bad_alloc &) {
     return failure(RollingMincoShadowBuildStatus::ResourceLimit);
