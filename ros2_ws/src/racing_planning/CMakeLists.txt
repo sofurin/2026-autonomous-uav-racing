@@ -120,6 +120,22 @@ target_include_directories(
 
 add_library(serpentine_gate_selector src/serpentine_gate_selector.cpp)
 target_compile_features(serpentine_gate_selector PUBLIC cxx_std_17)
+if(MSVC)
+  target_compile_options(serpentine_gate_selector PRIVATE /fp:strict)
+  target_compile_definitions(
+    serpentine_gate_selector PRIVATE RACING_PLANNING_STRICT_FP_SELECTOR=1
+  )
+elseif(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+  target_compile_options(
+    serpentine_gate_selector
+    PRIVATE
+      -fno-fast-math
+      -ffp-contract=off
+  )
+  target_compile_definitions(
+    serpentine_gate_selector PRIVATE RACING_PLANNING_STRICT_FP_SELECTOR=1
+  )
+endif()
 target_link_libraries(serpentine_gate_selector PUBLIC gate_track_manager)
 target_include_directories(
   serpentine_gate_selector

@@ -28,9 +28,9 @@ struct SerpentineCourseConfig
   double maximum_inter_leg_lateral_offset_m{1.75};
   double maximum_transition_distance_m{5.0};
   double maximum_first_gate_backward_m{0.25};
-  double maximum_leg_heading_error_rad{0.35};
-  // Dimensionless score separation required between the best two hypotheses.
-  double minimum_hypothesis_score_margin{0.1};
+  // Maximum horizontal lateral/forward slope of the first-to-last gate cone.
+  // This avoids using inverse trigonometry as a safety comparison.
+  double maximum_leg_lateral_slope{0.365};
   double target_rebind_radius_m{0.35};
   double completed_exclusion_radius_m{0.6};
   std::size_t maximum_candidate_tracks{24U};
@@ -48,6 +48,8 @@ struct CourseFrame
   std::uint64_t expected_tracker_source_instance{0U};
   std::uint64_t world_frame_epoch{0U};
   std::uint64_t monotonic_clock_epoch{0U};
+  // Conservative horizontal world-frame bound about start_position.
+  double start_position_error_radius_m{0.0};
 };
 
 struct LogicalGateSlot
@@ -141,6 +143,11 @@ private:
     LogicalGateSlot slot{};
     std::uint64_t track_id{0U};
     std::array<double, 3> locked_center{};
+    double locked_center_error_radius_m{0.0};
+    // Refreshed only by a successful, unambiguous resolution. The final slot's
+    // latest value becomes the next leg's horizontal anchor.
+    std::array<double, 3> latest_resolved_center{};
+    double latest_resolved_center_error_radius_m{0.0};
     // True once this logical slot has been rebound away from its acquisition
     // identity. It remains true so retries of the same sealed batch are
     // authority-idempotent.
@@ -162,6 +169,7 @@ private:
   SerpentineCourseConfig config_{};
   CourseFrame course_frame_{};
   std::array<double, 2> leg_anchor_{};
+  double leg_anchor_error_radius_m_{0.0};
   std::size_t current_leg_index_{0U};
   std::size_t current_slot_index_{0U};
   std::size_t completed_gate_count_{0U};

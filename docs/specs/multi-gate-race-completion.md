@@ -123,13 +123,15 @@ lost.
   straightness, spacing bounds, and transition reachability for ordering. Shape,
   color, and Z height do not participate in spatial order. The selected track's
   current Z remains available to later trajectory generation.
-- Enumerate complete current-leg hypotheses. Require one hypothesis to beat all
-  alternatives by a configurable score margin. Missing tracks, two equally
-  plausible rows, or an extra equally plausible same-row detection returns an
-  explicit `NeedMoreEvidence` or `Ambiguous` result with no target; it never falls
-  back to the legacy nearest-forward candidate. Candidate count and hypothesis
-  enumeration have hard resource caps, and configured first/adjacent-leg
-  corridor ranges must not overlap.
+- Enumerate complete current-leg hypotheses using conservative center-error
+  intervals for row residual, corridor, backward allowance, transition, spacing,
+  order, and heading. Exactly one complete robust hypothesis is required;
+  quality or nominal distance never breaks a geometric tie. Missing support
+  returns `NeedMoreEvidence`, while two feasible rows, a possibly conflicting
+  extra detection, or an exhausted enumeration budget returns `Ambiguous`, all
+  without a target. It never falls back to the legacy nearest-forward candidate.
+  Candidate count and hypothesis enumeration have hard resource caps, and
+  configured first/adjacent-leg corridor ranges must not overlap.
 - A selected target is locked as logical `(leg, slot)` plus a world-frame spatial
   snapshot, not only as a detector track ID. Track-ID loss or shape
   reclassification may rebind the same slot only when exactly one fresh track is

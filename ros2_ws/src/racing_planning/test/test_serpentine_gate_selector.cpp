@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cfenv>
 #include <cmath>
 #include <cstdint>
 #include <limits>
@@ -32,11 +33,17 @@ CourseFrame test_course_frame(
   const std::uint64_t source_instance = kTrackerSourceInstance,
   const std::uint64_t world_frame_epoch = kWorldFrameEpoch,
   const std::uint64_t monotonic_clock_epoch = kMonotonicClockEpoch,
-  const double start_heading_rad = 0.0)
+  const double start_heading_rad = 0.0,
+  const double start_position_error_radius_m = 0.0)
 {
-  return {
-    {0.0, 0.0}, start_heading_rad, source_instance, world_frame_epoch,
-    monotonic_clock_epoch};
+  CourseFrame frame;
+  frame.start_position = {0.0, 0.0};
+  frame.start_heading_rad = start_heading_rad;
+  frame.expected_tracker_source_instance = source_instance;
+  frame.world_frame_epoch = world_frame_epoch;
+  frame.monotonic_clock_epoch = monotonic_clock_epoch;
+  frame.start_position_error_radius_m = start_position_error_radius_m;
+  return frame;
 }
 
 GateTrackConfig test_tracker_config(const double association_distance_m = 0.02)
@@ -103,12 +110,15 @@ private:
 class SealedSelectorHarness
 {
 public:
-  SealedSelectorHarness(SerpentineCourseConfig config, const CourseFrame course_frame)
-  : course_frame_(course_frame), selector_(std::move(config), course_frame),
+  SealedSelectorHarness(
+    SerpentineCourseConfig config, const CourseFrame course_frame,
+    const double association_distance_m = 0.02)
+  : course_frame_(course_frame), association_distance_m_(association_distance_m),
+    selector_(std::move(config), course_frame),
     snapshots_(std::make_unique<TestSnapshotStream>(
         course_frame.expected_tracker_source_instance,
         course_frame.world_frame_epoch,
-        course_frame.monotonic_clock_epoch))
+        course_frame.monotonic_clock_epoch, association_distance_m))
   {
   }
 
@@ -139,7 +149,7 @@ public:
     snapshots_ = std::make_unique<TestSnapshotStream>(
       course_frame.expected_tracker_source_instance,
       course_frame.world_frame_epoch,
-      course_frame.monotonic_clock_epoch);
+      course_frame.monotonic_clock_epoch, association_distance_m_);
   }
 
   std::size_t completed_gate_count() const noexcept
@@ -154,6 +164,7 @@ public:
 
 private:
   CourseFrame course_frame_;
+  double association_distance_m_;
   SerpentineGateSelector selector_;
   std::unique_ptr<TestSnapshotStream> snapshots_;
 };
@@ -171,10 +182,9 @@ SerpentineCourseConfig test_config(const std::vector<std::size_t> & leg_gate_cou
   config.maximum_initial_lateral_offset_m = 0.5;
   config.minimum_inter_leg_lateral_offset_m = 1.5;
   config.maximum_inter_leg_lateral_offset_m = 2.5;
-  config.maximum_transition_distance_m = 5.0;
+  config.maximum_transition_distance_m = 5.01;
   config.maximum_first_gate_backward_m = 0.25;
-  config.maximum_leg_heading_error_rad = 0.25;
-  config.minimum_hypothesis_score_margin = 0.1;
+  config.maximum_leg_lateral_slope = 0.26;
   config.target_rebind_radius_m = 0.35;
   config.completed_exclusion_radius_m = 0.6;
   config.maximum_candidate_tracks = 24U;
@@ -1149,6 +1159,357 @@ TEST(SerpentineGateSelector, IgnoresFiniteTracksWhoseDerivedProjectionOverflows)
   ASSERT_TRUE(selection.active_target.has_value());
   EXPECT_NEAR(selection.active_target->track.center[0], 3.0 * along_scale, 1.0e-12);
   EXPECT_NEAR(selection.active_target->track.center[1], 3.0 * along_scale, 1.0e-12);
+}
+
+TEST(SerpentineGateSelector, RowProofIncludesEveryTrackCenterErrorBall)
+{
+  const std::vector<GateTrack> nominal{
+    track(10U, 3.0, 0.0, 1.0, GateShape::Circle),
+    track(11U, 5.0, 0.0, 1.0, GateShape::Circle),
+    track(12U, 7.0, 0.0, 1.0, GateShape::Circle),
+  };
+  SealedSelectorHarness nominal_selector(test_config({3U}), test_course_frame());
+  EXPECT_EQ(
+    nominal_selector.select(nominal, 10.1, kWorldFrameEpoch).status,
+    SerpentineSelectionStatus::TargetReady);
+  auto uncertain = track(11U, 5.0, 0.0, 1.0, GateShape::Circle);
+  uncertain.center_error_radius_m = 0.3;
+  SealedSelectorHarness selector(test_config({3U}), test_course_frame());
+
+  const auto selection = selector.select(
+    {track(10U, 3.0, 0.0, 1.0, GateShape::Circle), uncertain,
+      track(12U, 7.0, 0.0, 1.0, GateShape::Circle)},
+    10.1, kWorldFrameEpoch);
+
+  EXPECT_EQ(selection.status, SerpentineSelectionStatus::NeedMoreEvidence);
+  EXPECT_FALSE(selection.active_target.has_value());
+}
+
+TEST(SerpentineGateSelector, SpacingProofIncludesBothTrackErrorBalls)
+{
+  std::vector<GateTrack> tracks{
+    track(10U, 3.0, 0.0, 1.0, GateShape::Circle),
+    track(11U, 4.15, 0.0, 1.0, GateShape::Circle),
+    track(12U, 5.3, 0.0, 1.0, GateShape::Circle),
+  };
+  SealedSelectorHarness nominal_selector(test_config({3U}), test_course_frame());
+  EXPECT_EQ(
+    nominal_selector.select(tracks, 10.1, kWorldFrameEpoch).status,
+    SerpentineSelectionStatus::TargetReady);
+  for (auto & candidate : tracks) {
+    candidate.center_error_radius_m = 0.1;
+  }
+  SealedSelectorHarness selector(test_config({3U}), test_course_frame());
+
+  const auto selection = selector.select(tracks, 10.1, kWorldFrameEpoch);
+
+  EXPECT_EQ(selection.status, SerpentineSelectionStatus::NeedMoreEvidence);
+  EXPECT_FALSE(selection.active_target.has_value());
+}
+
+TEST(SerpentineGateSelector, FirstGateBackwardProofIncludesAnchorAndTrackErrors)
+{
+  auto first = track(10U, -0.2, 0.0, 1.0, GateShape::Circle);
+  const std::vector<GateTrack> nominal{
+    first, track(11U, 1.8, 0.0, 1.0, GateShape::Circle),
+    track(12U, 3.8, 0.0, 1.0, GateShape::Circle),
+  };
+  SealedSelectorHarness nominal_selector(test_config({3U}), test_course_frame());
+  EXPECT_EQ(
+    nominal_selector.select(nominal, 10.1, kWorldFrameEpoch).status,
+    SerpentineSelectionStatus::TargetReady);
+  first.center_error_radius_m = 0.1;
+  SealedSelectorHarness selector(test_config({3U}), test_course_frame());
+
+  const auto selection = selector.select(
+    {first, track(11U, 1.8, 0.0, 1.0, GateShape::Circle),
+      track(12U, 3.8, 0.0, 1.0, GateShape::Circle)},
+    10.1, kWorldFrameEpoch);
+
+  EXPECT_EQ(selection.status, SerpentineSelectionStatus::NeedMoreEvidence);
+  EXPECT_FALSE(selection.active_target.has_value());
+}
+
+TEST(SerpentineGateSelector, HorizontalTransitionProofIncludesErrorBalls)
+{
+  auto first = track(10U, 4.95, 0.0, 1.0, GateShape::Circle);
+  const std::vector<GateTrack> nominal{
+    first, track(11U, 6.95, 0.0, 1.0, GateShape::Circle),
+    track(12U, 8.95, 0.0, 1.0, GateShape::Circle),
+  };
+  SealedSelectorHarness nominal_selector(test_config({3U}), test_course_frame());
+  EXPECT_EQ(
+    nominal_selector.select(nominal, 10.1, kWorldFrameEpoch).status,
+    SerpentineSelectionStatus::TargetReady);
+  first.center_error_radius_m = 0.1;
+  SealedSelectorHarness selector(test_config({3U}), test_course_frame());
+
+  const auto selection = selector.select(
+    {first, track(11U, 6.95, 0.0, 1.0, GateShape::Circle),
+      track(12U, 8.95, 0.0, 1.0, GateShape::Circle)},
+    10.1, kWorldFrameEpoch);
+
+  EXPECT_EQ(selection.status, SerpentineSelectionStatus::NeedMoreEvidence);
+  EXPECT_FALSE(selection.active_target.has_value());
+}
+
+TEST(SerpentineGateSelector, HeadingConeProofIncludesEndpointErrorBalls)
+{
+  auto config = test_config({3U});
+  config.maximum_row_lateral_residual_m = 0.5;
+  std::vector<GateTrack> tracks{
+    track(10U, 3.0, 0.0, 1.0, GateShape::Circle),
+    track(11U, 5.0, 0.0, 1.0, GateShape::Circle),
+    track(12U, 7.0, 0.0, 1.0, GateShape::Circle),
+  };
+  SealedSelectorHarness nominal_selector(config, test_course_frame());
+  EXPECT_EQ(
+    nominal_selector.select(tracks, 10.1, kWorldFrameEpoch).status,
+    SerpentineSelectionStatus::TargetReady);
+  for (auto & candidate : tracks) {
+    candidate.center_error_radius_m = 0.45;
+  }
+  SealedSelectorHarness selector(config, test_course_frame());
+
+  const auto selection = selector.select(tracks, 10.1, kWorldFrameEpoch);
+
+  EXPECT_EQ(selection.status, SerpentineSelectionStatus::NeedMoreEvidence);
+  EXPECT_FALSE(selection.active_target.has_value());
+}
+
+TEST(SerpentineGateSelector, InitialCorridorIncludesStartPositionError)
+{
+  const std::vector<GateTrack> nominal{
+    track(10U, 3.0, 0.45, 1.0, GateShape::Circle),
+    track(11U, 5.0, 0.45, 1.0, GateShape::Circle),
+    track(12U, 7.0, 0.45, 1.0, GateShape::Circle),
+  };
+  SealedSelectorHarness nominal_selector(test_config({3U}), test_course_frame());
+  EXPECT_EQ(
+    nominal_selector.select(nominal, 10.1, kWorldFrameEpoch).status,
+    SerpentineSelectionStatus::TargetReady);
+  SealedSelectorHarness selector(
+    test_config({3U}),
+    test_course_frame(
+      kTrackerSourceInstance, kWorldFrameEpoch, kMonotonicClockEpoch, 0.0,
+      0.3));
+
+  const auto selection = selector.select(
+    {track(10U, 3.0, 0.45, 1.0, GateShape::Circle),
+      track(11U, 5.0, 0.45, 1.0, GateShape::Circle),
+      track(12U, 7.0, 0.45, 1.0, GateShape::Circle)},
+    10.1, kWorldFrameEpoch);
+
+  EXPECT_EQ(selection.status, SerpentineSelectionStatus::NeedMoreEvidence);
+  EXPECT_FALSE(selection.active_target.has_value());
+}
+
+TEST(SerpentineGateSelector, EveryRobustFeasibleHypothesisRemainsAmbiguous)
+{
+  auto low_quality = track(20U, 3.0, 0.45, 1.0, GateShape::Circle);
+  low_quality.quality = 0.6;
+  SealedSelectorHarness selector(test_config({3U}), test_course_frame());
+  const std::vector<GateTrack> tracks{
+    track(10U, 3.0, 0.0, 1.0, GateShape::Circle),
+    track(11U, 5.0, 0.0, 1.0, GateShape::Circle),
+    track(12U, 7.0, 0.0, 1.0, GateShape::Circle),
+    low_quality,
+    track(21U, 5.0, 0.45, 1.0, GateShape::Rectangle),
+    track(22U, 7.0, 0.45, 1.0, GateShape::Rectangle),
+  };
+
+  const auto selection = selector.select(tracks, 10.1, kWorldFrameEpoch);
+
+  EXPECT_EQ(selection.status, SerpentineSelectionStatus::Ambiguous);
+  EXPECT_FALSE(selection.active_target.has_value());
+}
+
+TEST(SerpentineGateSelector, UnselectedUncertainTrackThatCouldBelongToRowIsConflict)
+{
+  auto uncertain = track(99U, 5.0, 0.7, 1.0, GateShape::Rectangle);
+  uncertain.center_error_radius_m = 0.5;
+  SealedSelectorHarness selector(test_config({3U}), test_course_frame());
+
+  const auto selection = selector.select(
+    {track(10U, 3.0, 0.0, 1.0, GateShape::Circle),
+      track(11U, 5.0, 0.0, 1.0, GateShape::Circle),
+      track(12U, 7.0, 0.0, 1.0, GateShape::Circle), uncertain},
+    10.1, kWorldFrameEpoch);
+
+  EXPECT_EQ(selection.status, SerpentineSelectionStatus::Ambiguous);
+  EXPECT_FALSE(selection.active_target.has_value());
+}
+
+TEST(SerpentineGateSelector, LatestResolvedCenterAndErrorAnchorTheNextLeg)
+{
+  auto config = test_config({3U, 3U});
+  config.minimum_gate_spacing_m = 2.0;
+  config.maximum_gate_spacing_m = 5.0;
+  config.maximum_transition_distance_m = 12.0;
+  config.target_rebind_radius_m = 0.8;
+  config.completed_exclusion_radius_m = 1.0;
+  SerpentineGateSelector selector(config, test_course_frame());
+  TestSnapshotStream snapshots{
+    kTrackerSourceInstance, kWorldFrameEpoch, kMonotonicClockEpoch, 1.0};
+  std::vector<GateTrack> first_leg{
+    track(10U, 1.0, 0.0, 1.0, GateShape::Circle),
+    track(11U, 5.0, 0.0, 1.0, GateShape::Circle),
+    track(12U, 9.0, 0.0, 1.0, GateShape::Circle),
+  };
+  double now_s = 10.1;
+  for (std::size_t slot = 0U; slot < first_leg.size(); ++slot) {
+    if (slot == 2U) {
+      first_leg.back().center[1] = 0.2;
+      first_leg.back().center_error_radius_m = 0.4;
+    }
+    const auto snapshot = snapshots.update(first_leg, now_s);
+    const auto selection = selector.select(snapshot);
+    ASSERT_EQ(selection.status, SerpentineSelectionStatus::TargetReady);
+    ASSERT_TRUE(selection.active_target.has_value());
+    ASSERT_EQ(
+      selector.confirm_crossing(
+        {kWorldFrameEpoch, selection.active_target->slot,
+          selection.active_target->track.id, now_s + 0.01, true}),
+      CrossingResult::Accepted);
+    now_s += 0.05;
+  }
+
+  const auto second_leg = snapshots.update(
+    {track(20U, 9.0, 2.0, 1.0, GateShape::Circle, now_s),
+      track(21U, 5.0, 2.0, 1.0, GateShape::Circle, now_s),
+      track(22U, 1.0, 2.0, 1.0, GateShape::Circle, now_s)},
+    now_s);
+  const auto selection = selector.select(second_leg);
+
+  EXPECT_EQ(selection.status, SerpentineSelectionStatus::NeedMoreEvidence);
+  EXPECT_FALSE(selection.active_target.has_value());
+}
+
+TEST(SerpentineGateSelector, DiagonalSpacingProjectionFailsClosedWithUncertainty)
+{
+  auto config = test_config({3U});
+  config.minimum_gate_spacing_m = 1.99;
+  const double component = std::sqrt(0.5);
+  std::vector<GateTrack> tracks{
+    track(10U, 3.0 * component, 3.0 * component, 1.0, GateShape::Circle),
+    track(11U, 5.0 * component, 5.0 * component, 1.0, GateShape::Circle),
+    track(12U, 7.0 * component, 7.0 * component, 1.0, GateShape::Circle),
+  };
+  for (auto & candidate : tracks) {
+    candidate.center_error_radius_m = 0.01;
+  }
+  SealedSelectorHarness selector(
+    config, test_course_frame(
+      kTrackerSourceInstance, kWorldFrameEpoch, kMonotonicClockEpoch,
+      0.7853981633974483));
+
+  const auto selection = selector.select(tracks, 10.1, kWorldFrameEpoch);
+
+  EXPECT_EQ(selection.status, SerpentineSelectionStatus::NeedMoreEvidence);
+  EXPECT_FALSE(selection.active_target.has_value());
+}
+
+TEST(SerpentineGateSelector, StartPositionErrorAndHeadingSlopeMustBeValid)
+{
+  auto negative = test_course_frame();
+  negative.start_position_error_radius_m = -0.1;
+  EXPECT_THROW(
+    SerpentineGateSelector(test_config({3U}), negative), std::invalid_argument);
+
+  auto infinite = test_course_frame();
+  infinite.start_position_error_radius_m =
+    std::numeric_limits<double>::infinity();
+  EXPECT_THROW(
+    SerpentineGateSelector(test_config({3U}), infinite), std::invalid_argument);
+
+  auto zero_slope = test_config({3U});
+  zero_slope.maximum_leg_lateral_slope = 0.0;
+  EXPECT_THROW(
+    SerpentineGateSelector(zero_slope, test_course_frame()),
+    std::invalid_argument);
+
+  auto infinite_slope = test_config({3U});
+  infinite_slope.maximum_leg_lateral_slope =
+    std::numeric_limits<double>::infinity();
+  EXPECT_THROW(
+    SerpentineGateSelector(infinite_slope, test_course_frame()),
+    std::invalid_argument);
+}
+
+TEST(SerpentineGateSelector, ExactSpacingThresholdFailsClosedAfterOutwardRounding)
+{
+  const std::vector<GateTrack> nominal{
+    track(10U, 3.0, 0.0, 1.0, GateShape::Circle),
+    track(11U, 4.0, 0.0, 1.0, GateShape::Circle),
+    track(12U, 5.0, 0.0, 1.0, GateShape::Circle),
+  };
+  SealedSelectorHarness threshold_selector(test_config({3U}), test_course_frame());
+  EXPECT_EQ(
+    threshold_selector.select(nominal, 10.1, kWorldFrameEpoch).status,
+    SerpentineSelectionStatus::NeedMoreEvidence);
+
+  auto wider_config = test_config({3U});
+  wider_config.minimum_gate_spacing_m = 0.99;
+  SealedSelectorHarness wider_selector(wider_config, test_course_frame());
+  const auto selection = wider_selector.select(nominal, 10.1, kWorldFrameEpoch);
+
+  EXPECT_EQ(selection.status, SerpentineSelectionStatus::TargetReady);
+  EXPECT_TRUE(selection.active_target.has_value());
+}
+
+TEST(SerpentineGateSelector, RebindProofRetainsTheAcquisitionErrorRadius)
+{
+  auto config = test_config({3U});
+  config.target_rebind_radius_m = 0.4;
+  std::vector<GateTrack> tracks{
+    track(10U, 3.0, 0.0, 1.0, GateShape::Circle),
+    track(11U, 5.0, 0.0, 1.0, GateShape::Circle),
+    track(12U, 7.0, 0.0, 1.0, GateShape::Circle),
+  };
+  tracks.front().center_error_radius_m = 0.1;
+  SealedSelectorHarness selector(config, test_course_frame(), 0.6);
+  ASSERT_EQ(
+    selector.select(tracks, 10.1, kWorldFrameEpoch).status,
+    SerpentineSelectionStatus::TargetReady);
+
+  tracks.front().center[0] = 3.25;
+  const auto selection = selector.select(tracks, 10.2, kWorldFrameEpoch);
+
+  EXPECT_EQ(selection.status, SerpentineSelectionStatus::ReacquirePending);
+  EXPECT_FALSE(selection.active_target.has_value());
+}
+
+TEST(SerpentineGateSelector, RuntimeRoundingModeChangeRevokesTargetAuthority)
+{
+  SerpentineGateSelector selector(test_config({3U}), test_course_frame());
+  TestSnapshotStream snapshots;
+  const std::vector<GateTrack> tracks{
+    track(10U, 3.0, 0.0, 1.0, GateShape::Circle),
+    track(11U, 5.0, 0.0, 1.0, GateShape::Circle),
+    track(12U, 7.0, 0.0, 1.0, GateShape::Circle),
+  };
+  const auto initial_snapshot = snapshots.update(tracks, 10.1);
+  const auto target = selector.select(initial_snapshot);
+  ASSERT_EQ(target.status, SerpentineSelectionStatus::TargetReady);
+  ASSERT_TRUE(target.active_target.has_value());
+  const auto later_snapshot = snapshots.update(tracks, 10.2);
+  const int original_rounding_mode = std::fegetround();
+  ASSERT_EQ(original_rounding_mode, FE_TONEAREST);
+  if (std::fesetround(FE_DOWNWARD) != 0) {
+    GTEST_SKIP() << "platform cannot change the process rounding mode";
+  }
+
+  const auto selection = selector.select(later_snapshot);
+  const int restore_result = std::fesetround(original_rounding_mode);
+
+  ASSERT_EQ(restore_result, 0);
+  EXPECT_EQ(selection.status, SerpentineSelectionStatus::InvalidInput);
+  EXPECT_FALSE(selection.active_target.has_value());
+  EXPECT_EQ(
+    selector.confirm_crossing(
+      {kWorldFrameEpoch, target.active_target->slot,
+        target.active_target->track.id, 10.15, true}),
+    CrossingResult::NoActiveTarget);
 }
 
 }  // namespace
