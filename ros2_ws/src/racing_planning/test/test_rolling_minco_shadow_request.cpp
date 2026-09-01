@@ -335,6 +335,13 @@ TEST(RollingMincoShadowRequest, RejectsInvalidStartHeadingAndPolicy)
     build_uncertified_rolling_minco_shadow_candidate(
       prefix, make_start(), 0.0, invalid_policy).status,
     RollingMincoShadowBuildStatus::InvalidPolicy);
+  invalid_policy = test_policy();
+  invalid_policy.nominal_speed_m_s =
+    std::numeric_limits<double>::denorm_min();
+  EXPECT_EQ(
+    build_uncertified_rolling_minco_shadow_candidate(
+      prefix, make_start(), 0.0, invalid_policy).status,
+    RollingMincoShadowBuildStatus::InvalidPolicy);
 
   const std::array<double RollingMincoShadowPolicy::*, 5U> scalar_fields{{
     &RollingMincoShadowPolicy::nominal_speed_m_s,

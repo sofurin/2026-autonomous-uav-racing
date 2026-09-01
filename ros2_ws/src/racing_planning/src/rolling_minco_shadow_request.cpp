@@ -183,19 +183,24 @@ build_uncertified_rolling_minco_shadow_candidate(
     double total_duration_s = 0.0;
     auto previous_position = event_time_start.translation.position;
     const auto append_piece_duration =
-      [&policy, &request, &total_duration_s](const double distance_m) {
+      [&policy, &request, &total_duration_s](const double distance_m) ->
+      std::optional<RollingMincoShadowBuildStatus> {
         const double raw_duration_s = distance_m / policy.nominal_speed_m_s;
+        if (!std::isfinite(raw_duration_s)) {
+          return RollingMincoShadowBuildStatus::InvalidPolicy;
+        }
         const double duration_s = std::clamp(
           raw_duration_s, policy.minimum_piece_duration_s,
           policy.maximum_piece_duration_s);
-        if (!std::isfinite(duration_s) ||
-          duration_s > policy.maximum_total_duration_s - total_duration_s)
-        {
-          return false;
+        if (!std::isfinite(duration_s)) {
+          return RollingMincoShadowBuildStatus::InvalidPolicy;
+        }
+        if (duration_s > policy.maximum_total_duration_s - total_duration_s) {
+          return RollingMincoShadowBuildStatus::TotalDurationLimitExceeded;
         }
         request.piece_durations_s.push_back(duration_s);
         total_duration_s += duration_s;
-        return true;
+        return std::nullopt;
       };
 
     for (std::size_t index = 0U; index < source_prefix.gate_count(); ++index) {
@@ -204,9 +209,9 @@ build_uncertified_rolling_minco_shadow_candidate(
       if (!distance_m.has_value()) {
         return failure(RollingMincoShadowBuildStatus::BackendRequestRejected);
       }
-      if (!append_piece_duration(*distance_m)) {
-        return failure(
-          RollingMincoShadowBuildStatus::TotalDurationLimitExceeded);
+      const auto duration_failure = append_piece_duration(*distance_m);
+      if (duration_failure.has_value()) {
+        return failure(*duration_failure);
       }
       request.interior_positions_m.push_back(gate_center);
       request.interior_yaw_states.push_back({unwrapped_heading, 0.0, 0.0});
@@ -228,8 +233,9 @@ build_uncertified_rolling_minco_shadow_candidate(
     if (!stop_distance_m.has_value()) {
       return failure(RollingMincoShadowBuildStatus::BackendRequestRejected);
     }
-    if (!append_piece_duration(*stop_distance_m)) {
-      return failure(RollingMincoShadowBuildStatus::TotalDurationLimitExceeded);
+    const auto duration_failure = append_piece_duration(*stop_distance_m);
+    if (duration_failure.has_value()) {
+      return failure(*duration_failure);
     }
     request.terminal = {{terminal_position, {}, {}}, {unwrapped_heading, 0.0, 0.0}};
 
