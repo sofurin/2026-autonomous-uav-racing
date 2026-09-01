@@ -581,6 +581,43 @@ TEST(SerpentineGateSelector, FreshPrefixRejectsAnUncertainExactFutureTrack)
     (LogicalGateSlot{0U, 1U, 1U}));
 }
 
+TEST(SerpentineGateSelector, FreshPrefixDistinguishesAnIncompatibleExactTrack)
+{
+  SerpentineGateSelector selector(
+    test_config({3U}), test_course_frame());
+  TestSnapshotStream snapshots{
+    kTrackerSourceInstance, kWorldFrameEpoch, kMonotonicClockEpoch, 0.9};
+  std::vector<GateTrack> gates{
+    track(10U, 3.0, 0.0, 1.0, GateShape::Circle),
+    track(11U, 5.0, 0.0, 1.0, GateShape::Circle),
+    track(12U, 7.0, 0.0, 1.0, GateShape::Circle),
+  };
+  ASSERT_EQ(
+    selector.select_with_ordered_fresh_prefix(
+      snapshots.update(gates, 10.1)).selection().status,
+    SerpentineSelectionStatus::TargetReady);
+  gates[1U].center[0] = 5.6;
+
+  const auto refreshed = selector.select_with_ordered_fresh_prefix(
+    snapshots.update(gates, 10.2));
+
+  ASSERT_EQ(
+    refreshed.selection().status,
+    SerpentineSelectionStatus::TargetReady);
+  ASSERT_TRUE(refreshed.ordered_fresh_gate_prefix().has_value());
+  const auto & prefix = *refreshed.ordered_fresh_gate_prefix();
+  EXPECT_EQ(prefix.gate_count(), 1U);
+  EXPECT_EQ(
+    prefix.stop_reason(),
+    OrderedFreshGatePrefixStopReason::FutureExactTrackIncompatible);
+  ASSERT_TRUE(prefix.first_blocked_slot().has_value());
+  EXPECT_EQ(
+    *prefix.first_blocked_slot(),
+    (LogicalGateSlot{0U, 1U, 1U}));
+  EXPECT_EQ(prefix.possible_candidate_count(), 0U);
+  EXPECT_EQ(prefix.compatible_candidate_count(), 0U);
+}
+
 TEST(SerpentineGateSelector, FreshPrefixRejectsAFutureSlotCompetitor)
 {
   SerpentineGateSelector selector(

@@ -664,6 +664,7 @@ SerpentineGateSelector::select_with_ordered_fresh_prefix(
     const GateTrack * exact = nullptr;
     bool exact_present = false;
     bool exact_eligible = false;
+    bool exact_possible = false;
     std::size_t possible_candidate_count = 0U;
     std::size_t compatible_candidate_count = 0U;
     std::size_t cross_slot_conflict_count = 0U;
@@ -683,6 +684,9 @@ SerpentineGateSelector::select_with_ordered_fresh_prefix(
           config_.target_rebind_radius_m))
       {
         continue;
+      }
+      if (track.id == planned.track_id) {
+        exact_possible = true;
       }
       ++possible_candidate_count;
 
@@ -735,6 +739,12 @@ SerpentineGateSelector::select_with_ordered_fresh_prefix(
     if (!exact_eligible) {
       prefix.stop_reason_ =
         OrderedFreshGatePrefixStopReason::FutureExactTrackIneligible;
+      prefix.first_blocked_slot_ = planned.slot;
+      break;
+    }
+    if (!exact_possible) {
+      prefix.stop_reason_ =
+        OrderedFreshGatePrefixStopReason::FutureExactTrackIncompatible;
       prefix.first_blocked_slot_ = planned.slot;
       break;
     }

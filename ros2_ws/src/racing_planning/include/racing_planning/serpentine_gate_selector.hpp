@@ -210,6 +210,10 @@ enum class OrderedFreshGatePrefixStopReason : std::uint8_t
   FutureSlotAmbiguous = 5U,
   CrossSlotConflict = 6U,
   InternalPlanInvariant = 7U,
+  // The exact ID is fresh/eligible, but its conservative enclosure is wholly
+  // outside the locked slot's possible rebind region. Kept distinct from an
+  // overlapping enclosure that merely cannot prove certain compatibility.
+  FutureExactTrackIncompatible = 8U,
 };
 
 // Non-forgeable ordered geometry from exactly one selector-admitted snapshot.
