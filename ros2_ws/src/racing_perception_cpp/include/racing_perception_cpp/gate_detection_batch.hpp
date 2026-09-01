@@ -190,7 +190,9 @@ try_make_gate_detection(const Obstacle &obstacle,
   message.geometry_confidence = static_cast<float>(geometry_confidence);
 
   if (obstacle.kind == ObstacleKind::SquareFrame) {
-    if (!finite_positive(obstacle.width) || !finite_positive(obstacle.height))
+    if (!finite_positive(obstacle.width) || !finite_positive(obstacle.height) ||
+        obstacle.width <= config.rectangle_opening_width_m ||
+        obstacle.height <= config.rectangle_opening_height_m)
       return std::nullopt;
     message.shape = racing_interfaces::msg::GateDetection::SHAPE_RECTANGLE;
     message.measured_outer_width_m = static_cast<float>(obstacle.width);

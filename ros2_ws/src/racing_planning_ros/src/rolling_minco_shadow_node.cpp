@@ -23,6 +23,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <deque>
 #include <limits>
 #include <memory>
 #include <stdexcept>
@@ -44,7 +45,19 @@ constexpr char kRollingMincoResultTopic[] =
 constexpr std::size_t kOdometryHistoryDepth = 64U;
 constexpr std::size_t kDetectionHistoryDepth = 1U;
 constexpr std::size_t kOutputHistoryDepth = 16U;
+constexpr std::size_t kPendingDetectionHardCap = 16U;
 constexpr double kPi = 3.141592653589793238462643383279502884;
+
+enum class PendingDetectionProcessStatus : std::uint8_t
+{
+  Consumed = 0U,
+  AwaitingOdometry = 1U,
+};
+
+enum class PendingDetectionQueueRejectionReason : std::uint8_t
+{
+  OverflowDroppedOldest = 1U,
+};
 
 bool finite(const double value) noexcept
 {
@@ -185,7 +198,7 @@ public:
       kGateDetectionsTopic, detections_qos,
       [this](
         racing_interfaces::msg::GateDetectionArray::ConstSharedPtr message) {
-        on_gate_detections(*message);
+        on_gate_detections(std::move(message));
       });
 
     RCLCPP_INFO(
@@ -531,19 +544,55 @@ private:
     if (status != OpenVinsOdometryIngestStatus::Accepted) {
       log_rejection(
         "openvins_odometry_ingest", status, 0U, message.header.stamp);
+      return;
     }
+    drain_pending_detections();
   }
 
   void on_gate_detections(
+    racing_interfaces::msg::GateDetectionArray::ConstSharedPtr detections)
+  {
+    if (pending_detections_.size() == kPendingDetectionHardCap) {
+      const auto & dropped = *pending_detections_.front();
+      log_rejection(
+        "pending_detection_queue",
+        PendingDetectionQueueRejectionReason::OverflowDroppedOldest,
+        dropped.source_frame_index, dropped.header.stamp);
+      pending_detections_.pop_front();
+    }
+    pending_detections_.push_back(std::move(detections));
+    drain_pending_detections();
+  }
+
+  void drain_pending_detections()
+  {
+    while (!pending_detections_.empty()) {
+      const auto status = process_gate_detections(
+        *pending_detections_.front());
+      if (status == PendingDetectionProcessStatus::AwaitingOdometry) {
+        return;
+      }
+      pending_detections_.pop_front();
+    }
+  }
+
+  PendingDetectionProcessStatus process_gate_detections(
     const racing_interfaces::msg::GateDetectionArray & detections)
   {
     auto state_result = openvins_parser_->try_make_event_state(
       detections.header, detections.source_frame_index);
     if (!state_result.accepted()) {
+      if (state_result.rejection_reason ==
+        OpenVinsEventStateRejectionReason::NoOdometry ||
+        state_result.rejection_reason ==
+        OpenVinsEventStateRejectionReason::ExtrapolationForbidden)
+      {
+        return PendingDetectionProcessStatus::AwaitingOdometry;
+      }
       log_rejection(
         "openvins_event_state", state_result.rejection_reason,
         detections.source_frame_index, detections.header.stamp);
-      return;
+      return PendingDetectionProcessStatus::Consumed;
     }
     const auto & event_state = *state_result.event_state;
 
@@ -557,7 +606,7 @@ private:
         static_cast<int>(detections.header.stamp.sec),
         static_cast<unsigned int>(detections.header.stamp.nanosec),
         error.what());
-      return;
+      return PendingDetectionProcessStatus::Consumed;
     }
 
     auto conversion = try_make_gate_observation_batch(
@@ -567,7 +616,7 @@ private:
       log_rejection(
         "gate_observation_conversion", conversion.rejection_reason(),
         detections.source_frame_index, detections.header.stamp);
-      return;
+      return PendingDetectionProcessStatus::Consumed;
     }
 
     auto snapshot_result = try_make_gate_track_event_snapshot(
@@ -577,7 +626,7 @@ private:
       log_rejection(
         "gate_track_event", snapshot_result.rejection_reason,
         detections.source_frame_index, detections.header.stamp);
-      return;
+      return PendingDetectionProcessStatus::Consumed;
     }
 
     auto selected_result = try_select_gate_track_event(
@@ -586,7 +635,7 @@ private:
       log_rejection(
         "gate_track_selection_event", selected_result.rejection_reason,
         detections.source_frame_index, detections.header.stamp);
-      return;
+      return PendingDetectionProcessStatus::Consumed;
     }
     const auto & selected_event = *selected_result.selected_event;
 
@@ -595,7 +644,7 @@ private:
       log_rejection(
         "shadow_selection_adapter", selection_message.rejection_reason,
         detections.source_frame_index, detections.header.stamp);
-      return;
+      return PendingDetectionProcessStatus::Consumed;
     }
 
     auto build_result = try_build_uncertified_rolling_minco_shadow_event(
@@ -604,7 +653,7 @@ private:
       log_rejection(
         "rolling_minco_event_builder", build_result.rejection_reason,
         detections.source_frame_index, detections.header.stamp);
-      return;
+      return PendingDetectionProcessStatus::Consumed;
     }
 
     auto result_message = try_make_rolling_minco_shadow_result(
@@ -614,13 +663,14 @@ private:
       log_rejection(
         "rolling_minco_result_adapter", result_message.rejection_reason,
         detections.source_frame_index, detections.header.stamp);
-      return;
+      return PendingDetectionProcessStatus::Consumed;
     }
 
     // The observable pair is emitted in deterministic callback order. Both
     // messages were produced by typed adapters from the same sealed event.
     selection_publisher_->publish(std::move(*selection_message.message));
     rolling_result_publisher_->publish(std::move(*result_message.message));
+    return PendingDetectionProcessStatus::Consumed;
   }
 
   NodeConfiguration configuration_{};
@@ -637,6 +687,8 @@ private:
     odometry_subscription_{};
   rclcpp::Subscription<racing_interfaces::msg::GateDetectionArray>::SharedPtr
     detections_subscription_{};
+  std::deque<racing_interfaces::msg::GateDetectionArray::ConstSharedPtr>
+    pending_detections_{};
   rclcpp::node_interfaces::OnSetParametersCallbackHandle::SharedPtr
     parameter_change_guard_{};
 };

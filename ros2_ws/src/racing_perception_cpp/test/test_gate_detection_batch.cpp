@@ -102,6 +102,14 @@ TEST(GateDetectionBatch, RectangleCarriesAperturePoseAndDistinctDimensions) {
                   .norm() < 1e-9);
 }
 
+TEST(GateDetectionBatch, RejectsRectangleWithoutMeasuredOuterMargin) {
+  auto obstacle = rectangle_obstacle();
+  obstacle.width = test_config().rectangle_opening_width_m;
+  obstacle.height = test_config().rectangle_opening_height_m;
+
+  EXPECT_FALSE(try_make_gate_detection(obstacle, test_config()).has_value());
+}
+
 TEST(GateDetectionBatch, CircleUsesShapeSpecificRadiusAndFallbackConfidence) {
   auto obstacle = circle_obstacle();
   obstacle.guidance_confidence = std::numeric_limits<double>::quiet_NaN();

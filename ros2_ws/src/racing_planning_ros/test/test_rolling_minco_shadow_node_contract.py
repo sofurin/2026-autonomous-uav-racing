@@ -126,3 +126,18 @@ def test_every_rejection_log_has_event_correlation_fields() -> None:
         "rolling_minco_result_adapter",
     ):
         assert f'"{stage}"' in source
+
+
+def test_future_camera_event_waits_for_odometry_without_reordering() -> None:
+    source, _, _ = _texts()
+
+    assert "kPendingDetectionHardCap" in source
+    assert "pending_detections_.push_back" in source
+    assert "drain_pending_detections()" in source
+    assert "pending_detections_.front()" in source
+    assert "OpenVinsEventStateRejectionReason::NoOdometry" in source
+    assert "OpenVinsEventStateRejectionReason::ExtrapolationForbidden" in source
+    assert source.index("ingest_openvins_odometry(message)") < source.index(
+        "drain_pending_detections();"
+    )
+    assert "pending_detections_.pop_front()" in source
