@@ -259,7 +259,7 @@ TEST(GateObservationAdapter, RejectsTransformForDifferentDetectorBatch)
   EXPECT_FALSE(result.batch.has_value());
 }
 
-TEST(GateObservationAdapter, RejectsZeroAndNonExactEventTimestamps)
+TEST(GateObservationAdapter, AcceptsClockOriginAndRejectsNonExactEventTimestamps)
 {
   auto zero_batch = valid_rectangle_batch();
   zero_batch.header.stamp.sec = 0;
@@ -268,9 +268,10 @@ TEST(GateObservationAdapter, RejectsZeroAndNonExactEventTimestamps)
   zero_transform.target_from_source.header.stamp = zero_batch.header.stamp;
   const auto zero_result = try_make_gate_observation_batch(
     zero_batch, zero_transform, valid_provenance(), valid_config());
-  EXPECT_EQ(
-    zero_result.rejection_reason,
-    GateObservationBatchRejectionReason::InvalidTimestamp);
+  ASSERT_TRUE(zero_result.accepted());
+  ASSERT_TRUE(zero_result.batch.has_value());
+  EXPECT_DOUBLE_EQ(zero_result.batch->snapshot_time_s, 0.0);
+  EXPECT_NE(zero_result.batch->exact_event_time_token, 0U);
 
   auto shifted_transform = valid_transform();
   ++shifted_transform.target_from_source.header.stamp.nanosec;

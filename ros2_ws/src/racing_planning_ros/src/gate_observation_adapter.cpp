@@ -1,4 +1,5 @@
 #include "racing_planning_ros/gate_observation_adapter.hpp"
+#include "racing_planning_ros/ros_event_time_token.hpp"
 
 #include <algorithm>
 #include <array>
@@ -175,8 +176,7 @@ bool valid_config(const GateObservationAdapterConfig & config) noexcept
 
 bool valid_stamp(const builtin_interfaces::msg::Time & stamp) noexcept
 {
-  return stamp.sec >= 0 && stamp.nanosec < kNanosecondsPerSecond &&
-         (stamp.sec != 0 || stamp.nanosec != 0U);
+  return stamp.sec >= 0 && stamp.nanosec < kNanosecondsPerSecond;
 }
 
 bool same_stamp(
@@ -547,7 +547,7 @@ GateObservationBatchConversionResult try_make_gate_observation_batch(
     }
 
     const double batch_stamp_s = stamp_seconds(detections.header.stamp);
-    if (!std::isfinite(batch_stamp_s) || batch_stamp_s <= 0.0) {
+    if (!std::isfinite(batch_stamp_s) || batch_stamp_s < 0.0) {
       return rejected(Reason::InvalidTimestamp);
     }
     racing_planning::GateObservationBatch output;
@@ -555,6 +555,7 @@ GateObservationBatchConversionResult try_make_gate_observation_batch(
     output.world_frame_epoch = provenance.world_frame_epoch;
     output.monotonic_clock_epoch = provenance.monotonic_clock_epoch;
     output.snapshot_time_s = batch_stamp_s;
+    output.exact_event_time_token = ros_event_time_token(detections.header.stamp);
     output.observations.reserve(detections.detections.size());
     for (const auto & detection : detections.detections) {
       const std::uint8_t shape_bit =

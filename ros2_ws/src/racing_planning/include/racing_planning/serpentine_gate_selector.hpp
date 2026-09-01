@@ -120,6 +120,50 @@ enum class SerpentineSelectionReason : std::uint8_t
   RebindUncertainCandidate = 24U,
 };
 
+// Stable core contract shared by selector telemetry adapters. This describes
+// status/reason type validity; a boundary must additionally validate the
+// concrete snapshot state and active-target invariants for the call.
+constexpr bool is_valid_serpentine_selection_status_reason_pair(
+  const SerpentineSelectionStatus status,
+  const SerpentineSelectionReason reason) noexcept
+{
+  switch (status) {
+    case SerpentineSelectionStatus::TargetReady:
+      return reason == SerpentineSelectionReason::TargetResolved;
+    case SerpentineSelectionStatus::NeedMoreEvidence:
+      return reason == SerpentineSelectionReason::CandidateTracksInsufficient ||
+             reason == SerpentineSelectionReason::ProjectionNumericInvalid ||
+             reason == SerpentineSelectionReason::NoRobustHypothesis ||
+             reason == SerpentineSelectionReason::InternalPlanUnavailable;
+    case SerpentineSelectionStatus::Ambiguous:
+      return reason == SerpentineSelectionReason::HypothesisBudgetExhausted ||
+             reason == SerpentineSelectionReason::MultipleRobustHypotheses ||
+             reason == SerpentineSelectionReason::UnselectedTrackConflict ||
+             reason == SerpentineSelectionReason::RebindFutureSlotConflict ||
+             reason == SerpentineSelectionReason::RebindMultipleCandidates ||
+             reason == SerpentineSelectionReason::DuplicateEligibleTrackId ||
+             reason == SerpentineSelectionReason::CandidateLimitExceeded;
+    case SerpentineSelectionStatus::ReacquirePending:
+      return reason == SerpentineSelectionReason::RebindNoCandidate ||
+             reason == SerpentineSelectionReason::RebindUncertainCandidate ||
+             reason == SerpentineSelectionReason::TargetLeaseExpired;
+    case SerpentineSelectionStatus::CourseComplete:
+      return reason == SerpentineSelectionReason::CourseCompleted;
+    case SerpentineSelectionStatus::ResetRequired:
+      return reason == SerpentineSelectionReason::ResetLatched ||
+             reason == SerpentineSelectionReason::NumericEnvironmentUnsupported ||
+             reason == SerpentineSelectionReason::SnapshotProvenanceMismatch ||
+             reason == SerpentineSelectionReason::SnapshotRollback ||
+             reason == SerpentineSelectionReason::InternalFailure ||
+             reason == SerpentineSelectionReason::RebindAliasBudgetExhausted;
+    case SerpentineSelectionStatus::InvalidInput:
+      return reason == SerpentineSelectionReason::InvalidSnapshot ||
+             reason == SerpentineSelectionReason::SnapshotTimeInvalid ||
+             reason == SerpentineSelectionReason::ProjectionNumericInvalid;
+  }
+  return false;
+}
+
 // Bounded scalar-only observability. Hypothesis and conflict counts may
 // saturate once the selector has enough evidence to prove ambiguity. No gate
 // identity, geometry, shape, timestamp, or future-slot detail is exposed.
