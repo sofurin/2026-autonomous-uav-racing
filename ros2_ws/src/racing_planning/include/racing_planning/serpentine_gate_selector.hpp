@@ -41,10 +41,13 @@ struct CourseFrame
 {
   std::array<double, 2> start_position{};
   double start_heading_rad{0.0};
-  // Increment this whenever the fixed world frame or track-ID namespace changes,
-  // for example after a VIO reset or tracker restart. A mismatch requires an
-  // explicit reset instead of reusing locks.
+  // Planning accepts snapshots from exactly one externally allocated tracker
+  // instance, fixed world-frame epoch, and monotonic-clock namespace. All
+  // three identities must be nonzero and a mismatch latches ResetRequired
+  // until explicit reset.
+  std::uint64_t expected_tracker_source_instance{0U};
   std::uint64_t world_frame_epoch{0U};
+  std::uint64_t monotonic_clock_epoch{0U};
 };
 
 struct LogicalGateSlot
@@ -122,9 +125,7 @@ class SerpentineGateSelector
 public:
   SerpentineGateSelector(SerpentineCourseConfig config, CourseFrame course_frame);
 
-  SerpentineSelection select(
-    const std::vector<GateTrack> & tracks, double now_s,
-    std::uint64_t world_frame_epoch);
+  SerpentineSelection select(const GateTrackSnapshot & snapshot);
 
   CrossingResult confirm_crossing(const VerifiedGateCrossing & crossing);
 
@@ -140,11 +141,17 @@ private:
     LogicalGateSlot slot{};
     std::uint64_t track_id{0U};
     std::array<double, 3> locked_center{};
+    // True once this logical slot has been rebound away from its acquisition
+    // identity. It remains true so retries of the same sealed batch are
+    // authority-idempotent.
+    bool rebound{false};
   };
 
   bool track_is_eligible(const GateTrack & track, double now_s) const;
   std::vector<const GateTrack *> eligible_tracks(
     const std::vector<GateTrack> & tracks, double now_s) const;
+  SerpentineSelection select_tracks(
+    const std::vector<GateTrack> & tracks, double now_s);
   SerpentineSelection infer_and_lock_current_leg(
     const std::vector<const GateTrack *> & tracks, double now_s);
   SerpentineSelection resolve_active_target(
@@ -164,8 +171,9 @@ private:
   bool target_has_been_presented_{false};
   double target_ready_since_s_{0.0};
   double target_valid_until_s_{0.0};
-  bool has_select_time_{false};
-  double last_select_time_s_{0.0};
+  bool has_snapshot_cursor_{false};
+  std::uint64_t last_snapshot_batch_revision_{0U};
+  double last_snapshot_time_s_{0.0};
   bool reset_required_{false};
 };
 

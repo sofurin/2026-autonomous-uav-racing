@@ -120,6 +120,7 @@ target_include_directories(
 
 add_library(serpentine_gate_selector src/serpentine_gate_selector.cpp)
 target_compile_features(serpentine_gate_selector PUBLIC cxx_std_17)
+target_link_libraries(serpentine_gate_selector PUBLIC gate_track_manager)
 target_include_directories(
   serpentine_gate_selector
   PUBLIC

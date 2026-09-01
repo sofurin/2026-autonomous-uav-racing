@@ -39,6 +39,41 @@ double distance_xy(
   return std::hypot(left[0] - right[0], left[1] - right[1]);
 }
 
+long double distance_xyz(
+  const std::array<double, 3> & left, const std::array<double, 3> & right)
+{
+  const long double dx = static_cast<long double>(left[0]) -
+    static_cast<long double>(right[0]);
+  const long double dy = static_cast<long double>(left[1]) -
+    static_cast<long double>(right[1]);
+  const long double dz = static_cast<long double>(left[2]) -
+    static_cast<long double>(right[2]);
+  return std::sqrt(dx * dx + dy * dy + dz * dz);
+}
+
+bool rebind_is_possible(
+  const std::array<double, 3> & locked_center, const GateTrack & track,
+  const double rebind_radius_m)
+{
+  const long double nominal_distance = distance_xyz(locked_center, track.center);
+  const long double possible_reach =
+    static_cast<long double>(rebind_radius_m) +
+    static_cast<long double>(track.center_error_radius_m);
+  return std::isfinite(nominal_distance) &&
+         std::isfinite(possible_reach) && nominal_distance <= possible_reach;
+}
+
+bool rebind_is_certainly_compatible(
+  const std::array<double, 3> & locked_center, const GateTrack & track,
+  const double rebind_radius_m)
+{
+  const long double nominal_distance = distance_xyz(locked_center, track.center);
+  const long double worst_case_distance = nominal_distance +
+    static_cast<long double>(track.center_error_radius_m);
+  return std::isfinite(worst_case_distance) &&
+         worst_case_distance <= static_cast<long double>(rebind_radius_m);
+}
+
 struct ProjectedTrack
 {
   const GateTrack * track{nullptr};
@@ -118,7 +153,10 @@ SerpentineGateSelector::SerpentineGateSelector(
     config_.target_rebind_radius_m >= config_.minimum_gate_spacing_m ||
     config_.completed_exclusion_radius_m >= config_.minimum_gate_spacing_m ||
     !finite_array(course_frame_.start_position) ||
-    !finite(course_frame_.start_heading_rad))
+    !finite(course_frame_.start_heading_rad) ||
+    course_frame_.expected_tracker_source_instance == 0U ||
+    course_frame_.world_frame_epoch == 0U ||
+    course_frame_.monotonic_clock_epoch == 0U)
   {
     throw std::invalid_argument("invalid serpentine course configuration");
   }
@@ -133,8 +171,43 @@ SerpentineGateSelector::SerpentineGateSelector(
 }
 
 SerpentineSelection SerpentineGateSelector::select(
-  const std::vector<GateTrack> & tracks, const double now_s,
-  const std::uint64_t world_frame_epoch)
+  const GateTrackSnapshot & snapshot)
+{
+  if (reset_required_) {
+    return {SerpentineSelectionStatus::ResetRequired, std::nullopt};
+  }
+  if (!snapshot.valid()) {
+    revoke_target_authority();
+    return {SerpentineSelectionStatus::InvalidInput, std::nullopt};
+  }
+  if (snapshot.tracker_source_instance() !=
+    course_frame_.expected_tracker_source_instance ||
+    snapshot.world_frame_epoch() != course_frame_.world_frame_epoch ||
+    snapshot.monotonic_clock_epoch() !=
+    course_frame_.monotonic_clock_epoch)
+  {
+    reset_required_ = true;
+    revoke_target_authority();
+    return {SerpentineSelectionStatus::ResetRequired, std::nullopt};
+  }
+  if (has_snapshot_cursor_ &&
+    (snapshot.batch_revision() < last_snapshot_batch_revision_ ||
+    snapshot.snapshot_time_s() < last_snapshot_time_s_ ||
+    (snapshot.batch_revision() == last_snapshot_batch_revision_ &&
+    snapshot.snapshot_time_s() != last_snapshot_time_s_)))
+  {
+    reset_required_ = true;
+    revoke_target_authority();
+    return {SerpentineSelectionStatus::ResetRequired, std::nullopt};
+  }
+  has_snapshot_cursor_ = true;
+  last_snapshot_batch_revision_ = snapshot.batch_revision();
+  last_snapshot_time_s_ = snapshot.snapshot_time_s();
+  return select_tracks(snapshot.tracks(), snapshot.snapshot_time_s());
+}
+
+SerpentineSelection SerpentineGateSelector::select_tracks(
+  const std::vector<GateTrack> & tracks, const double now_s)
 {
   if (reset_required_) {
     return {SerpentineSelectionStatus::ResetRequired, std::nullopt};
@@ -143,18 +216,6 @@ SerpentineSelection SerpentineGateSelector::select(
     revoke_target_authority();
     return {SerpentineSelectionStatus::InvalidInput, std::nullopt};
   }
-  if (world_frame_epoch != course_frame_.world_frame_epoch) {
-    reset_required_ = true;
-    revoke_target_authority();
-    return {SerpentineSelectionStatus::ResetRequired, std::nullopt};
-  }
-  if (has_select_time_ && now_s < last_select_time_s_) {
-    reset_required_ = true;
-    revoke_target_authority();
-    return {SerpentineSelectionStatus::ResetRequired, std::nullopt};
-  }
-  has_select_time_ = true;
-  last_select_time_s_ = now_s;
   if (course_complete()) {
     return {SerpentineSelectionStatus::CourseComplete, std::nullopt};
   }
@@ -224,7 +285,12 @@ CrossingResult SerpentineGateSelector::confirm_crossing(
 
 void SerpentineGateSelector::reset(const CourseFrame course_frame)
 {
-  if (!finite_array(course_frame.start_position) || !finite(course_frame.start_heading_rad)) {
+  if (!finite_array(course_frame.start_position) ||
+    !finite(course_frame.start_heading_rad) ||
+    course_frame.expected_tracker_source_instance == 0U ||
+    course_frame.world_frame_epoch == 0U ||
+    course_frame.monotonic_clock_epoch == 0U)
+  {
     throw std::invalid_argument("invalid course frame");
   }
   course_frame_ = course_frame;
@@ -236,8 +302,9 @@ void SerpentineGateSelector::reset(const CourseFrame course_frame)
   completed_track_ids_.clear();
   completed_centers_.clear();
   revoke_target_authority();
-  has_select_time_ = false;
-  last_select_time_s_ = 0.0;
+  has_snapshot_cursor_ = false;
+  last_snapshot_batch_revision_ = 0U;
+  last_snapshot_time_s_ = 0.0;
   reset_required_ = false;
 }
 
@@ -261,6 +328,9 @@ bool SerpentineGateSelector::track_is_eligible(
   if (track.id == 0U || !track.confirmed || track.last_observation_partial ||
     !finite_array(track.center) || !finite_array(track.normal) ||
     !finite(normal_norm_squared) || normal_norm_squared <= 1.0e-12 ||
+    track.geometry_revision == 0U ||
+    !finite(track.center_error_radius_m) || track.center_error_radius_m < 0.0 ||
+    !finite(track.normal_angle_error_rad) || track.normal_angle_error_rad < 0.0 ||
     !finite(track.quality) || track.quality < config_.minimum_track_quality ||
     track.quality > 1.0 || !finite(track.last_seen_s) ||
     track.last_seen_s > now_s || now_s - track.last_seen_s > config_.maximum_track_age_s)
@@ -536,7 +606,7 @@ SerpentineSelection SerpentineGateSelector::infer_and_lock_current_leg(
     const auto * track = best.ordered[slot_index].track;
     active_leg_plan_.push_back(
       {{current_leg_index_, slot_index, course_index(current_leg_index_, slot_index)},
-        track->id, track->center});
+        track->id, track->center, false});
   }
   current_slot_index_ = 0U;
   revoke_target_authority();
@@ -552,11 +622,13 @@ SerpentineSelection SerpentineGateSelector::resolve_active_target(
   }
   auto & active = active_leg_plan_[current_slot_index_];
   const GateTrack * exact = nullptr;
+  std::vector<const GateTrack *> possible;
   std::vector<const GateTrack *> compatible;
   bool geometric_conflict = false;
   for (const auto * track : tracks) {
-    const double active_distance = distance_xy(active.locked_center, track->center);
-    if (active_distance > config_.target_rebind_radius_m) {
+    if (!rebind_is_possible(
+        active.locked_center, *track, config_.target_rebind_radius_m))
+    {
       continue;
     }
 
@@ -568,43 +640,51 @@ SerpentineSelection SerpentineGateSelector::resolve_active_target(
       const auto & other = active_leg_plan_[index];
       reserved_for_other_slot = reserved_for_other_slot || track->id == other.track_id;
       overlaps_other_slot = overlaps_other_slot ||
-        distance_xy(other.locked_center, track->center) <= config_.target_rebind_radius_m;
+        rebind_is_possible(
+        other.locked_center, *track, config_.target_rebind_radius_m);
     }
     if (reserved_for_other_slot || overlaps_other_slot) {
       geometric_conflict = true;
       continue;
     }
-    compatible.push_back(track);
-    if (track->id == active.track_id) {
-      exact = track;
+    possible.push_back(track);
+    if (rebind_is_certainly_compatible(
+        active.locked_center, *track, config_.target_rebind_radius_m))
+    {
+      compatible.push_back(track);
+      if (track->id == active.track_id) {
+        exact = track;
+      }
     }
   }
 
-  if (compatible.size() > 1U || geometric_conflict) {
+  if (possible.size() > 1U || compatible.size() > 1U || geometric_conflict) {
     revoke_target_authority();
     return {SerpentineSelectionStatus::Ambiguous, std::nullopt};
   }
 
-  const GateTrack * resolved = exact;
-  bool rebound = false;
-  if (resolved == nullptr) {
-    if (compatible.empty()) {
-      revoke_target_authority();
-      return {SerpentineSelectionStatus::ReacquirePending, std::nullopt};
-    }
-    resolved = compatible.front();
-    active.track_id = resolved->id;
-    rebound = true;
+  if (possible.empty() || compatible.empty()) {
+    revoke_target_authority();
+    return {SerpentineSelectionStatus::ReacquirePending, std::nullopt};
   }
 
-  if (!target_has_been_presented_ || rebound) {
+  const GateTrack * resolved = exact;
+  bool rebound_event = false;
+  if (resolved == nullptr) {
+    resolved = compatible.front();
+    active.track_id = resolved->id;
+    active.rebound = true;
+    rebound_event = true;
+  }
+
+  if (!target_has_been_presented_ || rebound_event) {
     target_ready_since_s_ = now_s;
   }
   target_has_been_presented_ = true;
   target_valid_until_s_ = resolved->last_seen_s + config_.maximum_track_age_s;
   return {
     SerpentineSelectionStatus::TargetReady,
-    SerpentineTarget{active.slot, *resolved, active.locked_center, rebound}};
+    SerpentineTarget{active.slot, *resolved, active.locked_center, active.rebound}};
 }
 
 std::size_t SerpentineGateSelector::course_index(
