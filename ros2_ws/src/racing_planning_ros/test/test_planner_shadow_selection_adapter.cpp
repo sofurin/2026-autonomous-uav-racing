@@ -41,7 +41,6 @@ GateObservationBatch empty_batch()
   batch.world_frame_epoch = 202U;
   batch.monotonic_clock_epoch = 303U;
   batch.snapshot_time_s = 12.25;
-  batch.exact_event_time_token = ros_event_time_token(world_header().stamp);
   return batch;
 }
 
@@ -88,7 +87,7 @@ PlannerShadowSelectionConversionResult try_make_planner_shadow_selection(
   const SerpentineSelection & selection)
 {
   return racing_planning_ros::try_make_planner_shadow_selection(
-    "global", header, snapshot, selection);
+    "global", header, ros_event_time_token(header.stamp), snapshot, selection);
 }
 
 TEST(PlannerShadowSelectionAdapter, MapsReadyTargetAndSnapshotProvenance)
@@ -386,7 +385,8 @@ TEST(PlannerShadowSelectionAdapter, RejectsWorldFrameRelabeling)
   camera_header.frame_id = "camera_depth_optical_frame";
 
   const auto result = racing_planning_ros::try_make_planner_shadow_selection(
-    "global", camera_header, snapshot, selection);
+    "global", camera_header, ros_event_time_token(camera_header.stamp),
+    snapshot, selection);
 
   EXPECT_FALSE(result.accepted());
   EXPECT_FALSE(result.message.has_value());
@@ -457,7 +457,6 @@ TEST(PlannerShadowSelectionAdapter, RejectsOneNanosecondMismatchAtUnixEpochScale
   auto exact_header = world_header();
   exact_header.stamp.sec = 1700000000;
   exact_header.stamp.nanosec = 0U;
-  batch.exact_event_time_token = ros_event_time_token(exact_header.stamp);
   const auto snapshot = manager.update(batch);
   auto mismatched = world_header();
   mismatched.stamp.sec = 1700000000;
@@ -470,8 +469,9 @@ TEST(PlannerShadowSelectionAdapter, RejectsOneNanosecondMismatchAtUnixEpochScale
   selection.status = SerpentineSelectionStatus::NeedMoreEvidence;
   selection.reason = SerpentineSelectionReason::CandidateTracksInsufficient;
 
-  const auto result = try_make_planner_shadow_selection(
-    mismatched, snapshot, selection);
+  const auto result = racing_planning_ros::try_make_planner_shadow_selection(
+    "global", mismatched, ros_event_time_token(exact_header.stamp),
+    snapshot, selection);
 
   EXPECT_FALSE(result.accepted());
   EXPECT_FALSE(result.message.has_value());
@@ -510,6 +510,33 @@ TEST(PlannerShadowSelectionAdapter, InvalidSnapshotPreservesHeaderAndClearsProve
   EXPECT_FALSE(message.has_active_target);
 }
 
+TEST(PlannerShadowSelectionAdapter, InvalidSnapshotStillRequiresExactEventToken)
+{
+  GateTrackManager manager{GateTrackManagerProvenance{101U, 202U, 303U}};
+  auto moved_from = manager.update(empty_batch());
+  const auto valid_destination = std::move(moved_from);
+  ASSERT_TRUE(valid_destination.valid());
+  ASSERT_FALSE(moved_from.valid());
+  SerpentineSelection selection;
+  selection.status = SerpentineSelectionStatus::InvalidInput;
+  selection.reason = SerpentineSelectionReason::InvalidSnapshot;
+
+  auto result = racing_planning_ros::try_make_planner_shadow_selection(
+    "global", world_header(), 0U, moved_from, selection);
+  EXPECT_FALSE(result.accepted());
+  EXPECT_EQ(
+    result.rejection_reason,
+    PlannerShadowSelectionRejectionReason::SnapshotEventTokenUnavailable);
+
+  result = racing_planning_ros::try_make_planner_shadow_selection(
+    "global", world_header(), ros_event_time_token(world_header().stamp) + 1U,
+    moved_from, selection);
+  EXPECT_FALSE(result.accepted());
+  EXPECT_EQ(
+    result.rejection_reason,
+    PlannerShadowSelectionRejectionReason::HeaderSnapshotTimeMismatch);
+}
+
 TEST(PlannerShadowSelectionAdapter, RejectsHeaderTimestampMismatch)
 {
   GateTrackManager manager{GateTrackManagerProvenance{101U, 202U, 303U}};
@@ -530,7 +557,25 @@ TEST(PlannerShadowSelectionAdapter, RejectsHeaderTimestampMismatch)
     PlannerShadowSelectionRejectionReason::HeaderSnapshotTimeMismatch);
 }
 
-TEST(PlannerShadowSelectionAdapter, ZeroClockOriginTimestampIsPreserved)
+TEST(PlannerShadowSelectionAdapter, RejectsMissingAdjacentEventToken)
+{
+  GateTrackManager manager{GateTrackManagerProvenance{101U, 202U, 303U}};
+  const auto snapshot = manager.update(empty_batch());
+  SerpentineSelection selection;
+  selection.status = SerpentineSelectionStatus::NeedMoreEvidence;
+  selection.reason = SerpentineSelectionReason::CandidateTracksInsufficient;
+
+  const auto result = racing_planning_ros::try_make_planner_shadow_selection(
+    "global", world_header(), 0U, snapshot, selection);
+
+  EXPECT_FALSE(result.accepted());
+  EXPECT_FALSE(result.message.has_value());
+  EXPECT_EQ(
+    result.rejection_reason,
+    PlannerShadowSelectionRejectionReason::SnapshotEventTokenUnavailable);
+}
+
+TEST(PlannerShadowSelectionAdapter, RejectsUnassignedZeroTimestamp)
 {
   GateTrackManager manager{GateTrackManagerProvenance{101U, 202U, 303U}};
   auto batch = empty_batch();
@@ -538,7 +583,6 @@ TEST(PlannerShadowSelectionAdapter, ZeroClockOriginTimestampIsPreserved)
   auto header = world_header();
   header.stamp.sec = 0;
   header.stamp.nanosec = 0U;
-  batch.exact_event_time_token = ros_event_time_token(header.stamp);
   const auto snapshot = manager.update(batch);
   SerpentineSelection selection;
   selection.status = SerpentineSelectionStatus::NeedMoreEvidence;
@@ -547,14 +591,11 @@ TEST(PlannerShadowSelectionAdapter, ZeroClockOriginTimestampIsPreserved)
   const auto result = try_make_planner_shadow_selection(
     header, snapshot, selection);
 
-  ASSERT_TRUE(result.accepted());
-  ASSERT_TRUE(result.message.has_value());
-  const auto & message = *result.message;
-  EXPECT_EQ(message.header.frame_id, "global");
-  EXPECT_EQ(message.header.stamp.sec, 0);
-  EXPECT_EQ(message.header.stamp.nanosec, 0U);
-  EXPECT_EQ(message.tracker_source_instance, 101U);
-  EXPECT_EQ(message.status, ShadowMessage::STATUS_NEED_MORE_EVIDENCE);
+  EXPECT_FALSE(result.accepted());
+  EXPECT_FALSE(result.message.has_value());
+  EXPECT_EQ(
+    result.rejection_reason,
+    PlannerShadowSelectionRejectionReason::InvalidHeader);
 }
 
 }  // namespace

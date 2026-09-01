@@ -239,20 +239,6 @@ TEST(GateTrackManager, DiagnosticsStartAsAnAllZeroUnstampedRecord)
     GateTrackUpdateDiagnostics{});
 }
 
-TEST(GateTrackManager, CopiesOpaqueExactEventTimeTokenIntoSealedSnapshot)
-{
-  GateTrackManager manager{tracker_provenance(), {0.75, 1U, 2.0}};
-  auto batch = observation_batch({}, 12.25);
-  batch.exact_event_time_token = 987654321U;
-
-  auto snapshot = manager.update(batch);
-
-  EXPECT_EQ(snapshot.exact_event_time_token(), 987654321U);
-  auto moved = std::move(snapshot);
-  EXPECT_EQ(moved.exact_event_time_token(), 987654321U);
-  EXPECT_EQ(snapshot.exact_event_time_token(), 0U);
-}
-
 TEST(GateTrackManager, SuccessfulUpdatePublishesBoundedScalarDispositionDiagnostics)
 {
   GateTrackManager manager{tracker_provenance(), {0.75, 1U, 2.0}};

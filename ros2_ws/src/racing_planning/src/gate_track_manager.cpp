@@ -457,14 +457,12 @@ GateTrackSnapshot::GateTrackSnapshot(
   const std::uint64_t world_frame_epoch,
   const std::uint64_t monotonic_clock_epoch,
   const std::uint64_t batch_revision, const double snapshot_time_s,
-  const std::uint64_t exact_event_time_token,
   std::vector<GateTrack> tracks)
 : tracker_source_instance_(tracker_source_instance),
   world_frame_epoch_(world_frame_epoch),
   monotonic_clock_epoch_(monotonic_clock_epoch),
   batch_revision_(batch_revision),
   snapshot_time_s_(snapshot_time_s),
-  exact_event_time_token_(exact_event_time_token),
   tracks_(std::move(tracks))
 {
 }
@@ -475,7 +473,6 @@ GateTrackSnapshot::GateTrackSnapshot(GateTrackSnapshot && source) noexcept
   monotonic_clock_epoch_(source.monotonic_clock_epoch_),
   batch_revision_(source.batch_revision_),
   snapshot_time_s_(source.snapshot_time_s_),
-  exact_event_time_token_(source.exact_event_time_token_),
   tracks_(std::move(source.tracks_))
 {
   source.tracker_source_instance_ = 0U;
@@ -483,7 +480,6 @@ GateTrackSnapshot::GateTrackSnapshot(GateTrackSnapshot && source) noexcept
   source.monotonic_clock_epoch_ = 0U;
   source.batch_revision_ = 0U;
   source.snapshot_time_s_ = std::numeric_limits<double>::quiet_NaN();
-  source.exact_event_time_token_ = 0U;
   source.tracks_.clear();
 }
 
@@ -517,11 +513,6 @@ std::uint64_t GateTrackSnapshot::batch_revision() const noexcept
 double GateTrackSnapshot::snapshot_time_s() const noexcept
 {
   return snapshot_time_s_;
-}
-
-std::uint64_t GateTrackSnapshot::exact_event_time_token() const noexcept
-{
-  return exact_event_time_token_;
 }
 
 const std::vector<GateTrack> & GateTrackSnapshot::tracks() const noexcept
@@ -655,7 +646,7 @@ GateTrackSnapshot GateTrackManager::update(const GateObservationBatch & batch)
   GateTrackSnapshot snapshot{
     provenance_.tracker_source_instance, provenance_.world_frame_epoch,
     provenance_.monotonic_clock_epoch, next_batch_revision,
-    batch.snapshot_time_s, batch.exact_event_time_token,
+    batch.snapshot_time_s,
     working.tracks_};
 
   tracks_.swap(working.tracks_);

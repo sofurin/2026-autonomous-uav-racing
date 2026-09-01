@@ -77,11 +77,15 @@ struct GateObservationBatchConversionResult final
   GateObservationBatchRejectionReason rejection_reason{
     GateObservationBatchRejectionReason::InternalFailure};
   std::optional<racing_planning::GateObservationBatch> batch{};
+  // Reversible ROS sec/nsec identity for the accepted event. It stays in the
+  // ROS boundary envelope so the ROS-independent GateTrackSnapshot ABI does
+  // not change. Zero means unavailable/rejected.
+  std::uint64_t exact_event_time_token{0U};
 
   bool accepted() const noexcept
   {
     return rejection_reason == GateObservationBatchRejectionReason::None &&
-           batch.has_value();
+           batch.has_value() && exact_event_time_token != 0U;
   }
 };
 

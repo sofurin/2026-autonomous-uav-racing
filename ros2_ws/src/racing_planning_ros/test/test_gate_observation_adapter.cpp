@@ -1,4 +1,5 @@
 #include "racing_planning_ros/gate_observation_adapter.hpp"
+#include "racing_planning_ros/ros_event_time_token.hpp"
 
 #include <gtest/gtest.h>
 
@@ -190,6 +191,9 @@ TEST(GateObservationAdapter, ConvertsFullThreeDimensionalGeometryAndBounds)
   EXPECT_EQ(result.batch->world_frame_epoch, 202U);
   EXPECT_EQ(result.batch->monotonic_clock_epoch, 303U);
   EXPECT_DOUBLE_EQ(result.batch->snapshot_time_s, 12.25);
+  EXPECT_EQ(
+    result.exact_event_time_token,
+    ros_event_time_token(valid_rectangle_batch().header.stamp));
   ASSERT_EQ(result.batch->observations.size(), 1U);
   const auto & observation = result.batch->observations.front();
   EXPECT_EQ(observation.shape, racing_planning::GateShape::Rectangle);
@@ -259,7 +263,7 @@ TEST(GateObservationAdapter, RejectsTransformForDifferentDetectorBatch)
   EXPECT_FALSE(result.batch.has_value());
 }
 
-TEST(GateObservationAdapter, AcceptsClockOriginAndRejectsNonExactEventTimestamps)
+TEST(GateObservationAdapter, RejectsZeroAndNonExactEventTimestamps)
 {
   auto zero_batch = valid_rectangle_batch();
   zero_batch.header.stamp.sec = 0;
@@ -268,10 +272,11 @@ TEST(GateObservationAdapter, AcceptsClockOriginAndRejectsNonExactEventTimestamps
   zero_transform.target_from_source.header.stamp = zero_batch.header.stamp;
   const auto zero_result = try_make_gate_observation_batch(
     zero_batch, zero_transform, valid_provenance(), valid_config());
-  ASSERT_TRUE(zero_result.accepted());
-  ASSERT_TRUE(zero_result.batch.has_value());
-  EXPECT_DOUBLE_EQ(zero_result.batch->snapshot_time_s, 0.0);
-  EXPECT_NE(zero_result.batch->exact_event_time_token, 0U);
+  EXPECT_EQ(
+    zero_result.rejection_reason,
+    GateObservationBatchRejectionReason::InvalidTimestamp);
+  EXPECT_FALSE(zero_result.batch.has_value());
+  EXPECT_EQ(zero_result.exact_event_time_token, 0U);
 
   auto shifted_transform = valid_transform();
   ++shifted_transform.target_from_source.header.stamp.nanosec;

@@ -48,11 +48,14 @@ struct PlannerShadowSelectionConversionResult final
 // expected_world_frame_id must come from the trusted ingress configuration;
 // passing world_snapshot_header.frame_id would allow a relabelled header to
 // authenticate itself.
+// exact_event_time_token must be copied from the accepted adjacent
+// GateObservationBatchConversionResult, not recomputed from this header.
 // No trajectory, crossing, controller, or vehicle command is produced.
 [[nodiscard]] PlannerShadowSelectionConversionResult
 try_make_planner_shadow_selection(
   const std::string & expected_world_frame_id,
   const std_msgs::msg::Header & world_snapshot_header,
+  std::uint64_t exact_event_time_token,
   const racing_planning::GateTrackSnapshot & snapshot,
   const racing_planning::SerpentineSelection & selection) noexcept;
 

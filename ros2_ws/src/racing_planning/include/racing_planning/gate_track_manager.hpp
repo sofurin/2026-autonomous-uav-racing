@@ -49,11 +49,6 @@ struct GateObservationBatch
   std::uint64_t monotonic_clock_epoch{0U};
   double snapshot_time_s{0.0};
   std::vector<GateObservation> observations{};
-  // Optional exact caller-domain event identity copied unchanged into the
-  // sealed snapshot. The core never interprets it. ROS ingress uses a
-  // reversible integer sec/nanosec token so downstream evidence cannot lose
-  // timestamp identity when snapshot_time_s is rounded to binary64.
-  std::uint64_t exact_event_time_token{0U};
 };
 
 struct GateTrack
@@ -185,7 +180,6 @@ public:
   std::uint64_t monotonic_clock_epoch() const noexcept;
   std::uint64_t batch_revision() const noexcept;
   double snapshot_time_s() const noexcept;
-  std::uint64_t exact_event_time_token() const noexcept;
   const std::vector<GateTrack> & tracks() const noexcept;
 
 private:
@@ -194,15 +188,13 @@ private:
   GateTrackSnapshot(
     std::uint64_t tracker_source_instance, std::uint64_t world_frame_epoch,
     std::uint64_t monotonic_clock_epoch, std::uint64_t batch_revision,
-    double snapshot_time_s, std::uint64_t exact_event_time_token,
-    std::vector<GateTrack> tracks);
+    double snapshot_time_s, std::vector<GateTrack> tracks);
 
   std::uint64_t tracker_source_instance_;
   std::uint64_t world_frame_epoch_;
   std::uint64_t monotonic_clock_epoch_;
   std::uint64_t batch_revision_;
   double snapshot_time_s_;
-  std::uint64_t exact_event_time_token_;
   std::vector<GateTrack> tracks_;
 };
 

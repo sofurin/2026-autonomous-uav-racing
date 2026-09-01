@@ -185,7 +185,8 @@ bool valid_diagnostics(
 bool valid_header(const std_msgs::msg::Header & header) noexcept
 {
   return !header.frame_id.empty() && header.stamp.sec >= 0 &&
-         header.stamp.nanosec < kNanosecondsPerSecond;
+         header.stamp.nanosec < kNanosecondsPerSecond &&
+         (header.stamp.sec != 0 || header.stamp.nanosec != 0U);
 }
 
 double stamp_seconds(const builtin_interfaces::msg::Time & stamp) noexcept
@@ -205,6 +206,7 @@ PlannerShadowSelectionConversionResult reject(
 PlannerShadowSelectionConversionResult try_make_planner_shadow_selection(
   const std::string & expected_world_frame_id,
   const std_msgs::msg::Header & world_snapshot_header,
+  const std::uint64_t exact_event_time_token,
   const racing_planning::GateTrackSnapshot & snapshot,
   const racing_planning::SerpentineSelection & selection) noexcept
 {
@@ -245,18 +247,19 @@ PlannerShadowSelectionConversionResult try_make_planner_shadow_selection(
   if (world_snapshot_header.frame_id != expected_world_frame_id) {
     return reject(PlannerShadowSelectionRejectionReason::WorldFrameMismatch);
   }
-  if (snapshot.valid()) {
-    if (snapshot.exact_event_time_token() == 0U) {
-      return reject(
-        PlannerShadowSelectionRejectionReason::SnapshotEventTokenUnavailable);
-    }
-    if (ros_event_time_token(world_snapshot_header.stamp) !=
-      snapshot.exact_event_time_token() ||
-      stamp_seconds(world_snapshot_header.stamp) != snapshot.snapshot_time_s())
-    {
-      return reject(
-        PlannerShadowSelectionRejectionReason::HeaderSnapshotTimeMismatch);
-    }
+  if (exact_event_time_token == 0U) {
+    return reject(
+      PlannerShadowSelectionRejectionReason::SnapshotEventTokenUnavailable);
+  }
+  if (ros_event_time_token(world_snapshot_header.stamp) != exact_event_time_token) {
+    return reject(
+      PlannerShadowSelectionRejectionReason::HeaderSnapshotTimeMismatch);
+  }
+  if (snapshot.valid() &&
+    stamp_seconds(world_snapshot_header.stamp) != snapshot.snapshot_time_s())
+  {
+    return reject(
+      PlannerShadowSelectionRejectionReason::HeaderSnapshotTimeMismatch);
   }
 
   if (target_expected) {
