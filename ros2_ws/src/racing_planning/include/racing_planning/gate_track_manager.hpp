@@ -121,6 +121,45 @@ struct GateTrackManagerProvenance
   std::uint64_t monotonic_clock_epoch{0U};
 };
 
+// Bounded scalar telemetry for exactly one successful update. Provenance and
+// time make the record self-contained for operational correlation, but it has
+// no track identity, geometry, or snapshot contents and is never planning or
+// control authority. All stamp fields are zero until the first successful
+// update.
+// Resource-limit failures throw and leave the previous successful record
+// unchanged; they are deliberately not converted into a diagnostic success.
+// Every published record satisfies:
+//   input = valid + invalid = associated + created + discarded
+//   discarded = invalid + ambiguous + superseded + unassociated-partial
+struct GateTrackUpdateDiagnostics final
+{
+  std::uint64_t tracker_source_instance{0U};
+  std::uint64_t world_frame_epoch{0U};
+  std::uint64_t monotonic_clock_epoch{0U};
+  std::uint64_t batch_revision{0U};
+  double snapshot_time_s{0.0};
+  std::uint32_t input_observation_count{0U};
+  // Valid means the observation passed field, plane-axis, and batch-relative
+  // time-window validation and entered canonical association processing.
+  std::uint32_t valid_observation_count{0U};
+  std::uint32_t invalid_observation_count{0U};
+  std::uint32_t associated_observation_count{0U};
+  std::uint32_t created_track_count{0U};
+  // Disjoint final discard reasons, after giving an existing-track association
+  // precedence. Ambiguous also includes mutually overlapping unassociated full
+  // observations for which creating a new identity is suppressed.
+  std::uint32_t ambiguous_observation_count{0U};
+  std::uint32_t superseded_observation_count{0U};
+  std::uint32_t unassociated_partial_observation_count{0U};
+  // Includes invalid observations and every disjoint discard reason above.
+  std::uint32_t discarded_observation_count{0U};
+  // Existing tracks whose geometry authority was cleared by association
+  // ambiguity in this successful batch.
+  std::uint32_t ambiguous_track_count{0U};
+  std::uint32_t pruned_track_count{0U};
+  std::uint32_t live_track_count_after_update{0U};
+};
+
 class GateTrackManager;
 
 // Immutable, deep-copied planning input. Its private construction prevents
@@ -176,6 +215,11 @@ public:
   // current clock epoch as compromised until explicit reset.
   GateTrackSnapshot update(const GateObservationBatch & batch);
 
+  // Returns a value copy, never a reference to live tracker state. A clock
+  // reset is not an update and therefore retains the previous successful
+  // record until the next update succeeds.
+  GateTrackUpdateDiagnostics last_successful_update_diagnostics() const noexcept;
+
   // Explicitly starts a distinct monotonic-clock namespace. This clears every
   // live track and permits timestamps to restart from an earlier numeric value.
   // Track IDs and batch revisions continue increasing within the same source
@@ -206,9 +250,9 @@ private:
     bool identity_authority_revoked{false};
   };
 
-  void update_in_place(
+  GateTrackUpdateDiagnostics update_in_place(
     const std::vector<GateObservation> & observations, double now_s);
-  void prune_expired(double now_s);
+  std::size_t prune_expired(double now_s);
 
   GateTrackManagerProvenance provenance_{};
   GateTrackConfig config_{};
@@ -219,6 +263,7 @@ private:
   double last_update_time_s_{0.0};
   bool has_last_update_time_{false};
   bool clock_epoch_compromised_{false};
+  GateTrackUpdateDiagnostics last_successful_update_diagnostics_{};
 };
 
 }  // namespace racing_planning

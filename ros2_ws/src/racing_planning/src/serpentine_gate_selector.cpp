@@ -353,6 +353,21 @@ struct LegHypothesis
   Interval feasible_row_center_m{};
 };
 
+std::uint32_t diagnostic_count(const std::size_t value) noexcept
+{
+  return value > std::numeric_limits<std::uint32_t>::max() ?
+         std::numeric_limits<std::uint32_t>::max() :
+         static_cast<std::uint32_t>(value);
+}
+
+SerpentineSelection diagnostic_selection(
+  const SerpentineSelectionStatus status,
+  const SerpentineSelectionReason reason,
+  const SerpentineSelectionDiagnostics diagnostics = {}) noexcept
+{
+  return {status, std::nullopt, reason, diagnostics};
+}
+
 }  // namespace
 
 SerpentineGateSelector::SerpentineGateSelector(
@@ -456,15 +471,21 @@ SerpentineSelection SerpentineGateSelector::select(
   const GateTrackSnapshot & snapshot) noexcept
 {
   if (reset_required_) {
-    return {SerpentineSelectionStatus::ResetRequired, std::nullopt};
+    return diagnostic_selection(
+      SerpentineSelectionStatus::ResetRequired,
+      SerpentineSelectionReason::ResetLatched);
   }
   if (!selector_numeric_environment_supported()) {
     latch_reset_required();
-    return {SerpentineSelectionStatus::ResetRequired, std::nullopt};
+    return diagnostic_selection(
+      SerpentineSelectionStatus::ResetRequired,
+      SerpentineSelectionReason::NumericEnvironmentUnsupported);
   }
   if (!snapshot.valid()) {
     revoke_target_authority();
-    return {SerpentineSelectionStatus::InvalidInput, std::nullopt};
+    return diagnostic_selection(
+      SerpentineSelectionStatus::InvalidInput,
+      SerpentineSelectionReason::InvalidSnapshot);
   }
   if (snapshot.tracker_source_instance() !=
     course_frame_.expected_tracker_source_instance ||
@@ -473,7 +494,9 @@ SerpentineSelection SerpentineGateSelector::select(
     course_frame_.monotonic_clock_epoch)
   {
     latch_reset_required();
-    return {SerpentineSelectionStatus::ResetRequired, std::nullopt};
+    return diagnostic_selection(
+      SerpentineSelectionStatus::ResetRequired,
+      SerpentineSelectionReason::SnapshotProvenanceMismatch);
   }
   if (has_snapshot_cursor_ &&
     ((snapshot_floor_is_exclusive_ &&
@@ -484,7 +507,9 @@ SerpentineSelection SerpentineGateSelector::select(
     snapshot.snapshot_time_s() != last_snapshot_time_s_)))
   {
     latch_reset_required();
-    return {SerpentineSelectionStatus::ResetRequired, std::nullopt};
+    return diagnostic_selection(
+      SerpentineSelectionStatus::ResetRequired,
+      SerpentineSelectionReason::SnapshotRollback);
   }
   has_snapshot_cursor_ = true;
   snapshot_floor_is_exclusive_ = false;
@@ -497,7 +522,9 @@ SerpentineSelection SerpentineGateSelector::select(
     // water. Mission state may be partially built, so only an explicit reset
     // may continue and the admitted revision is deliberately not rolled back.
     latch_reset_required();
-    return {SerpentineSelectionStatus::ResetRequired, std::nullopt};
+    return diagnostic_selection(
+      SerpentineSelectionStatus::ResetRequired,
+      SerpentineSelectionReason::InternalFailure);
   }
 }
 
@@ -505,32 +532,45 @@ SerpentineSelection SerpentineGateSelector::select_tracks(
   const std::vector<GateTrack> & tracks, const double now_s)
 {
   if (reset_required_) {
-    return {SerpentineSelectionStatus::ResetRequired, std::nullopt};
+    return diagnostic_selection(
+      SerpentineSelectionStatus::ResetRequired,
+      SerpentineSelectionReason::ResetLatched);
   }
   if (!finite(now_s)) {
     revoke_target_authority();
-    return {SerpentineSelectionStatus::InvalidInput, std::nullopt};
+    return diagnostic_selection(
+      SerpentineSelectionStatus::InvalidInput,
+      SerpentineSelectionReason::SnapshotTimeInvalid);
   }
   if (course_complete()) {
-    return {SerpentineSelectionStatus::CourseComplete, std::nullopt};
+    return diagnostic_selection(
+      SerpentineSelectionStatus::CourseComplete,
+      SerpentineSelectionReason::CourseCompleted);
   }
 
   const auto eligible = eligible_tracks(tracks, now_s);
+  SerpentineSelectionDiagnostics diagnostics;
+  diagnostics.eligible_candidate_count = diagnostic_count(eligible.size());
   const auto duplicate_id = std::adjacent_find(
     eligible.begin(), eligible.end(),
     [](const GateTrack * left, const GateTrack * right) {return left->id == right->id;});
   if (duplicate_id != eligible.end()) {
     revoke_target_authority();
-    return {SerpentineSelectionStatus::Ambiguous, std::nullopt};
+    return diagnostic_selection(
+      SerpentineSelectionStatus::Ambiguous,
+      SerpentineSelectionReason::DuplicateEligibleTrackId, diagnostics);
   }
   if (eligible.size() > config_.maximum_candidate_tracks) {
     revoke_target_authority();
-    return {SerpentineSelectionStatus::Ambiguous, std::nullopt};
+    return diagnostic_selection(
+      SerpentineSelectionStatus::Ambiguous,
+      SerpentineSelectionReason::CandidateLimitExceeded, diagnostics);
   }
   if (active_leg_plan_.empty()) {
-    return infer_and_lock_current_leg(eligible, now_s);
+    return infer_and_lock_current_leg(eligible, now_s, diagnostics);
   }
-  return resolve_active_target(eligible, now_s);
+  diagnostics.required_candidate_count = 1U;
+  return resolve_active_target(eligible, now_s, diagnostics);
 }
 
 CrossingResult SerpentineGateSelector::confirm_crossing(
@@ -767,11 +807,15 @@ std::vector<const GateTrack *> SerpentineGateSelector::eligible_tracks(
 }
 
 SerpentineSelection SerpentineGateSelector::infer_and_lock_current_leg(
-  const std::vector<const GateTrack *> & tracks, const double now_s)
+  const std::vector<const GateTrack *> & tracks, const double now_s,
+  SerpentineSelectionDiagnostics diagnostics)
 {
   const std::size_t required = config_.leg_gate_counts.at(current_leg_index_);
+  diagnostics.required_candidate_count = diagnostic_count(required);
   if (tracks.size() < required) {
-    return {SerpentineSelectionStatus::NeedMoreEvidence, std::nullopt};
+    return diagnostic_selection(
+      SerpentineSelectionStatus::NeedMoreEvidence,
+      SerpentineSelectionReason::CandidateTracksInsufficient, diagnostics);
   }
 
   // The odd leg is the exact negation of the initial outbound vector. Adding
@@ -781,7 +825,9 @@ SerpentineSelection SerpentineGateSelector::infer_and_lock_current_leg(
     std::sin(static_cast<long double>(course_frame_.start_heading_rad))};
   const long double direction_norm = std::hypot(direction[0], direction[1]);
   if (!std::isfinite(direction_norm) || direction_norm <= 0.0L) {
-    return {SerpentineSelectionStatus::InvalidInput, std::nullopt};
+    return diagnostic_selection(
+      SerpentineSelectionStatus::InvalidInput,
+      SerpentineSelectionReason::ProjectionNumericInvalid, diagnostics);
   }
   if (direction_norm != 1.0L) {
     direction[0] /= direction_norm;
@@ -799,7 +845,9 @@ SerpentineSelection SerpentineGateSelector::infer_and_lock_current_leg(
   const long double axis_norm_upper = nonnegative_sum_upper(
     std::abs(direction[0]), std::abs(direction[1]));
   if (!std::isfinite(axis_norm_upper) || axis_norm_upper < 1.0L) {
-    return {SerpentineSelectionStatus::InvalidInput, std::nullopt};
+    return diagnostic_selection(
+      SerpentineSelectionStatus::InvalidInput,
+      SerpentineSelectionReason::ProjectionNumericInvalid, diagnostics);
   }
 
   const auto anchor_along_world = expand_outward(
@@ -811,7 +859,9 @@ SerpentineSelection SerpentineGateSelector::infer_and_lock_current_leg(
   if (!valid_interval(anchor_along_world) ||
     !valid_interval(anchor_lateral_world))
   {
-    return {SerpentineSelectionStatus::InvalidInput, std::nullopt};
+    return diagnostic_selection(
+      SerpentineSelectionStatus::InvalidInput,
+      SerpentineSelectionReason::ProjectionNumericInvalid, diagnostics);
   }
 
   std::vector<ProjectedTrack> projected;
@@ -837,8 +887,11 @@ SerpentineSelection SerpentineGateSelector::infer_and_lock_current_leg(
           nominal_along_world});
     }
   }
+  diagnostics.projected_candidate_count = diagnostic_count(projected.size());
   if (projected.size() < required) {
-    return {SerpentineSelectionStatus::NeedMoreEvidence, std::nullopt};
+    return diagnostic_selection(
+      SerpentineSelectionStatus::NeedMoreEvidence,
+      SerpentineSelectionReason::ProjectionNumericInvalid, diagnostics);
   }
 
   std::vector<LegHypothesis> hypotheses;
@@ -1000,16 +1053,25 @@ SerpentineSelection SerpentineGateSelector::infer_and_lock_current_leg(
       }
     };
   enumerate(0U);
+  diagnostics.evaluated_hypothesis_count =
+    diagnostic_count(evaluated_hypotheses);
+  diagnostics.robust_hypothesis_count = diagnostic_count(hypotheses.size());
 
   if (hypothesis_budget_exhausted) {
-    return {SerpentineSelectionStatus::Ambiguous, std::nullopt};
+    return diagnostic_selection(
+      SerpentineSelectionStatus::Ambiguous,
+      SerpentineSelectionReason::HypothesisBudgetExhausted, diagnostics);
   }
 
   if (hypotheses.empty()) {
-    return {SerpentineSelectionStatus::NeedMoreEvidence, std::nullopt};
+    return diagnostic_selection(
+      SerpentineSelectionStatus::NeedMoreEvidence,
+      SerpentineSelectionReason::NoRobustHypothesis, diagnostics);
   }
   if (hypotheses.size() > 1U) {
-    return {SerpentineSelectionStatus::Ambiguous, std::nullopt};
+    return diagnostic_selection(
+      SerpentineSelectionStatus::Ambiguous,
+      SerpentineSelectionReason::MultipleRobustHypotheses, diagnostics);
   }
   const auto & unique = hypotheses.front();
 
@@ -1040,7 +1102,10 @@ SerpentineSelection SerpentineGateSelector::infer_and_lock_current_leg(
       candidate.along_from_anchor_m.upper >= relevant_along_lower &&
       candidate.along_from_anchor_m.lower <= relevant_along_upper;
     if (possible_row_conflict && possible_along_conflict) {
-      return {SerpentineSelectionStatus::Ambiguous, std::nullopt};
+      diagnostics.conflict_candidate_count = 1U;
+      return diagnostic_selection(
+        SerpentineSelectionStatus::Ambiguous,
+        SerpentineSelectionReason::UnselectedTrackConflict, diagnostics);
     }
   }
 
@@ -1064,21 +1129,24 @@ SerpentineSelection SerpentineGateSelector::infer_and_lock_current_leg(
   }
   current_slot_index_ = 0U;
   revoke_target_authority();
-  return resolve_active_target(tracks, now_s);
+  return resolve_active_target(tracks, now_s, diagnostics);
 }
 
 SerpentineSelection SerpentineGateSelector::resolve_active_target(
-  const std::vector<const GateTrack *> & tracks, const double now_s)
+  const std::vector<const GateTrack *> & tracks, const double now_s,
+  SerpentineSelectionDiagnostics diagnostics)
 {
   if (active_leg_plan_.empty() || current_slot_index_ >= active_leg_plan_.size()) {
     revoke_target_authority();
-    return {SerpentineSelectionStatus::NeedMoreEvidence, std::nullopt};
+    return diagnostic_selection(
+      SerpentineSelectionStatus::NeedMoreEvidence,
+      SerpentineSelectionReason::InternalPlanUnavailable, diagnostics);
   }
   auto & active = active_leg_plan_[current_slot_index_];
   const GateTrack * exact = nullptr;
   std::vector<const GateTrack *> possible;
   std::vector<const GateTrack *> compatible;
-  bool geometric_conflict = false;
+  std::size_t future_slot_conflict_count = 0U;
   for (const auto * track : tracks) {
     if (!rebind_is_possible(
         active.locked_center, *track, active.locked_center_error_radius_m,
@@ -1101,7 +1169,7 @@ SerpentineSelection SerpentineGateSelector::resolve_active_target(
         config_.target_rebind_radius_m);
     }
     if (reserved_for_other_slot || overlaps_other_slot) {
-      geometric_conflict = true;
+      ++future_slot_conflict_count;
       continue;
     }
     possible.push_back(track);
@@ -1115,15 +1183,37 @@ SerpentineSelection SerpentineGateSelector::resolve_active_target(
       }
     }
   }
+  diagnostics.rebind_possible_candidate_count = diagnostic_count(possible.size());
+  diagnostics.rebind_compatible_candidate_count =
+    diagnostic_count(compatible.size());
+  diagnostics.conflict_candidate_count =
+    diagnostic_count(future_slot_conflict_count);
 
-  if (possible.size() > 1U || compatible.size() > 1U || geometric_conflict) {
+  if (future_slot_conflict_count > 0U) {
     revoke_target_authority();
-    return {SerpentineSelectionStatus::Ambiguous, std::nullopt};
+    return diagnostic_selection(
+      SerpentineSelectionStatus::Ambiguous,
+      SerpentineSelectionReason::RebindFutureSlotConflict, diagnostics);
   }
 
-  if (possible.empty() || compatible.empty()) {
+  if (possible.size() > 1U || compatible.size() > 1U) {
     revoke_target_authority();
-    return {SerpentineSelectionStatus::ReacquirePending, std::nullopt};
+    return diagnostic_selection(
+      SerpentineSelectionStatus::Ambiguous,
+      SerpentineSelectionReason::RebindMultipleCandidates, diagnostics);
+  }
+
+  if (possible.empty()) {
+    revoke_target_authority();
+    return diagnostic_selection(
+      SerpentineSelectionStatus::ReacquirePending,
+      SerpentineSelectionReason::RebindNoCandidate, diagnostics);
+  }
+  if (compatible.empty()) {
+    revoke_target_authority();
+    return diagnostic_selection(
+      SerpentineSelectionStatus::ReacquirePending,
+      SerpentineSelectionReason::RebindUncertainCandidate, diagnostics);
   }
 
   const GateTrack * resolved = exact;
@@ -1133,7 +1223,9 @@ SerpentineSelection SerpentineGateSelector::resolve_active_target(
   const bool resolved_id_changed = resolved->id != active.track_id;
   if (!has_alias(active, resolved->id) && !append_alias(active, resolved->id)) {
     latch_reset_required();
-    return {SerpentineSelectionStatus::ResetRequired, std::nullopt};
+    return diagnostic_selection(
+      SerpentineSelectionStatus::ResetRequired,
+      SerpentineSelectionReason::RebindAliasBudgetExhausted, diagnostics);
   }
   if (resolved_id_changed) {
     active.track_id = resolved->id;
@@ -1159,11 +1251,15 @@ SerpentineSelection SerpentineGateSelector::resolve_active_target(
     static_cast<long double>(target_ready_since_s_) >= target_valid_until_s_)
   {
     revoke_target_authority();
-    return {SerpentineSelectionStatus::ReacquirePending, std::nullopt};
+    return diagnostic_selection(
+      SerpentineSelectionStatus::ReacquirePending,
+      SerpentineSelectionReason::TargetLeaseExpired, diagnostics);
   }
   return {
     SerpentineSelectionStatus::TargetReady,
-    SerpentineTarget{active.slot, *resolved, active.locked_center, active.rebound}};
+    SerpentineTarget{active.slot, *resolved, active.locked_center, active.rebound},
+    SerpentineSelectionReason::TargetResolved,
+    diagnostics};
 }
 
 std::size_t SerpentineGateSelector::course_index(

@@ -93,6 +93,101 @@ constexpr std::uint64_t kTrackerSourceInstance = 1001U;
 constexpr std::uint64_t kWorldFrameEpoch = 7U;
 constexpr std::uint64_t kMonotonicClockEpoch = 21U;
 
+static_assert(
+  static_cast<std::uint8_t>(SerpentineSelectionStatus::TargetReady) == 0U);
+static_assert(
+  static_cast<std::uint8_t>(SerpentineSelectionStatus::NeedMoreEvidence) == 1U);
+static_assert(
+  static_cast<std::uint8_t>(SerpentineSelectionStatus::Ambiguous) == 2U);
+static_assert(
+  static_cast<std::uint8_t>(SerpentineSelectionStatus::ReacquirePending) == 3U);
+static_assert(
+  static_cast<std::uint8_t>(SerpentineSelectionStatus::CourseComplete) == 4U);
+static_assert(
+  static_cast<std::uint8_t>(SerpentineSelectionStatus::ResetRequired) == 5U);
+static_assert(
+  static_cast<std::uint8_t>(SerpentineSelectionStatus::InvalidInput) == 6U);
+static_assert(std::is_same_v<
+    std::underlying_type_t<SerpentineSelectionStatus>, std::uint8_t>);
+static_assert(
+  static_cast<std::uint8_t>(SerpentineSelectionReason::None) == 0U);
+static_assert(
+  static_cast<std::uint8_t>(SerpentineSelectionReason::TargetResolved) == 1U);
+static_assert(
+  static_cast<std::uint8_t>(
+    SerpentineSelectionReason::CandidateTracksInsufficient) == 2U);
+static_assert(
+  static_cast<std::uint8_t>(
+    SerpentineSelectionReason::ProjectionNumericInvalid) == 3U);
+static_assert(
+  static_cast<std::uint8_t>(
+    SerpentineSelectionReason::NoRobustHypothesis) == 4U);
+static_assert(
+  static_cast<std::uint8_t>(
+    SerpentineSelectionReason::MultipleRobustHypotheses) == 5U);
+static_assert(
+  static_cast<std::uint8_t>(
+    SerpentineSelectionReason::HypothesisBudgetExhausted) == 6U);
+static_assert(
+  static_cast<std::uint8_t>(
+    SerpentineSelectionReason::UnselectedTrackConflict) == 7U);
+static_assert(
+  static_cast<std::uint8_t>(
+    SerpentineSelectionReason::RebindNoCandidate) == 8U);
+static_assert(
+  static_cast<std::uint8_t>(
+    SerpentineSelectionReason::RebindMultipleCandidates) == 9U);
+static_assert(
+  static_cast<std::uint8_t>(
+    SerpentineSelectionReason::RebindFutureSlotConflict) == 10U);
+static_assert(
+  static_cast<std::uint8_t>(
+    SerpentineSelectionReason::TargetLeaseExpired) == 11U);
+static_assert(
+  static_cast<std::uint8_t>(
+    SerpentineSelectionReason::CourseCompleted) == 12U);
+static_assert(
+  static_cast<std::uint8_t>(
+    SerpentineSelectionReason::InvalidSnapshot) == 13U);
+static_assert(
+  static_cast<std::uint8_t>(
+    SerpentineSelectionReason::SnapshotProvenanceMismatch) == 14U);
+static_assert(
+  static_cast<std::uint8_t>(
+    SerpentineSelectionReason::SnapshotRollback) == 15U);
+static_assert(
+  static_cast<std::uint8_t>(
+    SerpentineSelectionReason::ResetLatched) == 16U);
+static_assert(
+  static_cast<std::uint8_t>(
+    SerpentineSelectionReason::NumericEnvironmentUnsupported) == 17U);
+static_assert(
+  static_cast<std::uint8_t>(
+    SerpentineSelectionReason::DuplicateEligibleTrackId) == 18U);
+static_assert(
+  static_cast<std::uint8_t>(
+    SerpentineSelectionReason::CandidateLimitExceeded) == 19U);
+static_assert(
+  static_cast<std::uint8_t>(
+    SerpentineSelectionReason::RebindAliasBudgetExhausted) == 20U);
+static_assert(
+  static_cast<std::uint8_t>(
+    SerpentineSelectionReason::InternalFailure) == 21U);
+static_assert(
+  static_cast<std::uint8_t>(
+    SerpentineSelectionReason::SnapshotTimeInvalid) == 22U);
+static_assert(
+  static_cast<std::uint8_t>(
+    SerpentineSelectionReason::InternalPlanUnavailable) == 23U);
+static_assert(
+  static_cast<std::uint8_t>(
+    SerpentineSelectionReason::RebindUncertainCandidate) == 24U);
+static_assert(std::is_same_v<
+    std::underlying_type_t<SerpentineSelectionReason>, std::uint8_t>);
+static_assert(std::is_trivially_copyable_v<SerpentineSelectionDiagnostics>);
+static_assert(
+  sizeof(SerpentineSelectionDiagnostics) == 8U * sizeof(std::uint32_t));
+
 CourseFrame test_course_frame(
   const std::uint64_t source_instance = kTrackerSourceInstance,
   const std::uint64_t world_frame_epoch = kWorldFrameEpoch,
@@ -294,6 +389,10 @@ TEST(SerpentineGateSelector, SelectsOnlyFromASealedGateTrackSnapshot)
   const auto selection = selector.select(snapshot);
 
   ASSERT_EQ(selection.status, SerpentineSelectionStatus::TargetReady);
+  EXPECT_EQ(selection.reason, SerpentineSelectionReason::TargetResolved);
+  EXPECT_EQ(selection.diagnostics.eligible_candidate_count, 3U);
+  EXPECT_EQ(selection.diagnostics.required_candidate_count, 3U);
+  EXPECT_EQ(selection.diagnostics.robust_hypothesis_count, 1U);
   ASSERT_TRUE(selection.active_target.has_value());
   EXPECT_DOUBLE_EQ(selection.active_target->track.center[0], 3.0);
 }
@@ -372,9 +471,9 @@ TEST(SerpentineGateSelector, MovedFromSnapshotIsInvalidButDoesNotLatchReset)
   ASSERT_TRUE(locked.active_target.has_value());
   const auto valid = std::move(moved_from);
 
-  EXPECT_EQ(
-    selector.select(moved_from).status,
-    SerpentineSelectionStatus::InvalidInput);
+  const auto invalid = selector.select(moved_from);
+  EXPECT_EQ(invalid.status, SerpentineSelectionStatus::InvalidInput);
+  EXPECT_EQ(invalid.reason, SerpentineSelectionReason::InvalidSnapshot);
   EXPECT_EQ(
     selector.confirm_crossing(
       {kWorldFrameEpoch, locked.active_target->slot,
@@ -511,6 +610,7 @@ TEST(SerpentineGateSelector, ExactTrackOutsideThreeDimensionalRebindRadiusIsNotR
   const auto selection = selector.select(moved_snapshot);
 
   EXPECT_EQ(selection.status, SerpentineSelectionStatus::ReacquirePending);
+  EXPECT_EQ(selection.reason, SerpentineSelectionReason::RebindNoCandidate);
   EXPECT_FALSE(selection.active_target.has_value());
 }
 
@@ -537,6 +637,11 @@ TEST(SerpentineGateSelector, ExactTrackWhoseErrorBallExceedsRebindRadiusIsNotRea
   const auto selection = selector.select(uncertain_snapshot);
 
   EXPECT_EQ(selection.status, SerpentineSelectionStatus::ReacquirePending);
+  EXPECT_EQ(
+    selection.reason,
+    SerpentineSelectionReason::RebindUncertainCandidate);
+  EXPECT_EQ(selection.diagnostics.rebind_possible_candidate_count, 1U);
+  EXPECT_EQ(selection.diagnostics.rebind_compatible_candidate_count, 0U);
   EXPECT_FALSE(selection.active_target.has_value());
 }
 
@@ -1740,6 +1845,9 @@ TEST(SerpentineGateSelector, RuntimeRoundingModeChangeRevokesTargetAuthority)
 
   ASSERT_EQ(restore_result, 0);
   EXPECT_EQ(selection.status, SerpentineSelectionStatus::ResetRequired);
+  EXPECT_EQ(
+    selection.reason,
+    SerpentineSelectionReason::NumericEnvironmentUnsupported);
   EXPECT_FALSE(selection.active_target.has_value());
   EXPECT_EQ(
     selector.confirm_crossing(
@@ -1772,6 +1880,7 @@ TEST(SerpentineGateSelector, PostAdmissionAllocationFailureLatchesAndRetainsHigh
   fail_next_allocation = false;
 
   EXPECT_EQ(failed.status, SerpentineSelectionStatus::ResetRequired);
+  EXPECT_EQ(failed.reason, SerpentineSelectionReason::InternalFailure);
   EXPECT_FALSE(failed.active_target.has_value());
   EXPECT_EQ(
     selector.confirm_crossing(
@@ -1919,6 +2028,9 @@ TEST(SerpentineGateSelector, TracksThreeAliasesAndFailsClosedAtConfiguredCap)
     10.4, kWorldFrameEpoch);
 
   EXPECT_EQ(exhausted.status, SerpentineSelectionStatus::ResetRequired);
+  EXPECT_EQ(
+    exhausted.reason,
+    SerpentineSelectionReason::RebindAliasBudgetExhausted);
   EXPECT_FALSE(exhausted.active_target.has_value());
   EXPECT_EQ(
     selector.confirm_crossing(
@@ -2112,6 +2224,215 @@ TEST(SerpentineGateSelector, RejectsTotalCourseSlotsAboveHardCap)
   EXPECT_THROW(
     SerpentineGateSelector(config, test_course_frame()),
     std::invalid_argument);
+}
+
+TEST(SerpentineGateSelector, ReportsCandidateShortageWithoutExposingGateDetails)
+{
+  SealedSelectorHarness selector(test_config({3U}), test_course_frame());
+
+  const auto selection = selector.select(
+    {track(10U, 3.0, 0.0, 1.0, GateShape::Circle),
+      track(11U, 5.0, 0.0, 1.0, GateShape::Rectangle)},
+    10.1, kWorldFrameEpoch);
+
+  EXPECT_EQ(selection.status, SerpentineSelectionStatus::NeedMoreEvidence);
+  EXPECT_EQ(
+    selection.reason,
+    SerpentineSelectionReason::CandidateTracksInsufficient);
+  EXPECT_EQ(selection.diagnostics.eligible_candidate_count, 2U);
+  EXPECT_EQ(selection.diagnostics.required_candidate_count, 3U);
+  EXPECT_EQ(selection.diagnostics.projected_candidate_count, 0U);
+  EXPECT_FALSE(selection.active_target.has_value());
+}
+
+TEST(SerpentineGateSelector, DistinguishesNoRobustAndMultipleRobustHypotheses)
+{
+  SealedSelectorHarness no_hypothesis(
+    test_config({3U}), test_course_frame());
+  const auto none = no_hypothesis.select(
+    {track(10U, 3.0, 0.0, 1.0, GateShape::Circle),
+      track(11U, 3.5, 0.0, 1.0, GateShape::Circle),
+      track(12U, 4.0, 0.0, 1.0, GateShape::Circle)},
+    10.1, kWorldFrameEpoch);
+
+  EXPECT_EQ(none.status, SerpentineSelectionStatus::NeedMoreEvidence);
+  EXPECT_EQ(none.reason, SerpentineSelectionReason::NoRobustHypothesis);
+  EXPECT_EQ(none.diagnostics.projected_candidate_count, 3U);
+  EXPECT_EQ(none.diagnostics.robust_hypothesis_count, 0U);
+
+  SealedSelectorHarness multiple(
+    test_config({3U}), test_course_frame());
+  const auto ambiguous = multiple.select(
+    {track(20U, 3.0, 0.0, 1.0, GateShape::Circle),
+      track(21U, 5.0, 0.0, 1.0, GateShape::Circle),
+      track(22U, 7.0, 0.0, 1.0, GateShape::Circle),
+      track(30U, 3.0, 0.45, 1.0, GateShape::Rectangle),
+      track(31U, 5.0, 0.45, 1.0, GateShape::Rectangle),
+      track(32U, 7.0, 0.45, 1.0, GateShape::Rectangle)},
+    10.1, kWorldFrameEpoch);
+
+  EXPECT_EQ(ambiguous.status, SerpentineSelectionStatus::Ambiguous);
+  EXPECT_EQ(
+    ambiguous.reason,
+    SerpentineSelectionReason::MultipleRobustHypotheses);
+  EXPECT_EQ(ambiguous.diagnostics.robust_hypothesis_count, 2U);
+  EXPECT_FALSE(ambiguous.active_target.has_value());
+}
+
+TEST(SerpentineGateSelector, ReportsHypothesisBudgetAndUnselectedConflict)
+{
+  auto budget_config = test_config({3U});
+  budget_config.maximum_hypotheses = 1U;
+  SealedSelectorHarness budget_selector(
+    budget_config, test_course_frame());
+  const auto exhausted = budget_selector.select(
+    {track(10U, 3.0, 0.0, 1.0, GateShape::Circle),
+      track(11U, 5.0, 0.0, 1.0, GateShape::Circle),
+      track(12U, 7.0, 0.0, 1.0, GateShape::Circle),
+      track(13U, 9.0, 2.0, 1.0, GateShape::Rectangle)},
+    10.1, kWorldFrameEpoch);
+
+  EXPECT_EQ(exhausted.status, SerpentineSelectionStatus::Ambiguous);
+  EXPECT_EQ(
+    exhausted.reason,
+    SerpentineSelectionReason::HypothesisBudgetExhausted);
+  EXPECT_EQ(exhausted.diagnostics.evaluated_hypothesis_count, 1U);
+
+  auto uncertain = track(99U, 5.0, 0.7, 1.0, GateShape::Rectangle);
+  uncertain.center_error_radius_m = 0.5;
+  SealedSelectorHarness conflict_selector(
+    test_config({3U}), test_course_frame());
+  const auto conflict = conflict_selector.select(
+    {track(20U, 3.0, 0.0, 1.0, GateShape::Circle),
+      track(21U, 5.0, 0.0, 1.0, GateShape::Circle),
+      track(22U, 7.0, 0.0, 1.0, GateShape::Circle), uncertain},
+    10.1, kWorldFrameEpoch);
+
+  EXPECT_EQ(conflict.status, SerpentineSelectionStatus::Ambiguous);
+  EXPECT_EQ(
+    conflict.reason,
+    SerpentineSelectionReason::UnselectedTrackConflict);
+  EXPECT_EQ(conflict.diagnostics.conflict_candidate_count, 1U);
+}
+
+TEST(SerpentineGateSelector, DistinguishesRebindCandidateAndFutureSlotFailures)
+{
+  const std::vector<GateTrack> initial{
+    track(10U, 3.0, 0.0, 1.0, GateShape::Circle),
+    track(11U, 5.0, 0.0, 1.0, GateShape::Circle),
+    track(12U, 7.0, 0.0, 1.0, GateShape::Circle),
+  };
+
+  SerpentineGateSelector missing_selector(
+    test_config({3U}), test_course_frame());
+  TestSnapshotStream missing_snapshots{
+    kTrackerSourceInstance, kWorldFrameEpoch, kMonotonicClockEpoch, 0.6};
+  ASSERT_EQ(
+    missing_selector.select(missing_snapshots.update(initial, 10.1)).status,
+    SerpentineSelectionStatus::TargetReady);
+  auto moved = initial;
+  moved.front().center[2] = 1.4;
+  const auto missing = missing_selector.select(
+    missing_snapshots.update(moved, 10.2));
+  EXPECT_EQ(missing.status, SerpentineSelectionStatus::ReacquirePending);
+  EXPECT_EQ(missing.reason, SerpentineSelectionReason::RebindNoCandidate);
+  EXPECT_EQ(missing.diagnostics.rebind_possible_candidate_count, 0U);
+
+  SealedSelectorHarness multiple_selector(
+    test_config({3U}), test_course_frame());
+  ASSERT_EQ(
+    multiple_selector.select(initial, 10.1, kWorldFrameEpoch).status,
+    SerpentineSelectionStatus::TargetReady);
+  const auto multiple = multiple_selector.select(
+    {initial[0U],
+      track(99U, 3.1, 0.05, 1.0, GateShape::Rectangle, 10.2),
+      initial[1U], initial[2U]},
+    10.2, kWorldFrameEpoch);
+  EXPECT_EQ(multiple.status, SerpentineSelectionStatus::Ambiguous);
+  EXPECT_EQ(
+    multiple.reason,
+    SerpentineSelectionReason::RebindMultipleCandidates);
+  EXPECT_GE(multiple.diagnostics.rebind_possible_candidate_count, 2U);
+
+  auto future_config = test_config({3U});
+  future_config.target_rebind_radius_m = 0.54;
+  SealedSelectorHarness future_selector(
+    future_config, test_course_frame());
+  const std::vector<GateTrack> close_spacing{
+    track(20U, 3.0, 0.0, 1.0, GateShape::Circle),
+    track(21U, 4.1, 0.0, 1.0, GateShape::Circle),
+    track(22U, 5.2, 0.0, 1.0, GateShape::Circle),
+  };
+  ASSERT_EQ(
+    future_selector.select(close_spacing, 10.1, kWorldFrameEpoch).status,
+    SerpentineSelectionStatus::TargetReady);
+  auto future_conflict = track(
+    30U, 3.55, 0.0, 1.0, GateShape::Rectangle, 10.2);
+  future_conflict.center_error_radius_m = 0.02;
+  const auto conflicted = future_selector.select(
+    {close_spacing[0U], future_conflict, close_spacing[1U], close_spacing[2U]},
+    10.2, kWorldFrameEpoch);
+  EXPECT_EQ(conflicted.status, SerpentineSelectionStatus::Ambiguous);
+  EXPECT_EQ(
+    conflicted.reason,
+    SerpentineSelectionReason::RebindFutureSlotConflict);
+  EXPECT_GE(conflicted.diagnostics.conflict_candidate_count, 1U);
+}
+
+TEST(SerpentineGateSelector, ReportsLeaseAndSnapshotAdmissionReasons)
+{
+  SerpentineGateSelector lease_selector(
+    test_config({3U}), test_course_frame());
+  TestSnapshotStream lease_snapshots;
+  const std::vector<GateTrack> tracks{
+    track(10U, 3.0, 0.0, 1.0, GateShape::Circle),
+    track(11U, 5.0, 0.0, 1.0, GateShape::Circle),
+    track(12U, 7.0, 0.0, 1.0, GateShape::Circle),
+  };
+  auto staggered_observations = tracks;
+  staggered_observations[1U].last_seen_s = 10.0;
+  const auto staggered_snapshot = lease_snapshots.update(
+    staggered_observations, 10.1);
+  const auto first = lease_selector.select(staggered_snapshot);
+  ASSERT_EQ(first.status, SerpentineSelectionStatus::TargetReady);
+  ASSERT_TRUE(first.active_target.has_value());
+  ASSERT_EQ(
+    lease_selector.confirm_crossing(
+      {kWorldFrameEpoch, first.active_target->slot,
+        first.active_target->track.id, 11.05, true}),
+    CrossingResult::Accepted);
+  const auto expired = lease_selector.select(staggered_snapshot);
+  EXPECT_EQ(expired.status, SerpentineSelectionStatus::ReacquirePending);
+  EXPECT_EQ(expired.reason, SerpentineSelectionReason::TargetLeaseExpired);
+
+  SerpentineGateSelector provenance_selector(
+    test_config({3U}), test_course_frame());
+  TestSnapshotStream wrong_source{
+    kTrackerSourceInstance + 1U, kWorldFrameEpoch, kMonotonicClockEpoch};
+  const auto mismatch = provenance_selector.select(
+    wrong_source.update(tracks, 10.1));
+  EXPECT_EQ(mismatch.status, SerpentineSelectionStatus::ResetRequired);
+  EXPECT_EQ(
+    mismatch.reason,
+    SerpentineSelectionReason::SnapshotProvenanceMismatch);
+
+  TestSnapshotStream expected_source;
+  const auto latched = provenance_selector.select(
+    expected_source.update(tracks, 10.2));
+  EXPECT_EQ(latched.status, SerpentineSelectionStatus::ResetRequired);
+  EXPECT_EQ(latched.reason, SerpentineSelectionReason::ResetLatched);
+
+  SerpentineGateSelector rollback_selector(
+    test_config({3U}), test_course_frame());
+  TestSnapshotStream rollback_snapshots;
+  const auto older = rollback_snapshots.update(tracks, 10.1);
+  const auto newer = rollback_snapshots.update(tracks, 10.2);
+  ASSERT_EQ(
+    rollback_selector.select(newer).status,
+    SerpentineSelectionStatus::TargetReady);
+  const auto rollback = rollback_selector.select(older);
+  EXPECT_EQ(rollback.status, SerpentineSelectionStatus::ResetRequired);
+  EXPECT_EQ(rollback.reason, SerpentineSelectionReason::SnapshotRollback);
 }
 
 }  // namespace

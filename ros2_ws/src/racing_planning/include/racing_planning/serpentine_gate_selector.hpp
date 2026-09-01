@@ -79,13 +79,60 @@ inline bool operator!=(const LogicalGateSlot & left, const LogicalGateSlot & rig
 
 enum class SerpentineSelectionStatus : std::uint8_t
 {
-  TargetReady,
-  NeedMoreEvidence,
-  Ambiguous,
-  ReacquirePending,
-  CourseComplete,
-  ResetRequired,
-  InvalidInput,
+  TargetReady = 0U,
+  NeedMoreEvidence = 1U,
+  Ambiguous = 2U,
+  ReacquirePending = 3U,
+  CourseComplete = 4U,
+  ResetRequired = 5U,
+  InvalidInput = 6U,
+};
+
+// Stable telemetry classification for shadow runs and bag replay. Explicit
+// values are part of the machine-readable contract. A reason never grants
+// target, trajectory, crossing, controller, or vehicle-motion authority.
+enum class SerpentineSelectionReason : std::uint8_t
+{
+  None = 0U,
+  TargetResolved = 1U,
+  CandidateTracksInsufficient = 2U,
+  ProjectionNumericInvalid = 3U,
+  NoRobustHypothesis = 4U,
+  MultipleRobustHypotheses = 5U,
+  HypothesisBudgetExhausted = 6U,
+  UnselectedTrackConflict = 7U,
+  RebindNoCandidate = 8U,
+  RebindMultipleCandidates = 9U,
+  RebindFutureSlotConflict = 10U,
+  TargetLeaseExpired = 11U,
+  CourseCompleted = 12U,
+  InvalidSnapshot = 13U,
+  SnapshotProvenanceMismatch = 14U,
+  SnapshotRollback = 15U,
+  ResetLatched = 16U,
+  NumericEnvironmentUnsupported = 17U,
+  DuplicateEligibleTrackId = 18U,
+  CandidateLimitExceeded = 19U,
+  RebindAliasBudgetExhausted = 20U,
+  InternalFailure = 21U,
+  SnapshotTimeInvalid = 22U,
+  InternalPlanUnavailable = 23U,
+  RebindUncertainCandidate = 24U,
+};
+
+// Bounded scalar-only observability. Hypothesis and conflict counts may
+// saturate once the selector has enough evidence to prove ambiguity. No gate
+// identity, geometry, shape, timestamp, or future-slot detail is exposed.
+struct SerpentineSelectionDiagnostics
+{
+  std::uint32_t eligible_candidate_count{0U};
+  std::uint32_t required_candidate_count{0U};
+  std::uint32_t projected_candidate_count{0U};
+  std::uint32_t evaluated_hypothesis_count{0U};
+  std::uint32_t robust_hypothesis_count{0U};
+  std::uint32_t rebind_possible_candidate_count{0U};
+  std::uint32_t rebind_compatible_candidate_count{0U};
+  std::uint32_t conflict_candidate_count{0U};
 };
 
 struct SerpentineTarget
@@ -102,6 +149,9 @@ struct SerpentineSelection
   SerpentineSelectionStatus status{SerpentineSelectionStatus::NeedMoreEvidence};
   // Preview/future gates are deliberately not exposed through this field.
   std::optional<SerpentineTarget> active_target{};
+  // Observability only: neither field participates in any authority decision.
+  SerpentineSelectionReason reason{SerpentineSelectionReason::None};
+  SerpentineSelectionDiagnostics diagnostics{};
 };
 
 struct VerifiedGateCrossing
@@ -191,9 +241,11 @@ private:
   SerpentineSelection select_tracks(
     const std::vector<GateTrack> & tracks, double now_s);
   SerpentineSelection infer_and_lock_current_leg(
-    const std::vector<const GateTrack *> & tracks, double now_s);
+    const std::vector<const GateTrack *> & tracks, double now_s,
+    SerpentineSelectionDiagnostics diagnostics);
   SerpentineSelection resolve_active_target(
-    const std::vector<const GateTrack *> & tracks, double now_s);
+    const std::vector<const GateTrack *> & tracks, double now_s,
+    SerpentineSelectionDiagnostics diagnostics);
   std::size_t course_index(std::size_t leg_index, std::size_t slot_index) const;
   static bool has_alias(const PlannedSlot & slot, std::uint64_t track_id) noexcept;
   static bool has_alias(const RetiredSlot & slot, std::uint64_t track_id) noexcept;

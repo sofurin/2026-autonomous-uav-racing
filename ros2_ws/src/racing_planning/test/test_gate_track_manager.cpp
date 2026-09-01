@@ -27,6 +27,75 @@ static_assert(!std::is_aggregate_v<GateTrackSnapshot>);
 static_assert(!std::is_copy_assignable_v<GateTrackSnapshot>);
 static_assert(!std::is_move_assignable_v<GateTrackSnapshot>);
 static_assert(std::is_nothrow_move_constructible_v<GateTrackSnapshot>);
+static_assert(std::is_standard_layout_v<GateTrackUpdateDiagnostics>);
+static_assert(std::is_trivially_copyable_v<GateTrackUpdateDiagnostics>);
+static_assert(
+  std::is_same_v <
+  decltype(GateTrackUpdateDiagnostics{}.tracker_source_instance),
+  std::uint64_t >);
+static_assert(
+  std::is_same_v <
+  decltype(GateTrackUpdateDiagnostics{}.world_frame_epoch), std::uint64_t >);
+static_assert(
+  std::is_same_v <
+  decltype(GateTrackUpdateDiagnostics{}.monotonic_clock_epoch),
+  std::uint64_t >);
+static_assert(
+  std::is_same_v <
+  decltype(GateTrackUpdateDiagnostics{}.batch_revision), std::uint64_t >);
+static_assert(
+  std::is_same_v <
+  decltype(GateTrackUpdateDiagnostics{}.snapshot_time_s), double >);
+static_assert(
+  std::is_same_v <
+  decltype(GateTrackUpdateDiagnostics{}.input_observation_count),
+  std::uint32_t >);
+static_assert(
+  std::is_same_v <
+  decltype(GateTrackUpdateDiagnostics{}.valid_observation_count),
+  std::uint32_t >);
+static_assert(
+  std::is_same_v <
+  decltype(GateTrackUpdateDiagnostics{}.invalid_observation_count),
+  std::uint32_t >);
+static_assert(
+  std::is_same_v <
+  decltype(GateTrackUpdateDiagnostics{}.associated_observation_count),
+  std::uint32_t >);
+static_assert(
+  std::is_same_v <
+  decltype(GateTrackUpdateDiagnostics{}.created_track_count),
+  std::uint32_t >);
+static_assert(
+  std::is_same_v <
+  decltype(GateTrackUpdateDiagnostics{}.ambiguous_observation_count),
+  std::uint32_t >);
+static_assert(
+  std::is_same_v <
+  decltype(GateTrackUpdateDiagnostics{}.superseded_observation_count),
+  std::uint32_t >);
+static_assert(
+  std::is_same_v <
+  decltype(
+    GateTrackUpdateDiagnostics{}.unassociated_partial_observation_count),
+  std::uint32_t >);
+static_assert(
+  std::is_same_v <
+  decltype(GateTrackUpdateDiagnostics{}.discarded_observation_count),
+  std::uint32_t >);
+static_assert(
+  std::is_same_v <
+  decltype(GateTrackUpdateDiagnostics{}.ambiguous_track_count),
+  std::uint32_t >);
+static_assert(
+  std::is_same_v <
+  decltype(GateTrackUpdateDiagnostics{}.pruned_track_count),
+  std::uint32_t >);
+static_assert(
+  std::is_same_v <
+  decltype(GateTrackUpdateDiagnostics{}.live_track_count_after_update),
+  std::uint32_t >);
+static_assert(sizeof(GateTrackUpdateDiagnostics) == 88U);
 
 GateObservation observation(
   const GateShape shape, const double x, const double stamp_s,
@@ -132,6 +201,178 @@ GateTrackSnapshot update_reversed_manager(
   const double snapshot_time_s)
 {
   return update_manager(manager, std::move(observations), snapshot_time_s, 1006U);
+}
+
+void expect_same_diagnostics(
+  const GateTrackUpdateDiagnostics & actual,
+  const GateTrackUpdateDiagnostics & expected)
+{
+  EXPECT_EQ(actual.tracker_source_instance, expected.tracker_source_instance);
+  EXPECT_EQ(actual.world_frame_epoch, expected.world_frame_epoch);
+  EXPECT_EQ(actual.monotonic_clock_epoch, expected.monotonic_clock_epoch);
+  EXPECT_EQ(actual.batch_revision, expected.batch_revision);
+  EXPECT_DOUBLE_EQ(actual.snapshot_time_s, expected.snapshot_time_s);
+  EXPECT_EQ(actual.input_observation_count, expected.input_observation_count);
+  EXPECT_EQ(actual.valid_observation_count, expected.valid_observation_count);
+  EXPECT_EQ(actual.invalid_observation_count, expected.invalid_observation_count);
+  EXPECT_EQ(actual.associated_observation_count, expected.associated_observation_count);
+  EXPECT_EQ(actual.created_track_count, expected.created_track_count);
+  EXPECT_EQ(actual.ambiguous_observation_count, expected.ambiguous_observation_count);
+  EXPECT_EQ(actual.superseded_observation_count, expected.superseded_observation_count);
+  EXPECT_EQ(
+    actual.unassociated_partial_observation_count,
+    expected.unassociated_partial_observation_count);
+  EXPECT_EQ(actual.discarded_observation_count, expected.discarded_observation_count);
+  EXPECT_EQ(actual.ambiguous_track_count, expected.ambiguous_track_count);
+  EXPECT_EQ(actual.pruned_track_count, expected.pruned_track_count);
+  EXPECT_EQ(
+    actual.live_track_count_after_update,
+    expected.live_track_count_after_update);
+}
+
+TEST(GateTrackManager, DiagnosticsStartAsAnAllZeroUnstampedRecord)
+{
+  GateTrackManager manager{tracker_provenance(), {0.75, 1U, 2.0}};
+
+  expect_same_diagnostics(
+    manager.last_successful_update_diagnostics(),
+    GateTrackUpdateDiagnostics{});
+}
+
+TEST(GateTrackManager, SuccessfulUpdatePublishesBoundedScalarDispositionDiagnostics)
+{
+  GateTrackManager manager{tracker_provenance(), {0.75, 1U, 2.0}};
+  auto invalid = observation(GateShape::Rectangle, 2.0, 0.0);
+  invalid.center[1] = std::numeric_limits<double>::quiet_NaN();
+
+  const auto snapshot = update_manager(
+    manager,
+      {
+        observation(GateShape::Rectangle, 0.0, 0.0),
+        invalid,
+        observation(GateShape::Rectangle, 3.0, 0.0, true),
+      },
+    0.0);
+  const auto diagnostics = manager.last_successful_update_diagnostics();
+
+  EXPECT_EQ(
+    diagnostics.tracker_source_instance,
+    snapshot.tracker_source_instance());
+  EXPECT_EQ(diagnostics.world_frame_epoch, snapshot.world_frame_epoch());
+  EXPECT_EQ(
+    diagnostics.monotonic_clock_epoch,
+    snapshot.monotonic_clock_epoch());
+  EXPECT_EQ(diagnostics.batch_revision, snapshot.batch_revision());
+  EXPECT_DOUBLE_EQ(diagnostics.snapshot_time_s, snapshot.snapshot_time_s());
+  EXPECT_EQ(diagnostics.input_observation_count, 3U);
+  EXPECT_EQ(diagnostics.valid_observation_count, 2U);
+  EXPECT_EQ(diagnostics.invalid_observation_count, 1U);
+  EXPECT_EQ(diagnostics.associated_observation_count, 0U);
+  EXPECT_EQ(diagnostics.created_track_count, 1U);
+  EXPECT_EQ(diagnostics.ambiguous_observation_count, 0U);
+  EXPECT_EQ(diagnostics.superseded_observation_count, 0U);
+  EXPECT_EQ(diagnostics.unassociated_partial_observation_count, 1U);
+  EXPECT_EQ(diagnostics.discarded_observation_count, 2U);
+  EXPECT_EQ(diagnostics.ambiguous_track_count, 0U);
+  EXPECT_EQ(diagnostics.pruned_track_count, 0U);
+  EXPECT_EQ(diagnostics.live_track_count_after_update, 1U);
+  EXPECT_EQ(
+    diagnostics.input_observation_count,
+    diagnostics.associated_observation_count + diagnostics.created_track_count +
+    diagnostics.discarded_observation_count);
+  EXPECT_EQ(
+    diagnostics.valid_observation_count,
+    diagnostics.associated_observation_count + diagnostics.created_track_count +
+    diagnostics.ambiguous_observation_count +
+    diagnostics.superseded_observation_count +
+    diagnostics.unassociated_partial_observation_count);
+}
+
+TEST(GateTrackManager, DiagnosticsCountAmbiguityAssociationSupersessionAndPruning)
+{
+  GateTrackManager manager{tracker_provenance(), {0.75, 1U, 2.0}};
+  update_manager(
+    manager,
+      {
+        observation(GateShape::Rectangle, 0.0, 0.0),
+        observation(GateShape::Rectangle, 1.0, 0.0),
+      },
+    0.0);
+
+  update_manager(
+    manager, {observation(GateShape::Rectangle, 0.5, 0.1)}, 0.1);
+  const auto ambiguous = manager.last_successful_update_diagnostics();
+  EXPECT_EQ(ambiguous.ambiguous_observation_count, 1U);
+  EXPECT_EQ(ambiguous.ambiguous_track_count, 2U);
+  EXPECT_EQ(ambiguous.discarded_observation_count, 1U);
+  EXPECT_EQ(ambiguous.live_track_count_after_update, 2U);
+
+  update_manager(
+    manager, {observation(GateShape::Rectangle, 0.0, 0.2)}, 0.2);
+  const auto associated = manager.last_successful_update_diagnostics();
+  EXPECT_EQ(associated.associated_observation_count, 1U);
+  EXPECT_EQ(associated.discarded_observation_count, 0U);
+
+  update_manager(
+    manager, {observation(GateShape::Rectangle, 0.0, 0.2)}, 0.3);
+  const auto superseded = manager.last_successful_update_diagnostics();
+  EXPECT_EQ(superseded.superseded_observation_count, 1U);
+  EXPECT_EQ(superseded.discarded_observation_count, 1U);
+
+  update_manager(manager, {}, 3.0);
+  const auto pruned = manager.last_successful_update_diagnostics();
+  EXPECT_EQ(pruned.input_observation_count, 0U);
+  EXPECT_EQ(pruned.pruned_track_count, 2U);
+  EXPECT_EQ(pruned.live_track_count_after_update, 0U);
+}
+
+TEST(GateTrackManager, FailedUpdatePreservesLastSuccessfulDiagnostics)
+{
+  GateTrackConfig config{0.75, 1U, 2.0};
+  config.maximum_observations_per_batch = 2U;
+  config.maximum_live_tracks = 1U;
+  GateTrackManager manager{tracker_provenance(), config};
+  update_manager(
+    manager, {observation(GateShape::Rectangle, 0.0, 0.0)}, 0.0);
+  const auto before_failure = manager.last_successful_update_diagnostics();
+
+  EXPECT_THROW(
+    update_manager(
+      manager,
+      {
+        observation(GateShape::Rectangle, 0.1, 1.0),
+        observation(GateShape::Rectangle, 3.0, 1.0),
+      },
+      1.0),
+    std::length_error);
+
+  expect_same_diagnostics(
+    manager.last_successful_update_diagnostics(), before_failure);
+}
+
+TEST(GateTrackManager, ClockResetDoesNotManufactureASuccessfulUpdateDiagnostic)
+{
+  GateTrackManager manager{tracker_provenance(), {0.75, 1U, 2.0}};
+  update_manager(
+    manager, {observation(GateShape::Rectangle, 0.0, 1.0)}, 1.0);
+  const auto before_reset = manager.last_successful_update_diagnostics();
+
+  manager.reset_for_new_monotonic_clock_epoch(22U);
+
+  expect_same_diagnostics(
+    manager.last_successful_update_diagnostics(), before_reset);
+  EXPECT_EQ(
+    manager.last_successful_update_diagnostics().monotonic_clock_epoch,
+    21U);
+  const auto next = update_manager(manager, {}, 0.0, 1001U, 11U, 22U);
+  const auto after_next_success = manager.last_successful_update_diagnostics();
+  EXPECT_EQ(after_next_success.tracker_source_instance, 1001U);
+  EXPECT_EQ(after_next_success.world_frame_epoch, 11U);
+  EXPECT_EQ(after_next_success.monotonic_clock_epoch, 22U);
+  EXPECT_EQ(after_next_success.batch_revision, next.batch_revision());
+  EXPECT_DOUBLE_EQ(after_next_success.snapshot_time_s, 0.0);
+  EXPECT_EQ(after_next_success.input_observation_count, 0U);
+  EXPECT_EQ(after_next_success.live_track_count_after_update, 0U);
 }
 
 TEST(GateTrackManager, ConfirmsAfterConfiguredNumberOfFullObservationsWithStableId)

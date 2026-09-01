@@ -28,6 +28,28 @@ constexpr double kUninformativePlaneAngleUpperRad = 1.571;
 constexpr std::size_t kHardMaximumStabilityWindowSamples = 64U;
 constexpr std::size_t kHardMaximumObservationsPerBatch = 256U;
 constexpr std::size_t kHardMaximumLiveTracks = 128U;
+static_assert(
+  kHardMaximumObservationsPerBatch <=
+  static_cast<std::size_t>(std::numeric_limits<std::uint32_t>::max()));
+static_assert(
+  kHardMaximumLiveTracks <=
+  static_cast<std::size_t>(std::numeric_limits<std::uint32_t>::max()));
+
+std::uint32_t bounded_observation_diagnostic_count(const std::size_t count)
+{
+  if (count > kHardMaximumObservationsPerBatch) {
+    throw std::logic_error("gate observation diagnostic count exceeded hard cap");
+  }
+  return static_cast<std::uint32_t>(count);
+}
+
+std::uint32_t bounded_track_diagnostic_count(const std::size_t count)
+{
+  if (count > kHardMaximumLiveTracks) {
+    throw std::logic_error("gate track diagnostic count exceeded hard cap");
+  }
+  return static_cast<std::uint32_t>(count);
+}
 
 #if defined(__SSE__)
 constexpr bool kTrackerCanInspectGradualUnderflowMode = true;
@@ -613,8 +635,14 @@ GateTrackSnapshot GateTrackManager::update(const GateObservationBatch & batch)
   // is also completed before the no-throw state swap, providing the strong
   // exception guarantee for input, allocation, and arithmetic failures.
   GateTrackManager working{*this};
-  working.update_in_place(batch.observations, batch.snapshot_time_s);
+  GateTrackUpdateDiagnostics diagnostics =
+    working.update_in_place(batch.observations, batch.snapshot_time_s);
   const std::uint64_t next_batch_revision = batch_revision_ + 1U;
+  diagnostics.tracker_source_instance = provenance_.tracker_source_instance;
+  diagnostics.world_frame_epoch = provenance_.world_frame_epoch;
+  diagnostics.monotonic_clock_epoch = provenance_.monotonic_clock_epoch;
+  diagnostics.batch_revision = next_batch_revision;
+  diagnostics.snapshot_time_s = batch.snapshot_time_s;
   GateTrackSnapshot snapshot{
     provenance_.tracker_source_instance, provenance_.world_frame_epoch,
     provenance_.monotonic_clock_epoch, next_batch_revision,
@@ -627,7 +655,14 @@ GateTrackSnapshot GateTrackManager::update(const GateObservationBatch & batch)
   batch_revision_ = next_batch_revision;
   last_update_time_s_ = batch.snapshot_time_s;
   has_last_update_time_ = true;
+  last_successful_update_diagnostics_ = diagnostics;
   return snapshot;
+}
+
+GateTrackUpdateDiagnostics
+GateTrackManager::last_successful_update_diagnostics() const noexcept
+{
+  return last_successful_update_diagnostics_;
 }
 
 void GateTrackManager::reset_for_new_monotonic_clock_epoch(
@@ -645,11 +680,13 @@ void GateTrackManager::reset_for_new_monotonic_clock_epoch(
   provenance_.monotonic_clock_epoch = new_epoch;
 }
 
-void GateTrackManager::update_in_place(
+GateTrackUpdateDiagnostics GateTrackManager::update_in_place(
   const std::vector<GateObservation> & observations, const double now_s)
 {
-
-  prune_expired(now_s);
+  GateTrackUpdateDiagnostics diagnostics{};
+  diagnostics.input_observation_count =
+    bounded_observation_diagnostic_count(observations.size());
+  std::size_t pruned_track_count = prune_expired(now_s);
 
   std::vector<GateObservation> canonical_observations;
   canonical_observations.reserve(observations.size());
@@ -677,6 +714,10 @@ void GateTrackManager::update_in_place(
     [](const GateObservation & left, const GateObservation & right) {
       return observation_key(left) < observation_key(right);
     });
+  diagnostics.valid_observation_count = bounded_observation_diagnostic_count(
+    canonical_observations.size());
+  diagnostics.invalid_observation_count = bounded_observation_diagnostic_count(
+    observations.size() - canonical_observations.size());
 
   std::vector<AssociationCandidate> candidates;
   std::vector<bool> observation_superseded(canonical_observations.size(), false);
@@ -758,6 +799,14 @@ void GateTrackManager::update_in_place(
       }
     }
   }
+  std::size_t ambiguous_track_count = 0U;
+  for (const bool is_ambiguous : ambiguous_track) {
+    if (is_ambiguous) {
+      ++ambiguous_track_count;
+    }
+  }
+  diagnostics.ambiguous_track_count =
+    bounded_track_diagnostic_count(ambiguous_track_count);
 
   const auto bump_geometry_revision = [](GateTrack & track) {
       if (track.geometry_revision == std::numeric_limits<std::uint64_t>::max()) {
@@ -910,6 +959,7 @@ void GateTrackManager::update_in_place(
 
   std::vector<bool> track_assigned(tracks_.size(), false);
   std::vector<bool> observation_assigned(canonical_observations.size(), false);
+  std::size_t associated_observation_count = 0U;
   for (const auto & candidate : candidates) {
     if (ambiguous_track[candidate.track_index] ||
       ambiguous_observation[candidate.canonical_observation_index] ||
@@ -924,6 +974,7 @@ void GateTrackManager::update_in_place(
     track_assigned[candidate.track_index] = true;
     observation_assigned[candidate.canonical_observation_index] = true;
     update_track(candidate.track_index, observation);
+    ++associated_observation_count;
   }
 
   std::vector<bool> suppress_new_track = ambiguous_observation;
@@ -953,17 +1004,27 @@ void GateTrackManager::update_in_place(
     }
   }
 
+  std::size_t created_track_count = 0U;
+  std::size_t ambiguous_observation_count = 0U;
+  std::size_t superseded_observation_count = 0U;
+  std::size_t unassociated_partial_observation_count = 0U;
   for (std::size_t canonical_index = 0U;
     canonical_index < canonical_observations.size(); ++canonical_index)
   {
-    if (observation_assigned[canonical_index] ||
-      observation_superseded[canonical_index] ||
-      suppress_new_track[canonical_index])
-    {
+    if (observation_assigned[canonical_index]) {
+      continue;
+    }
+    if (suppress_new_track[canonical_index]) {
+      ++ambiguous_observation_count;
+      continue;
+    }
+    if (observation_superseded[canonical_index]) {
+      ++superseded_observation_count;
       continue;
     }
     const auto & observation = canonical_observations[canonical_index];
     if (observation.partial) {
+      ++unassociated_partial_observation_count;
       continue;
     }
     if (tracks_.size() >= config_.maximum_live_tracks) {
@@ -1021,9 +1082,33 @@ void GateTrackManager::update_in_place(
     tracks_.push_back(track);
     stability_windows_.push_back(std::move(window));
     ++next_track_id_;
+    ++created_track_count;
   }
 
-  prune_expired(now_s);
+  pruned_track_count += prune_expired(now_s);
+  const std::size_t invalid_observation_count =
+    observations.size() - canonical_observations.size();
+  const std::size_t discarded_observation_count =
+    invalid_observation_count + ambiguous_observation_count +
+    superseded_observation_count + unassociated_partial_observation_count;
+  diagnostics.associated_observation_count =
+    bounded_observation_diagnostic_count(associated_observation_count);
+  diagnostics.created_track_count =
+    bounded_observation_diagnostic_count(created_track_count);
+  diagnostics.ambiguous_observation_count =
+    bounded_observation_diagnostic_count(ambiguous_observation_count);
+  diagnostics.superseded_observation_count =
+    bounded_observation_diagnostic_count(superseded_observation_count);
+  diagnostics.unassociated_partial_observation_count =
+    bounded_observation_diagnostic_count(
+    unassociated_partial_observation_count);
+  diagnostics.discarded_observation_count =
+    bounded_observation_diagnostic_count(discarded_observation_count);
+  diagnostics.pruned_track_count =
+    bounded_track_diagnostic_count(pruned_track_count);
+  diagnostics.live_track_count_after_update =
+    bounded_track_diagnostic_count(tracks_.size());
+  return diagnostics;
 }
 
 const std::vector<GateTrack> &
@@ -1032,8 +1117,9 @@ GateTrackManager::unsafe_tracks_for_diagnostics() const noexcept
   return tracks_;
 }
 
-void GateTrackManager::prune_expired(const double now_s)
+std::size_t GateTrackManager::prune_expired(const double now_s)
 {
+  const std::size_t tracks_before_prune = tracks_.size();
   for (std::size_t index = tracks_.size(); index > 0U; --index) {
     const std::size_t track_index = index - 1U;
     const long double age_s =
@@ -1045,6 +1131,7 @@ void GateTrackManager::prune_expired(const double now_s)
         stability_windows_.begin() + static_cast<std::ptrdiff_t>(track_index));
     }
   }
+  return tracks_before_prune - tracks_.size();
 }
 
 }  // namespace racing_planning
