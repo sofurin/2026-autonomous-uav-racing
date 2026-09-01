@@ -70,7 +70,7 @@ target_include_directories(
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     $<INSTALL_INTERFACE:include>
 )
-target_link_libraries(openvins_event_state_parser PRIVATE Eigen3::Eigen)
+target_link_libraries(openvins_event_state_parser Eigen3::Eigen)
 ament_target_dependencies(
   openvins_event_state_parser
   builtin_interfaces
@@ -208,6 +208,7 @@ install(
 ament_export_targets(export_${PROJECT_NAME} HAS_LIBRARY_TARGET)
 ament_export_include_directories(include)
 ament_export_dependencies(
+  Eigen3
   geometry_msgs
   nav_msgs
   builtin_interfaces

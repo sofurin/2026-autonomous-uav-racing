@@ -106,11 +106,13 @@ try_build_uncertified_rolling_minco_shadow_event(
       *selection.ordered_fresh_gate_prefix(),
       openvins_event_state.shadow_head(), course_heading_rad, policy);
     const auto finish = std::chrono::steady_clock::now();
+    const std::uint64_t solver_elapsed_ns = build.backend_status.has_value() ?
+      elapsed_nanoseconds(start, finish) : 0U;
     return {
       RejectionReason::None,
       std::optional<racing_planning::RollingMincoShadowBuildResult>{
         std::move(build)},
-      elapsed_nanoseconds(start, finish)};
+      solver_elapsed_ns};
   } catch (...) {
     return reject(RejectionReason::InternalFailure);
   }

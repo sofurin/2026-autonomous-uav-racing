@@ -191,7 +191,7 @@ racing_planning::RollingMincoShadowPolicy policy()
   return result;
 }
 
-TEST(RollingMincoShadowEventBuilder, BuildsOnlyFromSameSealedEvent)
+TEST(RollingMincoShadowEventBuilder, BuildsReadyPrefixFromMatchingEvent)
 {
   auto fixture = make_event(12, 7U, 3U, 3U);
   ASSERT_TRUE(fixture.state.accepted());
@@ -290,6 +290,43 @@ TEST(RollingMincoShadowEventBuilder, RejectsMovedFromState)
   EXPECT_EQ(
     built.rejection_reason,
     RollingMincoShadowEventBuildRejectionReason::InvalidOpenVinsEventState);
+}
+
+TEST(RollingMincoShadowEventBuilder, PreBackendPolicyFailureHasZeroSolverTime)
+{
+  auto fixture = make_event(12, 7U, 1U, 1U);
+  auto invalid_policy = policy();
+  invalid_policy.nominal_speed_m_s = 0.0;
+
+  const auto built = try_build_uncertified_rolling_minco_shadow_event(
+    *fixture.selected.selected_event, *fixture.state.event_state, 0.0,
+    invalid_policy);
+
+  ASSERT_TRUE(built.accepted());
+  ASSERT_TRUE(built.build_result.has_value());
+  EXPECT_EQ(
+    built.build_result->status,
+    racing_planning::RollingMincoShadowBuildStatus::InvalidPolicy);
+  EXPECT_FALSE(built.build_result->backend_status.has_value());
+  EXPECT_FALSE(built.build_result->candidate.has_value());
+  EXPECT_EQ(built.solver_elapsed_ns, 0U);
+}
+
+TEST(RollingMincoShadowEventBuilder, RejectsMovedFromSelectedEvent)
+{
+  auto fixture = make_event(12, 7U, 1U, 1U);
+  auto retained = std::move(*fixture.selected.selected_event);
+  ASSERT_TRUE(retained.valid());
+  ASSERT_FALSE(fixture.selected.selected_event->valid());
+
+  const auto built = try_build_uncertified_rolling_minco_shadow_event(
+    *fixture.selected.selected_event, *fixture.state.event_state, 0.0,
+    policy());
+
+  EXPECT_FALSE(built.accepted());
+  EXPECT_EQ(
+    built.rejection_reason,
+    RollingMincoShadowEventBuildRejectionReason::InvalidSelectedEvent);
 }
 
 }  // namespace
