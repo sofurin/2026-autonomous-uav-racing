@@ -15,8 +15,14 @@ struct SerpentineCourseConfig
 {
   // One entry per horizontal leg. Examples: {3, 3} and {3, 3, 3}.
   std::vector<std::size_t> leg_gate_counts{};
+  // Allows the selector to expose an uncertified observed prefix before every
+  // gate in the current leg is visible. Default false preserves the original
+  // full-leg locking contract. An incomplete incremental leg cannot accept a
+  // crossing, because absence of an unseen earlier gate is not yet proven.
+  bool allow_incremental_leg_acquisition{false};
   // Side on which successive rows progress relative to the initial heading:
-  // +1 is left, -1 is right. Required when more than one leg is configured.
+  // +1 is left, -1 is right. Zero infers the side from the first uniquely
+  // robust noninitial row and then seals it for every later row.
   int sweep_lateral_sign{0};
   double minimum_track_quality{0.5};
   double maximum_track_age_s{1.0};
@@ -214,6 +220,9 @@ enum class OrderedFreshGatePrefixStopReason : std::uint8_t
   // outside the locked slot's possible rebind region. Kept distinct from an
   // overlapping enclosure that merely cannot prove certain compatibility.
   FutureExactTrackIncompatible = 8U,
+  // The observed incremental prefix is valid, but the configured leg has one
+  // or more slots for which no identity has been acquired yet.
+  FutureSlotUnobserved = 9U,
 };
 
 // Non-forgeable ordered geometry from exactly one selector-admitted snapshot.
@@ -317,6 +326,7 @@ enum class CrossingResult : std::uint8_t
   StaleEvent,
   CourseComplete,
   ResetRequired,
+  OrderedLegIncomplete,
 };
 
 // Pure deterministic ordering core. All GateTrack centers must be snapshots in
@@ -384,6 +394,15 @@ private:
     double center_error_radius_m{0.0};
   };
 
+  enum class IncrementalLegExtensionResult : std::uint8_t
+  {
+    Unchanged,
+    Extended,
+    RebaseRequired,
+    Ambiguous,
+    InvalidProjection,
+  };
+
   bool track_is_eligible(const GateTrack & track, double now_s) const;
   std::vector<const GateTrack *> eligible_tracks(
     const std::vector<GateTrack> & tracks, double now_s) const;
@@ -392,6 +411,9 @@ private:
   SerpentineSelection infer_and_lock_current_leg(
     const std::vector<const GateTrack *> & tracks, double now_s,
     SerpentineSelectionDiagnostics diagnostics);
+  IncrementalLegExtensionResult extend_incremental_leg_plan(
+    const std::vector<const GateTrack *> & tracks,
+    SerpentineSelectionDiagnostics & diagnostics);
   SerpentineSelection resolve_active_target(
     const std::vector<const GateTrack *> & tracks, double now_s,
     SerpentineSelectionDiagnostics diagnostics);
@@ -416,6 +438,7 @@ private:
   std::size_t current_slot_index_{0U};
   std::size_t completed_gate_count_{0U};
   std::size_t configured_gate_count_{0U};
+  int resolved_sweep_lateral_sign_{0};
   std::vector<PlannedSlot> active_leg_plan_{};
   std::vector<RetiredSlot> retired_slots_{};
   bool target_has_been_presented_{false};

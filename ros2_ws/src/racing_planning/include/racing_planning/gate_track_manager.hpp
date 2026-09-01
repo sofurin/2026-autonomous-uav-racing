@@ -67,9 +67,10 @@ struct GateTrack
   double last_seen_s{0.0};
   std::size_t observation_count{0U};
   std::size_t full_observation_count{0U};
-  // Geometry authority exists only while the most recent consecutive full
-  // observations satisfy the configured stability window. Partial or
-  // association-ambiguous updates revoke it without deleting the track.
+  // Geometry authority exists only after a stable full-observation window has
+  // sealed a non-rolling identity anchor. A geometrically consistent partial
+  // update preserves that full geometry/evidence while remaining marked
+  // partial; an inconsistent partial or association ambiguity revokes it.
   bool confirmed{false};
   // Outward-rounded association envelopes about the published center/normal.
   // They remain conservative when confirmation is revoked; consumers must
@@ -79,6 +80,11 @@ struct GateTrack
   // Starts at one and changes whenever published geometry or its confirmation
   // authority changes. Zero is never emitted by a live track.
   std::uint64_t geometry_revision{0U};
+  // True only when a bounded, inconsistent full observation was rejected and
+  // the last confirmed full geometry was retained for continuity. Consumers
+  // must not use such a track for new acquisition; an already locked
+  // incremental target may apply its own fail-closed continuation policy.
+  bool geometry_held_from_prior_full_observation{false};
 };
 
 struct GateTrackConfig
@@ -96,10 +102,11 @@ struct GateTrackConfig
   // Plane axes are canonically unit-normalized and n/-n are equivalent. This is the
   // maximum sign-invariant pairwise angle admitted by the stability window.
   double maximum_stable_normal_angle_rad{0.20};
-  // Non-rolling identity bounds relative to the first full observation. The
-  // comparison includes both anchor and current observation uncertainties.
-  // Once either bound is exceeded, that track ID can never regain confirmed
-  // authority; it must expire before a new identity can be established.
+  // Non-rolling identity bounds relative to the first stable confirmed
+  // full-observation window. The comparison includes both anchor and current
+  // observation uncertainties. Once either bound is exceeded after the anchor
+  // is sealed, that track ID can never regain confirmed authority; it must
+  // expire before a new identity can be established.
   double maximum_identity_center_deviation_m{0.75};
   double maximum_identity_normal_angle_rad{0.35};
   // Per-update and live-state resource budgets. Both are validated against
@@ -107,6 +114,10 @@ struct GateTrackConfig
   // externally visible state or revision changes.
   std::size_t maximum_observations_per_batch{64U};
   std::size_t maximum_live_tracks{32U};
+  // Bounded hysteresis for an already confirmed track. Zero preserves the
+  // original fail-closed behavior. A retained outlier does not enter the
+  // stability window and is explicitly exposed on GateTrack.
+  std::size_t maximum_consecutive_full_outliers{0U};
 };
 
 // The caller owns these namespace identities. tracker_source_instance must be
@@ -248,6 +259,7 @@ private:
     GeometrySample identity_anchor{};
     bool identity_anchor_set{false};
     bool identity_authority_revoked{false};
+    std::size_t consecutive_full_outlier_count{0U};
   };
 
   GateTrackUpdateDiagnostics update_in_place(

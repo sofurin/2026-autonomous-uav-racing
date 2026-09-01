@@ -28,6 +28,7 @@ constexpr double kUninformativePlaneAngleUpperRad = 1.571;
 constexpr std::size_t kHardMaximumStabilityWindowSamples = 64U;
 constexpr std::size_t kHardMaximumObservationsPerBatch = 256U;
 constexpr std::size_t kHardMaximumLiveTracks = 128U;
+constexpr std::size_t kHardMaximumConsecutiveFullOutliers = 8U;
 static_assert(
   kHardMaximumObservationsPerBatch <=
   static_cast<std::size_t>(std::numeric_limits<std::uint32_t>::max()));
@@ -586,6 +587,12 @@ GateTrackManager::GateTrackManager(
     throw std::invalid_argument(
             "gate live-track limit must be between 1 and 128");
   }
+  if (config_.maximum_consecutive_full_outliers >
+    kHardMaximumConsecutiveFullOutliers)
+  {
+    throw std::invalid_argument(
+            "gate full-observation outlier hysteresis exceeds the hard cap");
+  }
   if (!tracker_numeric_environment_supported()) {
     throw std::runtime_error(
             "gate tracker requires strict binary64 round-to-nearest with gradual underflow");
@@ -819,7 +826,9 @@ GateTrackUpdateDiagnostics GateTrackManager::update_in_place(
       auto & track = tracks_[track_index];
       auto & window = stability_windows_[track_index];
       window.consecutive_full_samples.clear();
+      window.consecutive_full_outlier_count = 0U;
       track.confirmed = false;
+      track.geometry_held_from_prior_full_observation = false;
       bump_geometry_revision(track);
     };
   for (std::size_t index = 0U; index < ambiguous_track.size(); ++index) {
@@ -832,9 +841,7 @@ GateTrackUpdateDiagnostics GateTrackManager::update_in_place(
     const std::size_t track_index, const GateObservation & observation) {
       auto & track = tracks_[track_index];
       auto & window = stability_windows_[track_index];
-      if (!window.identity_anchor_set) {
-        window.identity_authority_revoked = true;
-      } else if (!window.identity_authority_revoked) {
+      if (window.identity_anchor_set && !window.identity_authority_revoked) {
         const auto & anchor = window.identity_anchor;
         const double anchor_center_deviation = nonnegative_sum_upper(
           nonnegative_sum_upper(
@@ -858,17 +865,46 @@ GateTrackUpdateDiagnostics GateTrackManager::update_in_place(
           window.consecutive_full_samples.clear();
         }
       }
-      track.shape = observation.shape;
-      track.center = observation.center;
-      track.normal = observation.normal;
-      track.quality = observation.quality;
       track.last_observation_partial = observation.partial;
       track.last_seen_s = observation.stamp_s;
       ++track.observation_count;
 
+      const double partial_center_deviation = nonnegative_sum_upper(
+        nonnegative_sum_upper(
+          center_distance_upper(track.center, observation.center),
+          track.center_error_radius_m),
+        observation.center_uncertainty_m);
+      const double partial_normal_deviation = nonnegative_sum_upper(
+        nonnegative_sum_upper(
+          sign_invariant_plane_angle_upper(track.normal, observation.normal),
+          track.normal_angle_error_rad),
+        observation.normal_angle_uncertainty_rad);
+      const bool consistent_partial_continuation = observation.partial &&
+        !window.identity_authority_revoked &&
+        !window.consecutive_full_samples.empty() &&
+        std::isfinite(partial_center_deviation) &&
+        std::isfinite(partial_normal_deviation) &&
+        partial_center_deviation <=
+        config_.maximum_stable_center_deviation_m &&
+        partial_normal_deviation <=
+        config_.maximum_stable_normal_angle_rad;
+      if (consistent_partial_continuation) {
+        // A close-range crop can observe only part of a static gate. Preserve
+        // the last full-frame geometry and its accumulated evidence: the
+        // partial estimate is useful for identity continuity but is not
+        // allowed to redefine planning geometry or contribute a confirmation.
+        bump_geometry_revision(track);
+        return;
+      }
       if (observation.partial) {
+        track.shape = observation.shape;
+        track.center = observation.center;
+        track.normal = observation.normal;
+        track.quality = observation.quality;
         window.consecutive_full_samples.clear();
+        window.consecutive_full_outlier_count = 0U;
         track.confirmed = false;
+        track.geometry_held_from_prior_full_observation = false;
         track.center_error_radius_m = nonnegative_sum_upper(
           0.0, observation.center_uncertainty_m);
         track.normal_angle_error_rad = nonnegative_sum_upper(
@@ -878,10 +914,59 @@ GateTrackUpdateDiagnostics GateTrackManager::update_in_place(
       }
 
       ++track.full_observation_count;
+      const GeometrySample latest_sample{
+        observation.center, observation.normal,
+        observation.center_uncertainty_m,
+        observation.normal_angle_uncertainty_rad};
+      bool prospective_pairwise_stable = true;
+      const std::size_t retained_begin =
+        window.consecutive_full_samples.size() >=
+        config_.confirmations_required ? 1U : 0U;
+      for (std::size_t index = retained_begin;
+        index < window.consecutive_full_samples.size(); ++index)
+      {
+        const auto & prior = window.consecutive_full_samples[index];
+        const double center_deviation = nonnegative_sum_upper(
+          nonnegative_sum_upper(
+            center_distance_upper(prior.center, latest_sample.center),
+            prior.center_uncertainty_m),
+          latest_sample.center_uncertainty_m);
+        const double normal_deviation = nonnegative_sum_upper(
+          nonnegative_sum_upper(
+            sign_invariant_plane_angle_upper(
+              prior.plane_axis, latest_sample.plane_axis),
+            prior.normal_angle_uncertainty_rad),
+          latest_sample.normal_angle_uncertainty_rad);
+        prospective_pairwise_stable = prospective_pairwise_stable &&
+          std::isfinite(center_deviation) &&
+          std::isfinite(normal_deviation) &&
+          center_deviation <= config_.maximum_stable_center_deviation_m &&
+          normal_deviation <= config_.maximum_stable_normal_angle_rad;
+      }
+      if (!prospective_pairwise_stable && track.confirmed &&
+        !window.identity_authority_revoked &&
+        window.consecutive_full_outlier_count <
+        config_.maximum_consecutive_full_outliers)
+      {
+        // Keep the last fully confirmed geometry for one explicitly bounded
+        // close-range glitch. The outlier never enters the stability window,
+        // and the selector exposes it only to an already locked incremental
+        // target. A second outlier or any identity-anchor violation follows
+        // the normal revocation path below.
+        ++window.consecutive_full_outlier_count;
+        track.geometry_held_from_prior_full_observation = true;
+        bump_geometry_revision(track);
+        return;
+      }
+
+      window.consecutive_full_outlier_count = 0U;
+      track.geometry_held_from_prior_full_observation = false;
+      track.shape = observation.shape;
+      track.center = observation.center;
+      track.normal = observation.normal;
+      track.quality = observation.quality;
       window.consecutive_full_samples.push_back(
-        {observation.center, observation.normal,
-          observation.center_uncertainty_m,
-          observation.normal_angle_uncertainty_rad});
+        latest_sample);
       if (window.consecutive_full_samples.size() >
         config_.confirmations_required)
       {
@@ -947,13 +1032,39 @@ GateTrackUpdateDiagnostics GateTrackManager::update_in_place(
       }
       track.center_error_radius_m = center_radius;
       track.normal_angle_error_rad = normal_radius;
-      track.confirmed =
-        !window.identity_authority_revoked &&
+      const bool stable_geometry_authority =
         window.consecutive_full_samples.size() == config_.confirmations_required &&
         std::isfinite(center_radius) && std::isfinite(normal_radius) &&
         center_radius <= config_.maximum_stable_center_deviation_m &&
         normal_radius <= config_.maximum_stable_normal_angle_rad &&
         pairwise_stable;
+      if (!window.identity_anchor_set && !window.identity_authority_revoked &&
+        stable_geometry_authority)
+      {
+        const auto & candidate_anchor =
+          window.consecutive_full_samples.back();
+        const double repeated_center_uncertainty = nonnegative_sum_upper(
+          candidate_anchor.center_uncertainty_m,
+          candidate_anchor.center_uncertainty_m);
+        const double repeated_normal_uncertainty = nonnegative_sum_upper(
+          candidate_anchor.normal_angle_uncertainty_rad,
+          candidate_anchor.normal_angle_uncertainty_rad);
+        if (repeated_center_uncertainty <=
+          config_.maximum_identity_center_deviation_m &&
+          repeated_normal_uncertainty <=
+          config_.maximum_identity_normal_angle_rad)
+        {
+          // Provisional tracks have no planning authority. Seal the permanent
+          // non-rolling identity anchor only after a stable full-observation
+          // window exists, so a noisy first estimate cannot poison an
+          // otherwise converging physical gate. Once sealed, any later bound
+          // violation still revokes this ID permanently.
+          window.identity_anchor = candidate_anchor;
+          window.identity_anchor_set = true;
+        }
+      }
+      track.confirmed = window.identity_anchor_set &&
+        !window.identity_authority_revoked && stable_geometry_authority;
       bump_geometry_revision(track);
     };
 
@@ -1059,6 +1170,7 @@ GateTrackUpdateDiagnostics GateTrackManager::update_in_place(
       track.normal_angle_error_rad <=
       config_.maximum_stable_normal_angle_rad;
     track.geometry_revision = 1U;
+    track.geometry_held_from_prior_full_observation = false;
     StabilityWindow window;
     // Complete every potentially allocating preparation before changing either
     // parallel container. The reserved sample capacity also keeps later
@@ -1069,9 +1181,12 @@ GateTrackUpdateDiagnostics GateTrackManager::update_in_place(
       {observation.center, observation.normal,
         observation.center_uncertainty_m,
         observation.normal_angle_uncertainty_rad});
-    window.identity_anchor = window.consecutive_full_samples.front();
-    window.identity_anchor_set = true;
-    window.identity_authority_revoked = !identity_anchor_informative;
+    if (track.confirmed) {
+      window.identity_anchor = window.consecutive_full_samples.front();
+      window.identity_anchor_set = true;
+    }
+    window.identity_authority_revoked = false;
+    window.consecutive_full_outlier_count = 0U;
     if (tracks_.size() == tracks_.max_size() ||
       stability_windows_.size() == stability_windows_.max_size())
     {

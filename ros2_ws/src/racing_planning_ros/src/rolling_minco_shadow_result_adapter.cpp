@@ -109,6 +109,9 @@ static_assert(
 static_assert(
   static_cast<std::uint8_t>(PrefixStopReason::FutureExactTrackIncompatible) ==
   Message::PREFIX_STOP_REASON_FUTURE_EXACT_TRACK_INCOMPATIBLE);
+static_assert(
+  static_cast<std::uint8_t>(PrefixStopReason::FutureSlotUnobserved) ==
+  Message::PREFIX_STOP_REASON_FUTURE_SLOT_UNOBSERVED);
 
 constexpr std::uint32_t kAllMissingEvidence =
   Message::MISSING_EVIDENCE_PASSAGE_GEOMETRY |
@@ -175,6 +178,7 @@ bool known_prefix_stop_reason(const PrefixStopReason reason) noexcept
     case PrefixStopReason::CrossSlotConflict:
     case PrefixStopReason::InternalPlanInvariant:
     case PrefixStopReason::FutureExactTrackIncompatible:
+    case PrefixStopReason::FutureSlotUnobserved:
       return true;
   }
   return false;
@@ -231,6 +235,8 @@ bool same_target(
          right.track.center_error_radius_m &&
          left.track.normal_angle_error_rad ==
          right.track.normal_angle_error_rad &&
+         left.track.geometry_held_from_prior_full_observation ==
+         right.track.geometry_held_from_prior_full_observation &&
          left.locked_center == right.locked_center &&
          left.rebound == right.rebound;
 }

@@ -4,6 +4,9 @@ from pathlib import Path
 PACKAGE_ROOT = Path(__file__).resolve().parents[1]
 SOURCE = PACKAGE_ROOT / "src" / "rolling_minco_shadow_node.cpp"
 CONFIG = PACKAGE_ROOT / "config" / "rolling_minco_shadow.yaml"
+NUC_CONFIG = (
+    PACKAGE_ROOT / "config" / "rolling_minco_shadow_nuc_819312070652.yaml"
+)
 LAUNCH = PACKAGE_ROOT / "launch" / "rolling_minco_shadow.launch.py"
 
 
@@ -69,10 +72,13 @@ def test_no_vehicle_writer_or_command_surface() -> None:
         assert marker not in combined
 
 
-def test_first_iteration_is_three_gate_dynamic_geometry() -> None:
-    source, config, _ = _texts()
+def test_nuc_iteration_is_six_gate_incremental_dynamic_geometry() -> None:
+    source, _, _ = _texts()
+    config = NUC_CONFIG.read_text(encoding="utf-8")
 
-    assert "course.leg_gate_counts: [3]" in config
+    assert "course.leg_gate_counts: [3, 3]" in config
+    assert "course.allow_incremental_leg_acquisition: true" in config
+    assert "tracker.maximum_consecutive_full_outliers: 1" in config
     assert "course.sweep_lateral_sign: 0" in config
     assert "initialize_selector(event_state)" in source
     assert "head.translation.position[0U]" in source

@@ -547,8 +547,22 @@ GateObservationBatchConversionResult try_make_gate_observation_batch(
     {
       return rejected(Reason::IncompleteFrame);
     }
-    if (detections.is_truncated || detections.rejected_detection_count != 0U ||
-      detections.status_flags != ArrayMessage::STATUS_OK)
+    constexpr std::uint8_t known_status_flags =
+      ArrayMessage::STATUS_FLAG_INSUFFICIENT_DEPTH |
+      ArrayMessage::STATUS_FLAG_REJECTED_CANDIDATE;
+    const bool reports_rejected_candidate =
+      (detections.status_flags &
+      ArrayMessage::STATUS_FLAG_REJECTED_CANDIDATE) != 0U;
+    const bool has_rejected_candidate =
+      detections.rejected_detection_count != 0U;
+    if (reports_rejected_candidate != has_rejected_candidate) {
+      return rejected(Reason::InvalidBatchMetadata);
+    }
+    if (detections.is_truncated ||
+      (detections.status_flags & ~known_status_flags) != 0U ||
+      (detections.status_flags &
+      ArrayMessage::STATUS_FLAG_INSUFFICIENT_DEPTH) != 0U ||
+      (has_rejected_candidate && detections.detections.empty()))
     {
       return rejected(Reason::DegradedDetectionBatch);
     }

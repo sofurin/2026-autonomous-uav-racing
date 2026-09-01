@@ -346,7 +346,24 @@ TEST(GateObservationAdapter, RequiresAnExactUnrectifiedFullFrameRoi)
     GateObservationBatchRejectionReason::IncompleteFrame);
 }
 
-TEST(GateObservationAdapter, RejectsEveryDegradedOrUnknownStatusSignal)
+TEST(GateObservationAdapter, AdmitsValidDetectionsWhenAnotherCandidateWasDropped)
+{
+  auto batch = valid_rectangle_batch();
+  batch.rejected_detection_count = 1U;
+  batch.status_flags = Array::STATUS_FLAG_REJECTED_CANDIDATE;
+
+  const auto result = try_make_gate_observation_batch(
+    batch, valid_transform(), valid_provenance(), valid_config());
+
+  ASSERT_TRUE(result.accepted());
+  ASSERT_TRUE(result.batch().has_value());
+  ASSERT_EQ(result.batch()->observations.size(), 1U);
+  EXPECT_EQ(
+    result.batch()->observations.front().shape,
+    racing_planning::GateShape::Rectangle);
+}
+
+TEST(GateObservationAdapter, RejectsLossyOrInconsistentBatchStatus)
 {
   auto truncated = valid_rectangle_batch();
   truncated.is_truncated = true;
@@ -354,11 +371,17 @@ TEST(GateObservationAdapter, RejectsEveryDegradedOrUnknownStatusSignal)
     truncated, valid_transform(), valid_provenance(), valid_config(),
     GateObservationBatchRejectionReason::DegradedDetectionBatch);
 
-  auto rejected_candidate = valid_rectangle_batch();
-  rejected_candidate.rejected_detection_count = 1U;
+  auto missing_rejected_flag = valid_rectangle_batch();
+  missing_rejected_flag.rejected_detection_count = 1U;
   expect_rejection(
-    rejected_candidate, valid_transform(), valid_provenance(), valid_config(),
-    GateObservationBatchRejectionReason::DegradedDetectionBatch);
+    missing_rejected_flag, valid_transform(), valid_provenance(), valid_config(),
+    GateObservationBatchRejectionReason::InvalidBatchMetadata);
+
+  auto orphan_rejected_flag = valid_rectangle_batch();
+  orphan_rejected_flag.status_flags = Array::STATUS_FLAG_REJECTED_CANDIDATE;
+  expect_rejection(
+    orphan_rejected_flag, valid_transform(), valid_provenance(), valid_config(),
+    GateObservationBatchRejectionReason::InvalidBatchMetadata);
 
   auto insufficient = valid_rectangle_batch();
   insufficient.status_flags = Array::STATUS_FLAG_INSUFFICIENT_DEPTH;

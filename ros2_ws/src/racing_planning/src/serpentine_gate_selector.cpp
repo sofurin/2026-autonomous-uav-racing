@@ -351,6 +351,7 @@ struct LegHypothesis
 {
   std::vector<ProjectedTrack> ordered{};
   Interval feasible_row_center_m{};
+  int inferred_sweep_lateral_sign{0};
 };
 
 std::uint32_t diagnostic_count(const std::size_t value) noexcept
@@ -486,14 +487,13 @@ SerpentineGateSelector::SerpentineGateSelector(
   {
     throw std::invalid_argument("leg_gate_counts must contain only positive counts");
   }
-  const bool has_sweep_direction =
-    config_.sweep_lateral_sign == -1 || config_.sweep_lateral_sign == 1;
-  if ((config_.leg_gate_counts.size() > 1U && !has_sweep_direction) ||
-    (config_.leg_gate_counts.size() == 1U &&
-    config_.sweep_lateral_sign != 0 && !has_sweep_direction))
+  if (config_.sweep_lateral_sign != -1 &&
+    config_.sweep_lateral_sign != 0 &&
+    config_.sweep_lateral_sign != 1)
   {
-    throw std::invalid_argument("sweep_lateral_sign must define multi-leg sweep direction");
+    throw std::invalid_argument("sweep_lateral_sign must be -1, 0, or 1");
   }
+  resolved_sweep_lateral_sign_ = config_.sweep_lateral_sign;
   const auto largest_leg = *std::max_element(
     config_.leg_gate_counts.begin(), config_.leg_gate_counts.end());
   if (config_.maximum_candidate_tracks < largest_leg) {
@@ -772,9 +772,23 @@ SerpentineGateSelector::select_with_ordered_fresh_prefix(
   }
 
   if (!prefix.first_blocked_slot_.has_value()) {
-    prefix.stop_reason_ = plan_index >= active_leg_plan_.size() ?
-      OrderedFreshGatePrefixStopReason::CurrentLegEnd :
-      OrderedFreshGatePrefixStopReason::CapacityReached;
+    const bool configured_leg_has_unobserved_slots =
+      config_.allow_incremental_leg_acquisition &&
+      active_leg_plan_.size() <
+      config_.leg_gate_counts.at(current_leg_index_);
+    if (configured_leg_has_unobserved_slots &&
+      plan_index >= active_leg_plan_.size())
+    {
+      prefix.stop_reason_ =
+        OrderedFreshGatePrefixStopReason::FutureSlotUnobserved;
+      prefix.first_blocked_slot_ = LogicalGateSlot{
+        current_leg_index_, active_leg_plan_.size(),
+        course_index(current_leg_index_, active_leg_plan_.size())};
+    } else {
+      prefix.stop_reason_ = plan_index >= active_leg_plan_.size() ?
+        OrderedFreshGatePrefixStopReason::CurrentLegEnd :
+        OrderedFreshGatePrefixStopReason::CapacityReached;
+    }
     prefix.possible_candidate_count_ = 0U;
     prefix.compatible_candidate_count_ = 0U;
     prefix.cross_slot_conflict_count_ = 0U;
@@ -826,7 +840,33 @@ SerpentineSelection SerpentineGateSelector::select_tracks(
   if (active_leg_plan_.empty()) {
     return infer_and_lock_current_leg(eligible, now_s, diagnostics);
   }
-  diagnostics.required_candidate_count = 1U;
+  if (config_.allow_incremental_leg_acquisition) {
+    diagnostics.required_candidate_count = diagnostic_count(
+      config_.leg_gate_counts.at(current_leg_index_));
+    const auto extension = extend_incremental_leg_plan(eligible, diagnostics);
+    if (extension == IncrementalLegExtensionResult::RebaseRequired) {
+      // An incomplete leg has no crossing authority, so a newly observed gate
+      // that is provably earlier than the locked prefix can safely trigger a
+      // complete reacquisition. infer_and_lock_current_leg is transactional:
+      // it replaces the plan only after proving one unique ordered hypothesis.
+      revoke_target_authority();
+      return infer_and_lock_current_leg(eligible, now_s, diagnostics);
+    }
+    if (extension == IncrementalLegExtensionResult::Ambiguous) {
+      revoke_target_authority();
+      return diagnostic_selection(
+        SerpentineSelectionStatus::Ambiguous,
+        SerpentineSelectionReason::UnselectedTrackConflict, diagnostics);
+    }
+    if (extension == IncrementalLegExtensionResult::InvalidProjection) {
+      revoke_target_authority();
+      return diagnostic_selection(
+        SerpentineSelectionStatus::InvalidInput,
+        SerpentineSelectionReason::ProjectionNumericInvalid, diagnostics);
+    }
+  } else {
+    diagnostics.required_candidate_count = 1U;
+  }
   return resolve_active_target(eligible, now_s, diagnostics);
 }
 
@@ -862,6 +902,11 @@ CrossingResult SerpentineGateSelector::confirm_crossing(
   }
   if (crossing.track_id != active.track_id) {
     return CrossingResult::WrongTrack;
+  }
+  if (config_.allow_incremental_leg_acquisition &&
+    active_leg_plan_.size() < config_.leg_gate_counts.at(current_leg_index_))
+  {
+    return CrossingResult::OrderedLegIncomplete;
   }
   if (!finite(crossing.stamp_s) || crossing.stamp_s < target_ready_since_s_ ||
     (has_accepted_crossing_watermark_ &&
@@ -969,6 +1014,7 @@ void SerpentineGateSelector::reset(const CourseFrame course_frame)
   current_leg_index_ = 0U;
   current_slot_index_ = 0U;
   completed_gate_count_ = 0U;
+  resolved_sweep_lateral_sign_ = config_.sweep_lateral_sign;
   active_leg_plan_.clear();
   retired_slots_.clear();
   revoke_target_authority();
@@ -1001,17 +1047,29 @@ bool SerpentineGateSelector::course_complete() const noexcept
 bool SerpentineGateSelector::track_is_eligible(
   const GateTrack & track, const double now_s) const
 {
+  const bool locked_incremental_continuation =
+    config_.allow_incremental_leg_acquisition &&
+    std::any_of(
+    active_leg_plan_.begin(), active_leg_plan_.end(),
+    [&track](const PlannedSlot & planned) {
+      return has_alias(planned, track.id);
+    });
   const double normal_norm_squared =
     track.normal[0] * track.normal[0] +
     track.normal[1] * track.normal[1] +
     track.normal[2] * track.normal[2];
-  if (track.id == 0U || !track.confirmed || track.last_observation_partial ||
+  if (track.id == 0U || !track.confirmed ||
+    (!locked_incremental_continuation && track.last_observation_partial) ||
+    (!locked_incremental_continuation &&
+    track.geometry_held_from_prior_full_observation) ||
     !finite_array(track.center) || !finite_array(track.normal) ||
     !finite(normal_norm_squared) || normal_norm_squared <= 1.0e-12 ||
     track.geometry_revision == 0U ||
     !finite(track.center_error_radius_m) || track.center_error_radius_m < 0.0 ||
     !finite(track.normal_angle_error_rad) || track.normal_angle_error_rad < 0.0 ||
-    !finite(track.quality) || track.quality < config_.minimum_track_quality ||
+    !finite(track.quality) ||
+    (!locked_incremental_continuation &&
+    track.quality < config_.minimum_track_quality) ||
     track.quality > 1.0 || !finite(track.last_seen_s) ||
     track.last_seen_s > now_s)
   {
@@ -1069,7 +1127,10 @@ SerpentineSelection SerpentineGateSelector::infer_and_lock_current_leg(
 {
   const std::size_t required = config_.leg_gate_counts.at(current_leg_index_);
   diagnostics.required_candidate_count = diagnostic_count(required);
-  if (tracks.size() < required) {
+  const std::size_t acquisition_count =
+    config_.allow_incremental_leg_acquisition ?
+    std::min(required, tracks.size()) : required;
+  if (acquisition_count == 0U || tracks.size() < acquisition_count) {
     return diagnostic_selection(
       SerpentineSelectionStatus::NeedMoreEvidence,
       SerpentineSelectionReason::CandidateTracksInsufficient, diagnostics);
@@ -1145,7 +1206,7 @@ SerpentineSelection SerpentineGateSelector::infer_and_lock_current_leg(
     }
   }
   diagnostics.projected_candidate_count = diagnostic_count(projected.size());
-  if (projected.size() < required) {
+  if (projected.size() < acquisition_count) {
     return diagnostic_selection(
       SerpentineSelectionStatus::NeedMoreEvidence,
       SerpentineSelectionReason::ProjectionNumericInvalid, diagnostics);
@@ -1153,21 +1214,21 @@ SerpentineSelection SerpentineGateSelector::infer_and_lock_current_leg(
 
   std::vector<LegHypothesis> hypotheses;
   std::vector<std::size_t> chosen;
-  chosen.reserve(required);
+  chosen.reserve(acquisition_count);
   std::size_t evaluated_hypotheses = 0U;
   bool hypothesis_budget_exhausted = false;
   std::function<void(std::size_t)> enumerate = [&](const std::size_t next) {
       if (hypothesis_budget_exhausted) {
         return;
       }
-      if (chosen.size() == required) {
+      if (chosen.size() == acquisition_count) {
         if (evaluated_hypotheses >= config_.maximum_hypotheses) {
           hypothesis_budget_exhausted = true;
           return;
         }
         ++evaluated_hypotheses;
         LegHypothesis hypothesis;
-        hypothesis.ordered.reserve(required);
+        hypothesis.ordered.reserve(acquisition_count);
         for (const auto index : chosen) {
           hypothesis.ordered.push_back(projected[index]);
         }
@@ -1211,12 +1272,46 @@ SerpentineSelection SerpentineGateSelector::infer_and_lock_current_leg(
           corridor_upper = next_down(
             anchor_lateral_world.lower + maximum_offset);
         } else {
-          const int expected_lateral_sign = current_leg_index_ % 2U == 0U ?
-            config_.sweep_lateral_sign : -config_.sweep_lateral_sign;
           const long double minimum_offset = static_cast<long double>(
             config_.minimum_inter_leg_lateral_offset_m);
           const long double maximum_offset = static_cast<long double>(
             config_.maximum_inter_leg_lateral_offset_m);
+          int expected_lateral_sign = 0;
+          if (resolved_sweep_lateral_sign_ == 0) {
+            const Interval positive_corridor{
+              next_up(anchor_lateral_world.upper + minimum_offset),
+              next_down(anchor_lateral_world.lower + maximum_offset)};
+            const Interval negative_corridor{
+              next_up(anchor_lateral_world.upper - maximum_offset),
+              next_down(anchor_lateral_world.lower - minimum_offset)};
+            const Interval positive_intersection{
+              std::max(row_center_lower, positive_corridor.lower),
+              std::min(row_center_upper, positive_corridor.upper)};
+            const Interval negative_intersection{
+              std::max(row_center_lower, negative_corridor.lower),
+              std::min(row_center_upper, negative_corridor.upper)};
+            const bool positive_valid = valid_interval(positive_intersection);
+            const bool negative_valid = valid_interval(negative_intersection);
+            // One selected row whose uncertainty reaches both sweep sides
+            // cannot safely establish a global S direction. Distinct robust
+            // rows on opposite sides remain two hypotheses and are reported
+            // as MultipleRobustHypotheses below.
+            if (positive_valid == negative_valid) {
+              return;
+            }
+            expected_lateral_sign = positive_valid ? 1 : -1;
+            const auto selected_corridor = positive_valid ?
+              positive_intersection : negative_intersection;
+            row_center_lower = selected_corridor.lower;
+            row_center_upper = selected_corridor.upper;
+            hypothesis.inferred_sweep_lateral_sign =
+              current_leg_index_ % 2U == 0U ?
+              expected_lateral_sign : -expected_lateral_sign;
+          } else {
+            expected_lateral_sign = current_leg_index_ % 2U == 0U ?
+              resolved_sweep_lateral_sign_ :
+              -resolved_sweep_lateral_sign_;
+          }
           if (expected_lateral_sign > 0) {
             corridor_lower = next_up(
               anchor_lateral_world.upper + minimum_offset);
@@ -1229,8 +1324,12 @@ SerpentineSelection SerpentineGateSelector::infer_and_lock_current_leg(
               anchor_lateral_world.lower - minimum_offset);
           }
         }
-        row_center_lower = std::max(row_center_lower, corridor_lower);
-        row_center_upper = std::min(row_center_upper, corridor_upper);
+        if (current_leg_index_ == 0U ||
+          resolved_sweep_lateral_sign_ != 0)
+        {
+          row_center_lower = std::max(row_center_lower, corridor_lower);
+          row_center_upper = std::min(row_center_upper, corridor_upper);
+        }
         if (!std::isfinite(row_center_lower) ||
           !std::isfinite(row_center_upper) ||
           row_center_lower > row_center_upper)
@@ -1299,7 +1398,7 @@ SerpentineSelection SerpentineGateSelector::infer_and_lock_current_leg(
         }
         return;
       }
-      const std::size_t remaining = required - chosen.size();
+      const std::size_t remaining = acquisition_count - chosen.size();
       for (std::size_t index = next; index + remaining <= projected.size(); ++index) {
         chosen.push_back(index);
         enumerate(index + 1U);
@@ -1384,9 +1483,282 @@ SerpentineSelection SerpentineGateSelector::infer_and_lock_current_leg(
       track->center_error_radius_m;
     active_leg_plan_.push_back(planned);
   }
+  if (resolved_sweep_lateral_sign_ == 0 && current_leg_index_ > 0U) {
+    if (unique.inferred_sweep_lateral_sign != -1 &&
+      unique.inferred_sweep_lateral_sign != 1)
+    {
+      active_leg_plan_.clear();
+      return diagnostic_selection(
+        SerpentineSelectionStatus::InvalidInput,
+        SerpentineSelectionReason::InternalFailure, diagnostics);
+    }
+    resolved_sweep_lateral_sign_ = unique.inferred_sweep_lateral_sign;
+  }
   current_slot_index_ = 0U;
   revoke_target_authority();
   return resolve_active_target(tracks, now_s, diagnostics);
+}
+
+SerpentineGateSelector::IncrementalLegExtensionResult
+SerpentineGateSelector::extend_incremental_leg_plan(
+  const std::vector<const GateTrack *> & tracks,
+  SerpentineSelectionDiagnostics & diagnostics)
+{
+  const std::size_t configured_leg_count =
+    config_.leg_gate_counts.at(current_leg_index_);
+  if (!config_.allow_incremental_leg_acquisition ||
+    active_leg_plan_.empty())
+  {
+    return IncrementalLegExtensionResult::Unchanged;
+  }
+
+  std::array<long double, 2> direction{
+    std::cos(static_cast<long double>(course_frame_.start_heading_rad)),
+    std::sin(static_cast<long double>(course_frame_.start_heading_rad))};
+  const long double direction_norm = std::hypot(direction[0], direction[1]);
+  if (!std::isfinite(direction_norm) || direction_norm <= 0.0L) {
+    return IncrementalLegExtensionResult::InvalidProjection;
+  }
+  if (direction_norm != 1.0L) {
+    direction[0] /= direction_norm;
+    direction[1] /= direction_norm;
+  }
+  if (current_leg_index_ % 2U != 0U) {
+    direction[0] = -direction[0];
+    direction[1] = -direction[1];
+  }
+  const std::array<long double, 2> lateral_direction{
+    -direction[1], direction[0]};
+  const long double axis_norm_upper = nonnegative_sum_upper(
+    std::abs(direction[0]), std::abs(direction[1]));
+  if (!std::isfinite(axis_norm_upper) || axis_norm_upper < 1.0L) {
+    return IncrementalLegExtensionResult::InvalidProjection;
+  }
+
+  const auto project = [&](
+    const std::array<double, 3> & center, const double error_radius_m,
+    const GateTrack * track) -> std::optional<ProjectedTrack>
+    {
+      const auto along_world = expand_outward(
+        dot_xy_outward(center, direction),
+        static_cast<long double>(error_radius_m), axis_norm_upper);
+      const auto lateral_world = expand_outward(
+        dot_xy_outward(center, lateral_direction),
+        static_cast<long double>(error_radius_m), axis_norm_upper);
+      const long double nominal_along_world =
+        static_cast<long double>(center[0]) * direction[0] +
+        static_cast<long double>(center[1]) * direction[1];
+      if (!valid_interval(along_world) || !valid_interval(lateral_world) ||
+        !std::isfinite(nominal_along_world))
+      {
+        return std::nullopt;
+      }
+      return ProjectedTrack{
+      track, along_world, lateral_world, {}, nominal_along_world};
+    };
+
+  const auto first = project(
+    active_leg_plan_.front().locked_center,
+    active_leg_plan_.front().locked_center_error_radius_m, nullptr);
+  const auto last = project(
+    active_leg_plan_.back().locked_center,
+    active_leg_plan_.back().locked_center_error_radius_m, nullptr);
+  if (!first.has_value() || !last.has_value()) {
+    return IncrementalLegExtensionResult::InvalidProjection;
+  }
+
+  const long double row_residual = static_cast<long double>(
+    config_.maximum_row_lateral_residual_m);
+  Interval feasible_row_center{
+    -std::numeric_limits<long double>::infinity(),
+    std::numeric_limits<long double>::infinity()};
+  for (const auto & planned : active_leg_plan_) {
+    const auto projected = project(
+      planned.locked_center, planned.locked_center_error_radius_m, nullptr);
+    if (!projected.has_value()) {
+      return IncrementalLegExtensionResult::InvalidProjection;
+    }
+    feasible_row_center.lower = std::max(
+      feasible_row_center.lower,
+      next_up(projected->lateral_world_m.upper - row_residual));
+    feasible_row_center.upper = std::min(
+      feasible_row_center.upper,
+      next_down(projected->lateral_world_m.lower + row_residual));
+  }
+
+  const auto anchor_lateral_world = expand_outward(
+    dot_xy_outward(leg_anchor_, lateral_direction),
+    static_cast<long double>(leg_anchor_error_radius_m_), axis_norm_upper);
+  if (!valid_interval(anchor_lateral_world)) {
+    return IncrementalLegExtensionResult::InvalidProjection;
+  }
+  long double corridor_lower = 0.0L;
+  long double corridor_upper = 0.0L;
+  if (current_leg_index_ == 0U) {
+    const long double maximum_offset = static_cast<long double>(
+      config_.maximum_initial_lateral_offset_m);
+    corridor_lower = next_up(anchor_lateral_world.upper - maximum_offset);
+    corridor_upper = next_down(anchor_lateral_world.lower + maximum_offset);
+  } else {
+    if (resolved_sweep_lateral_sign_ == 0) {
+      return IncrementalLegExtensionResult::InvalidProjection;
+    }
+    const int expected_lateral_sign = current_leg_index_ % 2U == 0U ?
+      resolved_sweep_lateral_sign_ : -resolved_sweep_lateral_sign_;
+    const long double minimum_offset = static_cast<long double>(
+      config_.minimum_inter_leg_lateral_offset_m);
+    const long double maximum_offset = static_cast<long double>(
+      config_.maximum_inter_leg_lateral_offset_m);
+    if (expected_lateral_sign > 0) {
+      corridor_lower = next_up(anchor_lateral_world.upper + minimum_offset);
+      corridor_upper = next_down(anchor_lateral_world.lower + maximum_offset);
+    } else {
+      corridor_lower = next_up(anchor_lateral_world.upper - maximum_offset);
+      corridor_upper = next_down(anchor_lateral_world.lower - minimum_offset);
+    }
+  }
+  feasible_row_center.lower = std::max(
+    feasible_row_center.lower, corridor_lower);
+  feasible_row_center.upper = std::min(
+    feasible_row_center.upper, corridor_upper);
+  if (!valid_interval(feasible_row_center)) {
+    return IncrementalLegExtensionResult::InvalidProjection;
+  }
+
+  std::vector<ProjectedTrack> relevant;
+  relevant.reserve(tracks.size());
+  std::size_t projected_new_count = 0U;
+  for (const auto * track : tracks) {
+    const bool already_planned = std::any_of(
+      active_leg_plan_.begin(), active_leg_plan_.end(),
+      [track](const PlannedSlot & planned) {
+        return has_alias(planned, track->id);
+      });
+    if (already_planned) {
+      continue;
+    }
+    const auto candidate = project(
+      track->center, track->center_error_radius_m, track);
+    if (!candidate.has_value()) {
+      return IncrementalLegExtensionResult::InvalidProjection;
+    }
+    ++projected_new_count;
+    const Interval possible_row_center{
+      next_down(candidate->lateral_world_m.lower - row_residual),
+      next_up(candidate->lateral_world_m.upper + row_residual)};
+    const bool can_share_locked_row =
+      possible_row_center.upper >= feasible_row_center.lower &&
+      possible_row_center.lower <= feasible_row_center.upper;
+    if (can_share_locked_row) {
+      relevant.push_back(*candidate);
+    }
+  }
+  diagnostics.projected_candidate_count = diagnostic_count(
+    projected_new_count);
+  if (relevant.empty()) {
+    return IncrementalLegExtensionResult::Unchanged;
+  }
+  std::sort(
+    relevant.begin(), relevant.end(),
+    [](const ProjectedTrack & left, const ProjectedTrack & right) {
+      if (left.nominal_along_world_m != right.nominal_along_world_m) {
+        return left.nominal_along_world_m < right.nominal_along_world_m;
+      }
+      return left.track->id < right.track->id;
+    });
+  if (active_leg_plan_.size() >= configured_leg_count) {
+    // Before this leg's first crossing, all same-row evidence may still be
+    // reconsidered transactionally. Once any slot has been crossed, history
+    // is immutable and a new same-row candidate must fail closed.
+    if (current_slot_index_ != 0U) {
+      return IncrementalLegExtensionResult::Ambiguous;
+    }
+    return IncrementalLegExtensionResult::RebaseRequired;
+  }
+  const bool requires_rebase = std::any_of(
+    relevant.begin(), relevant.end(),
+    [&last](const ProjectedTrack & candidate) {
+      return candidate.along_world_m.upper < last->along_world_m.lower;
+    });
+  if (requires_rebase) {
+    if (current_slot_index_ != 0U) {
+      return IncrementalLegExtensionResult::Ambiguous;
+    }
+    return IncrementalLegExtensionResult::RebaseRequired;
+  }
+  const std::size_t remaining_slots =
+    configured_leg_count - active_leg_plan_.size();
+  if (relevant.size() > remaining_slots) {
+    diagnostics.conflict_candidate_count = diagnostic_count(relevant.size());
+    return IncrementalLegExtensionResult::Ambiguous;
+  }
+
+  Interval predecessor_along = last->along_world_m;
+  for (const auto & candidate : relevant) {
+    const auto spacing = subtract_outward(
+      candidate.along_world_m, predecessor_along);
+    if (!valid_interval(spacing) ||
+      spacing.lower < static_cast<long double>(config_.minimum_gate_spacing_m) ||
+      spacing.upper > static_cast<long double>(config_.maximum_gate_spacing_m))
+    {
+      diagnostics.conflict_candidate_count = 1U;
+      return IncrementalLegExtensionResult::Ambiguous;
+    }
+    const long double next_row_lower = std::max(
+      feasible_row_center.lower,
+      next_up(candidate.lateral_world_m.upper - row_residual));
+    const long double next_row_upper = std::min(
+      feasible_row_center.upper,
+      next_down(candidate.lateral_world_m.lower + row_residual));
+    if (!std::isfinite(next_row_lower) || !std::isfinite(next_row_upper) ||
+      next_row_lower > next_row_upper)
+    {
+      diagnostics.conflict_candidate_count = 1U;
+      return IncrementalLegExtensionResult::Ambiguous;
+    }
+    feasible_row_center = {next_row_lower, next_row_upper};
+    predecessor_along = candidate.along_world_m;
+  }
+
+  const auto forward = subtract_outward(
+    relevant.back().along_world_m, first->along_world_m);
+  const auto lateral = subtract_outward(
+    relevant.back().lateral_world_m, first->lateral_world_m);
+  if (!valid_interval(forward) || !valid_interval(lateral) ||
+    forward.lower <= 0.0L)
+  {
+    return IncrementalLegExtensionResult::InvalidProjection;
+  }
+  const long double lateral_upper = absolute_upper(lateral);
+  const long double slope_forward_lower = next_down(
+    static_cast<long double>(config_.maximum_leg_lateral_slope) *
+    forward.lower);
+  if (!std::isfinite(lateral_upper) ||
+    !std::isfinite(slope_forward_lower) ||
+    lateral_upper > slope_forward_lower)
+  {
+    diagnostics.conflict_candidate_count = 1U;
+    return IncrementalLegExtensionResult::Ambiguous;
+  }
+
+  for (const auto & candidate : relevant) {
+    PlannedSlot planned;
+    const std::size_t slot_index = active_leg_plan_.size();
+    planned.slot = {
+      current_leg_index_, slot_index,
+      course_index(current_leg_index_, slot_index)};
+    planned.track_id = candidate.track->id;
+    planned.aliases[0U] = candidate.track->id;
+    planned.alias_count = 1U;
+    planned.locked_center = candidate.track->center;
+    planned.locked_center_error_radius_m =
+      candidate.track->center_error_radius_m;
+    planned.latest_resolved_center = candidate.track->center;
+    planned.latest_resolved_center_error_radius_m =
+      candidate.track->center_error_radius_m;
+    active_leg_plan_.push_back(planned);
+  }
+  return IncrementalLegExtensionResult::Extended;
 }
 
 SerpentineSelection SerpentineGateSelector::resolve_active_target(

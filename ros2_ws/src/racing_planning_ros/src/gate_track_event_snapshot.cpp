@@ -63,6 +63,8 @@ bool same_target(
          right.track.center_error_radius_m &&
          left.track.normal_angle_error_rad ==
          right.track.normal_angle_error_rad &&
+         left.track.geometry_held_from_prior_full_observation ==
+         right.track.geometry_held_from_prior_full_observation &&
          left.locked_center == right.locked_center &&
          left.rebound == right.rebound;
 }

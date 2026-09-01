@@ -42,15 +42,21 @@ rolling_minco_shadow:
     tracker.association_distance_m: 0.75
     tracker.confirmations_required: 3
     tracker.max_age_s: 2.0
-    tracker.maximum_stable_center_deviation_m: 0.25
+    tracker.maximum_stable_center_deviation_m: 0.40
     tracker.maximum_stable_normal_angle_rad: 0.20
     tracker.maximum_identity_center_deviation_m: 0.75
     tracker.maximum_identity_normal_angle_rad: 0.35
     tracker.maximum_observations_per_batch: 64
     tracker.maximum_live_tracks: 32
+    # Retain the last confirmed geometry across one bounded full-frame depth
+    # outlier. This is usable only by an already locked incremental target.
+    tracker.maximum_consecutive_full_outliers: 1
 
-    # First hardware iteration: plan only the first visible three-gate leg.
-    course.leg_gate_counts: [3]
+    # Six-gate competition topology: two dynamic three-gate rows. Gate position,
+    # height, shape, and row direction still come entirely from observations.
+    course.leg_gate_counts: [3, 3]
+    # Shadow-only rolling preview. Incomplete legs remain crossing-ineligible.
+    course.allow_incremental_leg_acquisition: true
     course.sweep_lateral_sign: 0
     course.minimum_track_quality: 0.5
     course.maximum_track_age_s: 1.0
@@ -63,7 +69,9 @@ rolling_minco_shadow:
     course.maximum_transition_distance_m: 5.0
     course.maximum_first_gate_backward_m: 0.25
     course.maximum_leg_lateral_slope: 0.365
-    course.target_rebind_radius_m: 0.35
+    # Two conservative ~0.23 m center envelopes must fit even for an exact-ID
+    # refresh; this remains below both gate spacing and completed exclusion.
+    course.target_rebind_radius_m: 0.58
     course.completed_exclusion_radius_m: 0.60
     course.maximum_candidate_tracks: 24
     course.maximum_hypotheses: 4096

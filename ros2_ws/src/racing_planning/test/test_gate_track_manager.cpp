@@ -442,11 +442,38 @@ TEST(GateTrackManager, StableRecentSamplesCanRecoverAfterEarlierDrift)
   EXPECT_NEAR(manager.unsafe_tracks_for_diagnostics().front().center_error_radius_m, 0.1, 1.0e-12);
 }
 
-TEST(GateTrackManager, SlowCenterDriftPermanentlyRevokesTheOriginalIdentity)
+TEST(GateTrackManager, ProvisionalGeometryConvergesBeforeIdentityAnchorIsSealed)
 {
   GateTrackConfig config{0.75, 3U, 2.0};
   config.maximum_stable_center_deviation_m = 0.25;
   config.maximum_identity_center_deviation_m = 0.35;
+  GateTrackManager manager{tracker_provenance(), config};
+
+  update_manager(manager, {observation(GateShape::Rectangle, 0.0, 0.0)}, 0.0);
+  const auto id = manager.unsafe_tracks_for_diagnostics().front().id;
+  update_manager(manager, {observation(GateShape::Rectangle, 0.6, 0.1)}, 0.1);
+  update_manager(manager, {observation(GateShape::Rectangle, 1.2, 0.2)}, 0.2);
+  ASSERT_FALSE(manager.unsafe_tracks_for_diagnostics().front().confirmed);
+
+  update_manager(manager, {observation(GateShape::Rectangle, 1.21, 0.3)}, 0.3);
+  update_manager(manager, {observation(GateShape::Rectangle, 1.22, 0.4)}, 0.4);
+  ASSERT_EQ(manager.unsafe_tracks_for_diagnostics().size(), 1U);
+  EXPECT_EQ(manager.unsafe_tracks_for_diagnostics().front().id, id);
+  EXPECT_TRUE(manager.unsafe_tracks_for_diagnostics().front().confirmed);
+
+  update_manager(manager, {observation(GateShape::Rectangle, 1.60, 0.5)}, 0.5);
+  ASSERT_FALSE(manager.unsafe_tracks_for_diagnostics().front().confirmed);
+  update_manager(manager, {observation(GateShape::Rectangle, 1.22, 0.6)}, 0.6);
+  update_manager(manager, {observation(GateShape::Rectangle, 1.22, 0.7)}, 0.7);
+  update_manager(manager, {observation(GateShape::Rectangle, 1.22, 0.8)}, 0.8);
+  EXPECT_FALSE(manager.unsafe_tracks_for_diagnostics().front().confirmed);
+}
+
+TEST(GateTrackManager, SlowCenterDriftPermanentlyRevokesTheOriginalIdentity)
+{
+  GateTrackConfig config{0.75, 3U, 2.0};
+  config.maximum_stable_center_deviation_m = 0.25;
+  config.maximum_identity_center_deviation_m = 0.15;
   GateTrackManager manager{tracker_provenance(), config};
 
   update_manager(manager, {observation(GateShape::Rectangle, 0.0, 0.0)}, 0.0);
@@ -498,7 +525,7 @@ TEST(GateTrackManager, SlowPlaneRotationPermanentlyRevokesTheOriginalIdentity)
   EXPECT_FALSE(manager.unsafe_tracks_for_diagnostics().front().confirmed);
 }
 
-TEST(GateTrackManager, IdentityAnchorIncludesBothCenterUncertaintyBounds)
+TEST(GateTrackManager, ProvisionalIdentityWaitsForInformativeCenterBounds)
 {
   GateTrackConfig config{0.75, 2U, 2.0};
   config.maximum_stable_center_deviation_m = 0.5;
@@ -518,10 +545,10 @@ TEST(GateTrackManager, IdentityAnchorIncludesBothCenterUncertaintyBounds)
   update_manager(manager, {observation(GateShape::Rectangle, 0.0, 0.3)}, 0.3);
   ASSERT_EQ(manager.unsafe_tracks_for_diagnostics().size(), 1U);
   EXPECT_EQ(manager.unsafe_tracks_for_diagnostics().front().id, id);
-  EXPECT_FALSE(manager.unsafe_tracks_for_diagnostics().front().confirmed);
+  EXPECT_TRUE(manager.unsafe_tracks_for_diagnostics().front().confirmed);
 }
 
-TEST(GateTrackManager, IdentityAnchorIncludesBothPlaneAngleUncertaintyBounds)
+TEST(GateTrackManager, ProvisionalIdentityWaitsForInformativePlaneBounds)
 {
   GateTrackConfig config{0.75, 2U, 2.0};
   config.maximum_stable_normal_angle_rad = 0.3;
@@ -541,23 +568,25 @@ TEST(GateTrackManager, IdentityAnchorIncludesBothPlaneAngleUncertaintyBounds)
   update_manager(manager, {observation(GateShape::Rectangle, 0.0, 0.3)}, 0.3);
   ASSERT_EQ(manager.unsafe_tracks_for_diagnostics().size(), 1U);
   EXPECT_EQ(manager.unsafe_tracks_for_diagnostics().front().id, id);
-  EXPECT_FALSE(manager.unsafe_tracks_for_diagnostics().front().confirmed);
+  EXPECT_TRUE(manager.unsafe_tracks_for_diagnostics().front().confirmed);
 }
 
 TEST(GateTrackManager, IdentityAnchorCenterThresholdFailsClosedAtEquality)
 {
   GateTrackConfig config{0.75, 2U, 2.0};
   config.maximum_stable_center_deviation_m = 0.3;
-  config.maximum_identity_center_deviation_m = 0.2;
+  config.maximum_identity_center_deviation_m = 0.25;
   GateTrackManager manager{tracker_provenance(), config};
 
   update_manager(manager, {observation(GateShape::Rectangle, 0.0, 0.0)}, 0.0);
   const auto id = manager.unsafe_tracks_for_diagnostics().front().id;
-  update_manager(manager, {observation(GateShape::Rectangle, 0.2, 0.1)}, 0.1);
-  ASSERT_FALSE(manager.unsafe_tracks_for_diagnostics().front().confirmed);
+  update_manager(manager, {observation(GateShape::Rectangle, 0.125, 0.1)}, 0.1);
+  ASSERT_TRUE(manager.unsafe_tracks_for_diagnostics().front().confirmed);
 
-  update_manager(manager, {observation(GateShape::Rectangle, 0.0, 0.2)}, 0.2);
-  update_manager(manager, {observation(GateShape::Rectangle, 0.0, 0.3)}, 0.3);
+  update_manager(manager, {observation(GateShape::Rectangle, 0.375, 0.2)}, 0.2);
+  ASSERT_FALSE(manager.unsafe_tracks_for_diagnostics().front().confirmed);
+  update_manager(manager, {observation(GateShape::Rectangle, 0.125, 0.3)}, 0.3);
+  update_manager(manager, {observation(GateShape::Rectangle, 0.125, 0.4)}, 0.4);
   ASSERT_EQ(manager.unsafe_tracks_for_diagnostics().size(), 1U);
   EXPECT_EQ(manager.unsafe_tracks_for_diagnostics().front().id, id);
   EXPECT_FALSE(manager.unsafe_tracks_for_diagnostics().front().confirmed);
@@ -774,43 +803,210 @@ TEST(GateTrackManager, OverlappingCrossShapeFirstObservationsAreAmbiguous)
   EXPECT_TRUE(manager.unsafe_tracks_for_diagnostics().empty());
 }
 
-TEST(GateTrackManager, PartialObservationRevokesAndCannotRebuildGeometryAuthority)
+TEST(GateTrackManager, ConsistentPartialObservationsPreserveFullGeometryEvidence)
 {
-  GateTrackManager manager{tracker_provenance(), {0.75, 2U, 2.0}};
+  GateTrackManager manager{tracker_provenance(), {0.75, 3U, 2.0}};
 
   update_manager(manager, {observation(GateShape::Rectangle, 4.0, 0.0, true)}, 0.0);
   EXPECT_TRUE(manager.unsafe_tracks_for_diagnostics().empty());
 
   update_manager(manager, {observation(GateShape::Rectangle, 1.0, 0.1)}, 0.1);
-  update_manager(manager, {observation(GateShape::Rectangle, 1.1, 0.2, true)}, 0.2);
+  update_manager(
+    manager,
+    {observation(GateShape::Rectangle, 1.05, 0.2, true, 0.95)}, 0.2);
   ASSERT_EQ(manager.unsafe_tracks_for_diagnostics().size(), 1U);
   EXPECT_FALSE(manager.unsafe_tracks_for_diagnostics().front().confirmed);
   EXPECT_EQ(manager.unsafe_tracks_for_diagnostics().front().observation_count, 2U);
-  EXPECT_DOUBLE_EQ(manager.unsafe_tracks_for_diagnostics().front().center[0], 1.1);
+  EXPECT_DOUBLE_EQ(manager.unsafe_tracks_for_diagnostics().front().center[0], 1.0);
+  EXPECT_DOUBLE_EQ(manager.unsafe_tracks_for_diagnostics().front().quality, 0.8);
+  EXPECT_EQ(manager.unsafe_tracks_for_diagnostics().front().full_observation_count, 1U);
+  EXPECT_TRUE(manager.unsafe_tracks_for_diagnostics().front().last_observation_partial);
 
-  update_manager(manager, {observation(GateShape::Rectangle, 1.1, 0.3)}, 0.3);
+  update_manager(manager, {observation(GateShape::Rectangle, 1.02, 0.3)}, 0.3);
   EXPECT_FALSE(manager.unsafe_tracks_for_diagnostics().front().confirmed);
-  update_manager(manager, {observation(GateShape::Rectangle, 1.12, 0.35)}, 0.35);
+  update_manager(
+    manager,
+    {observation(GateShape::Rectangle, 1.04, 0.4, true, 0.90)}, 0.4);
+  EXPECT_FALSE(manager.unsafe_tracks_for_diagnostics().front().confirmed);
+  EXPECT_DOUBLE_EQ(manager.unsafe_tracks_for_diagnostics().front().center[0], 1.02);
+  update_manager(manager, {observation(GateShape::Rectangle, 1.01, 0.5)}, 0.5);
   ASSERT_TRUE(manager.unsafe_tracks_for_diagnostics().front().confirmed);
   const auto id = manager.unsafe_tracks_for_diagnostics().front().id;
   const auto confirmed_revision = manager.unsafe_tracks_for_diagnostics().front().geometry_revision;
-  update_manager(manager, {observation(GateShape::Rectangle, 1.25, 0.4, true, 0.6)}, 0.4);
+  update_manager(
+    manager,
+    {observation(GateShape::Rectangle, 1.03, 0.6, true, 0.6)}, 0.6);
 
   ASSERT_EQ(manager.unsafe_tracks_for_diagnostics().size(), 1U);
   EXPECT_EQ(manager.unsafe_tracks_for_diagnostics().front().id, id);
-  EXPECT_FALSE(manager.unsafe_tracks_for_diagnostics().front().confirmed);
-  EXPECT_EQ(manager.unsafe_tracks_for_diagnostics().front().observation_count, 5U);
-  EXPECT_DOUBLE_EQ(manager.unsafe_tracks_for_diagnostics().front().center[0], 1.25);
-  EXPECT_DOUBLE_EQ(manager.unsafe_tracks_for_diagnostics().front().quality, 0.6);
+  EXPECT_TRUE(manager.unsafe_tracks_for_diagnostics().front().confirmed);
+  EXPECT_EQ(manager.unsafe_tracks_for_diagnostics().front().observation_count, 6U);
+  EXPECT_DOUBLE_EQ(manager.unsafe_tracks_for_diagnostics().front().center[0], 1.01);
+  EXPECT_DOUBLE_EQ(manager.unsafe_tracks_for_diagnostics().front().quality, 0.8);
   EXPECT_TRUE(manager.unsafe_tracks_for_diagnostics().front().last_observation_partial);
   EXPECT_GT(manager.unsafe_tracks_for_diagnostics().front().geometry_revision, confirmed_revision);
+  EXPECT_EQ(manager.unsafe_tracks_for_diagnostics().front().full_observation_count, 3U);
 
-  update_manager(manager, {observation(GateShape::Rectangle, 1.24, 0.5)}, 0.5);
-  EXPECT_FALSE(manager.unsafe_tracks_for_diagnostics().front().confirmed);
-  update_manager(manager, {observation(GateShape::Rectangle, 1.23, 0.6)}, 0.6);
+  update_manager(manager, {observation(GateShape::Rectangle, 1.02, 0.7)}, 0.7);
   EXPECT_TRUE(manager.unsafe_tracks_for_diagnostics().front().confirmed);
-  EXPECT_EQ(manager.unsafe_tracks_for_diagnostics().front().full_observation_count, 5U);
   EXPECT_FALSE(manager.unsafe_tracks_for_diagnostics().front().last_observation_partial);
+}
+
+TEST(GateTrackManager, InconsistentPartialObservationRevokesGeometryAuthority)
+{
+  GateTrackConfig config{0.75, 2U, 2.0};
+  config.maximum_stable_center_deviation_m = 0.25;
+  GateTrackManager manager{tracker_provenance(), config};
+
+  update_manager(manager, {observation(GateShape::Rectangle, 1.0, 0.0)}, 0.0);
+  update_manager(manager, {observation(GateShape::Rectangle, 1.02, 0.1)}, 0.1);
+  ASSERT_TRUE(manager.unsafe_tracks_for_diagnostics().front().confirmed);
+
+  update_manager(
+    manager,
+    {observation(GateShape::Rectangle, 1.40, 0.2, true, 0.95)}, 0.2);
+
+  ASSERT_EQ(manager.unsafe_tracks_for_diagnostics().size(), 1U);
+  EXPECT_FALSE(manager.unsafe_tracks_for_diagnostics().front().confirmed);
+  EXPECT_DOUBLE_EQ(manager.unsafe_tracks_for_diagnostics().front().center[0], 1.40);
+  EXPECT_DOUBLE_EQ(manager.unsafe_tracks_for_diagnostics().front().quality, 0.95);
+  EXPECT_TRUE(manager.unsafe_tracks_for_diagnostics().front().last_observation_partial);
+
+  update_manager(manager, {observation(GateShape::Rectangle, 1.39, 0.3)}, 0.3);
+  EXPECT_FALSE(manager.unsafe_tracks_for_diagnostics().front().confirmed);
+  update_manager(manager, {observation(GateShape::Rectangle, 1.38, 0.4)}, 0.4);
+  EXPECT_TRUE(manager.unsafe_tracks_for_diagnostics().front().confirmed);
+}
+
+TEST(GateTrackManager, PartialUncertaintyParticipatesInConsistencyProof)
+{
+  GateTrackConfig config{0.75, 2U, 2.0};
+  config.maximum_stable_center_deviation_m = 0.20;
+  GateTrackManager manager{tracker_provenance(), config};
+
+  update_manager(manager, {observation(GateShape::Rectangle, 1.00, 0.0)}, 0.0);
+  update_manager(manager, {observation(GateShape::Rectangle, 1.02, 0.1)}, 0.1);
+  ASSERT_TRUE(manager.unsafe_tracks_for_diagnostics().front().confirmed);
+
+  auto uncertain_partial =
+    observation(GateShape::Rectangle, 1.02, 0.2, true, 0.9);
+  uncertain_partial.center_uncertainty_m = 0.25;
+  update_manager(manager, {uncertain_partial}, 0.2);
+
+  const auto & revoked = manager.unsafe_tracks_for_diagnostics().front();
+  EXPECT_FALSE(revoked.confirmed);
+  EXPECT_TRUE(revoked.last_observation_partial);
+  EXPECT_DOUBLE_EQ(revoked.center_error_radius_m, 0.25);
+}
+
+TEST(GateTrackManager, OneBoundedFullOutlierPreservesConfirmedGeometry)
+{
+  GateTrackConfig config{0.75, 3U, 2.0};
+  config.maximum_stable_center_deviation_m = 0.20;
+  config.maximum_consecutive_full_outliers = 1U;
+  GateTrackManager manager{tracker_provenance(), config};
+
+  update_manager(manager, {observation(GateShape::Rectangle, 1.00, 0.0)}, 0.0);
+  update_manager(manager, {observation(GateShape::Rectangle, 1.02, 0.1)}, 0.1);
+  update_manager(manager, {observation(GateShape::Rectangle, 1.01, 0.2)}, 0.2);
+  ASSERT_TRUE(manager.unsafe_tracks_for_diagnostics().front().confirmed);
+  const auto confirmed_center =
+    manager.unsafe_tracks_for_diagnostics().front().center;
+  const auto confirmed_quality =
+    manager.unsafe_tracks_for_diagnostics().front().quality;
+
+  update_manager(
+    manager,
+    {observation(GateShape::Rectangle, 1.30, 0.3, false, 0.2)}, 0.3);
+
+  const auto & held = manager.unsafe_tracks_for_diagnostics().front();
+  EXPECT_TRUE(held.confirmed);
+  EXPECT_TRUE(held.geometry_held_from_prior_full_observation);
+  EXPECT_FALSE(held.last_observation_partial);
+  EXPECT_EQ(held.center, confirmed_center);
+  EXPECT_EQ(held.quality, confirmed_quality);
+  EXPECT_EQ(held.full_observation_count, 4U);
+
+  update_manager(manager, {observation(GateShape::Rectangle, 1.03, 0.4)}, 0.4);
+  const auto & recovered = manager.unsafe_tracks_for_diagnostics().front();
+  EXPECT_TRUE(recovered.confirmed);
+  EXPECT_FALSE(recovered.geometry_held_from_prior_full_observation);
+  EXPECT_DOUBLE_EQ(recovered.center[0], 1.03);
+}
+
+TEST(GateTrackManager, PartialContinuationDoesNotHideARejectedFullOutlier)
+{
+  GateTrackConfig config{0.75, 3U, 2.0};
+  config.maximum_stable_center_deviation_m = 0.20;
+  config.maximum_consecutive_full_outliers = 1U;
+  GateTrackManager manager{tracker_provenance(), config};
+
+  update_manager(manager, {observation(GateShape::Rectangle, 1.00, 0.0)}, 0.0);
+  update_manager(manager, {observation(GateShape::Rectangle, 1.02, 0.1)}, 0.1);
+  update_manager(manager, {observation(GateShape::Rectangle, 1.01, 0.2)}, 0.2);
+  ASSERT_TRUE(manager.unsafe_tracks_for_diagnostics().front().confirmed);
+
+  update_manager(manager, {observation(GateShape::Rectangle, 1.30, 0.3)}, 0.3);
+  ASSERT_TRUE(
+    manager.unsafe_tracks_for_diagnostics().front()
+    .geometry_held_from_prior_full_observation);
+
+  update_manager(
+    manager,
+    {observation(GateShape::Rectangle, 1.02, 0.4, true, 0.9)}, 0.4);
+  const auto & partial = manager.unsafe_tracks_for_diagnostics().front();
+  EXPECT_TRUE(partial.confirmed);
+  EXPECT_TRUE(partial.last_observation_partial);
+  EXPECT_TRUE(partial.geometry_held_from_prior_full_observation);
+
+  update_manager(manager, {observation(GateShape::Rectangle, 1.03, 0.5)}, 0.5);
+  EXPECT_TRUE(manager.unsafe_tracks_for_diagnostics().front().confirmed);
+  EXPECT_FALSE(
+    manager.unsafe_tracks_for_diagnostics().front()
+    .geometry_held_from_prior_full_observation);
+}
+
+TEST(GateTrackManager, FullOutlierBudgetExhaustionRevokesGeometryAuthority)
+{
+  GateTrackConfig config{0.75, 3U, 2.0};
+  config.maximum_stable_center_deviation_m = 0.20;
+  config.maximum_consecutive_full_outliers = 1U;
+  GateTrackManager manager{tracker_provenance(), config};
+
+  update_manager(manager, {observation(GateShape::Rectangle, 1.00, 0.0)}, 0.0);
+  update_manager(manager, {observation(GateShape::Rectangle, 1.02, 0.1)}, 0.1);
+  update_manager(manager, {observation(GateShape::Rectangle, 1.01, 0.2)}, 0.2);
+  ASSERT_TRUE(manager.unsafe_tracks_for_diagnostics().front().confirmed);
+
+  update_manager(manager, {observation(GateShape::Rectangle, 1.30, 0.3)}, 0.3);
+  ASSERT_TRUE(manager.unsafe_tracks_for_diagnostics().front().confirmed);
+  update_manager(manager, {observation(GateShape::Rectangle, 1.32, 0.4)}, 0.4);
+
+  const auto & revoked = manager.unsafe_tracks_for_diagnostics().front();
+  EXPECT_FALSE(revoked.confirmed);
+  EXPECT_FALSE(revoked.geometry_held_from_prior_full_observation);
+  EXPECT_DOUBLE_EQ(revoked.center[0], 1.32);
+}
+
+TEST(GateTrackManager, IdentityViolationCannotUseFullOutlierHysteresis)
+{
+  GateTrackConfig config{0.75, 3U, 2.0};
+  config.maximum_stable_center_deviation_m = 0.20;
+  config.maximum_identity_center_deviation_m = 0.25;
+  config.maximum_consecutive_full_outliers = 1U;
+  GateTrackManager manager{tracker_provenance(), config};
+
+  update_manager(manager, {observation(GateShape::Rectangle, 1.00, 0.0)}, 0.0);
+  update_manager(manager, {observation(GateShape::Rectangle, 1.02, 0.1)}, 0.1);
+  update_manager(manager, {observation(GateShape::Rectangle, 1.01, 0.2)}, 0.2);
+  ASSERT_TRUE(manager.unsafe_tracks_for_diagnostics().front().confirmed);
+
+  update_manager(manager, {observation(GateShape::Rectangle, 1.30, 0.3)}, 0.3);
+
+  const auto & revoked = manager.unsafe_tracks_for_diagnostics().front();
+  EXPECT_FALSE(revoked.confirmed);
+  EXPECT_FALSE(revoked.geometry_held_from_prior_full_observation);
+  EXPECT_DOUBLE_EQ(revoked.center[0], 1.30);
 }
 
 TEST(GateTrackManager, RetainsTracksAcrossDropsUntilMaximumAgeIsExceeded)
@@ -1132,6 +1328,11 @@ TEST(GateTrackManager, RejectsInvalidConfigurationAndUpdateTime)
     std::invalid_argument);
   EXPECT_THROW(
     GateTrackManager(tracker_provenance(), {1.0, 65U, 1.0}),
+    std::invalid_argument);
+  auto excessive_outlier_hysteresis = GateTrackConfig{1.0, 1U, 1.0};
+  excessive_outlier_hysteresis.maximum_consecutive_full_outliers = 9U;
+  EXPECT_THROW(
+    GateTrackManager(tracker_provenance(), excessive_outlier_hysteresis),
     std::invalid_argument);
 
   GateTrackManager manager{tracker_provenance(), {1.0, 1U, 1.0}};

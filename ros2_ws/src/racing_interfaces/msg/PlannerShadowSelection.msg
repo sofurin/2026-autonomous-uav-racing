@@ -79,14 +79,15 @@ uint8 reason
 # lower bound on all eligible input tracks.
 uint32 eligible_candidate_count
 
-# Current configured leg size when this call entered leg acquisition, even if
-# that call locks the leg and returns TargetReady; 1 only when the call entered
-# with an already locked active leg. Zero means selection returned before either
-# stage established it.
+# Current configured leg size during acquisition or incremental reconciliation,
+# even if that call locks the leg and returns TargetReady. It is 1 only when the
+# call entered an already locked non-incremental active leg. Zero means selection
+# returned before either stage established it.
 uint32 required_candidate_count
 
-# Leg-acquisition only: exact count of eligible candidates with valid course
-# projections in the bounded eligible set.
+# Initial/rebase acquisition: exact count of eligible candidates with valid
+# course projections. Incremental reconciliation: exact count of unplanned
+# eligible candidates projected before row filtering.
 uint32 projected_candidate_count
 
 # Leg-acquisition only: exact count of complete hypotheses actually evaluated.

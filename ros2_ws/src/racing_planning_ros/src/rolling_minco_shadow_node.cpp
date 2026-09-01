@@ -86,6 +86,18 @@ std::size_t checked_positive_size(
   return static_cast<std::size_t>(value);
 }
 
+std::size_t checked_nonnegative_size(
+  const std::string & name, const std::int64_t value)
+{
+  if (value < 0 ||
+    static_cast<std::uint64_t>(value) >
+    static_cast<std::uint64_t>(std::numeric_limits<std::size_t>::max()))
+  {
+    throw std::invalid_argument(name + " must be a nonnegative size");
+  }
+  return static_cast<std::size_t>(value);
+}
+
 std::uint64_t checked_positive_u64(
   const std::string & name, const std::int64_t value)
 {
@@ -323,6 +335,11 @@ private:
     config.tracker.maximum_live_tracks = checked_positive_size(
       "tracker.maximum_live_tracks",
       declare_parameter<std::int64_t>("tracker.maximum_live_tracks", 32));
+    config.tracker.maximum_consecutive_full_outliers =
+      checked_nonnegative_size(
+      "tracker.maximum_consecutive_full_outliers",
+      declare_parameter<std::int64_t>(
+        "tracker.maximum_consecutive_full_outliers", 0));
 
     const auto leg_gate_counts = declare_parameter<std::vector<std::int64_t>>(
       "course.leg_gate_counts", std::vector<std::int64_t>{3});
@@ -331,6 +348,9 @@ private:
       config.course.leg_gate_counts.push_back(
         checked_positive_size("course.leg_gate_counts", count));
     }
+    config.course.allow_incremental_leg_acquisition =
+      declare_parameter<bool>(
+      "course.allow_incremental_leg_acquisition", false);
     const auto sweep = declare_parameter<std::int64_t>(
       "course.sweep_lateral_sign", 0);
     if (sweep < -1 || sweep > 1) {
@@ -627,6 +647,46 @@ private:
         "gate_track_event", snapshot_result.rejection_reason,
         detections.source_frame_index, detections.header.stamp);
       return PendingDetectionProcessStatus::Consumed;
+    }
+
+    const auto tracker_diagnostics =
+      admission_->last_successful_update_diagnostics();
+    const auto & tracks = snapshot_result.event->snapshot().tracks();
+    RCLCPP_DEBUG(
+      get_logger(),
+      "stage=gate_track_snapshot source_frame_index=%u batch_revision=%llu "
+      "input=%u valid=%u associated=%u created=%u discarded=%u ambiguous_tracks=%u live=%zu",
+      detections.source_frame_index,
+      static_cast<unsigned long long>(
+        snapshot_result.event->snapshot().batch_revision()),
+      tracker_diagnostics.input_observation_count,
+      tracker_diagnostics.valid_observation_count,
+      tracker_diagnostics.associated_observation_count,
+      tracker_diagnostics.created_track_count,
+      tracker_diagnostics.discarded_observation_count,
+      tracker_diagnostics.ambiguous_track_count,
+      tracks.size());
+    for (const auto & track : tracks) {
+      RCLCPP_DEBUG(
+        get_logger(),
+        "stage=gate_track_state source_frame_index=%u track_id=%llu "
+        "confirmed=%u latest_partial=%u held_full_geometry=%u "
+        "observations=%zu full_observations=%zu "
+        "quality=%.6f center=(%.6f,%.6f,%.6f) normal=(%.6f,%.6f,%.6f) "
+        "center_error=%.6f normal_error=%.6f geometry_revision=%llu",
+        detections.source_frame_index,
+        static_cast<unsigned long long>(track.id),
+        track.confirmed ? 1U : 0U,
+        track.last_observation_partial ? 1U : 0U,
+        track.geometry_held_from_prior_full_observation ? 1U : 0U,
+        track.observation_count,
+        track.full_observation_count,
+        track.quality,
+        track.center[0], track.center[1], track.center[2],
+        track.normal[0], track.normal[1], track.normal[2],
+        track.center_error_radius_m,
+        track.normal_angle_error_rad,
+        static_cast<unsigned long long>(track.geometry_revision));
     }
 
     auto selected_result = try_select_gate_track_event(
