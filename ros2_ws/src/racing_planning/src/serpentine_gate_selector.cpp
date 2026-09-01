@@ -21,6 +21,7 @@ namespace
 
 constexpr std::size_t kHardMaximumCandidateTracks = 64U;
 constexpr std::size_t kHardMaximumHypotheses = 16384U;
+constexpr std::size_t kHardMaximumCourseGateSlots = 64U;
 
 #if defined(__FAST_MATH__)
 constexpr bool kSelectorCompiledWithFastMath = true;
@@ -98,12 +99,6 @@ template<std::size_t Size>
 bool finite_array(const std::array<double, Size> & values)
 {
   return std::all_of(values.begin(), values.end(), finite);
-}
-
-double distance_xy(
-  const std::array<double, 3> & left, const std::array<double, 3> & right)
-{
-  return std::hypot(left[0] - right[0], left[1] - right[1]);
 }
 
 long double next_down(const long double value) noexcept
@@ -220,6 +215,20 @@ long double nonnegative_product_upper(
   return next_up(left * right);
 }
 
+long double conservative_deadline_lower(
+  const double start_s, const double duration_s) noexcept
+{
+  if (duration_s == 0.0) {
+    return static_cast<long double>(start_s);
+  }
+  const long double deadline =
+    static_cast<long double>(start_s) + static_cast<long double>(duration_s);
+  if (!std::isfinite(deadline)) {
+    return -std::numeric_limits<long double>::infinity();
+  }
+  return next_down(deadline);
+}
+
 long double absolute_difference_lower(const double left, const double right)
 {
   if (left == right) {
@@ -238,6 +247,14 @@ long double absolute_difference_upper(const double left, const double right)
   const long double difference = static_cast<long double>(left) -
     static_cast<long double>(right);
   return next_up(std::abs(difference));
+}
+
+long double distance_xy_lower(
+  const std::array<double, 3> & left, const std::array<double, 3> & right)
+{
+  return std::max(
+    absolute_difference_lower(left[0], right[0]),
+    absolute_difference_lower(left[1], right[1]));
 }
 
 long double distance_xyz_lower(
@@ -377,9 +394,22 @@ SerpentineGateSelector::SerpentineGateSelector(
   }
   if (config_.maximum_candidate_tracks > kHardMaximumCandidateTracks ||
     config_.maximum_hypotheses == 0U ||
-    config_.maximum_hypotheses > kHardMaximumHypotheses)
+    config_.maximum_hypotheses > kHardMaximumHypotheses ||
+    config_.maximum_track_aliases_per_slot == 0U ||
+    config_.maximum_track_aliases_per_slot >
+    kHardMaximumTrackAliasesPerSlot ||
+    config_.maximum_retired_tracker_source_instances == 0U ||
+    config_.maximum_retired_tracker_source_instances >
+    kHardMaximumRetiredTrackerSourceInstances)
   {
     throw std::invalid_argument("serpentine resource limit exceeds hard safety cap");
+  }
+  for (const std::size_t count : config_.leg_gate_counts) {
+    if (count > kHardMaximumCourseGateSlots - configured_gate_count_) {
+      throw std::invalid_argument(
+              "configured course exceeds hard gate-slot cap");
+    }
+    configured_gate_count_ += count;
   }
   if (!nonnegative_finite(config_.minimum_track_quality) ||
     config_.minimum_track_quality > 1.0 ||
@@ -418,19 +448,21 @@ SerpentineGateSelector::SerpentineGateSelector(
   {
     throw std::invalid_argument("leg corridor ranges overlap");
   }
+  active_leg_plan_.reserve(largest_leg);
+  retired_slots_.reserve(configured_gate_count_);
 }
 
 SerpentineSelection SerpentineGateSelector::select(
-  const GateTrackSnapshot & snapshot)
+  const GateTrackSnapshot & snapshot) noexcept
 {
   if (reset_required_) {
     return {SerpentineSelectionStatus::ResetRequired, std::nullopt};
   }
-  if (!snapshot.valid()) {
-    revoke_target_authority();
-    return {SerpentineSelectionStatus::InvalidInput, std::nullopt};
-  }
   if (!selector_numeric_environment_supported()) {
+    latch_reset_required();
+    return {SerpentineSelectionStatus::ResetRequired, std::nullopt};
+  }
+  if (!snapshot.valid()) {
     revoke_target_authority();
     return {SerpentineSelectionStatus::InvalidInput, std::nullopt};
   }
@@ -440,24 +472,33 @@ SerpentineSelection SerpentineGateSelector::select(
     snapshot.monotonic_clock_epoch() !=
     course_frame_.monotonic_clock_epoch)
   {
-    reset_required_ = true;
-    revoke_target_authority();
+    latch_reset_required();
     return {SerpentineSelectionStatus::ResetRequired, std::nullopt};
   }
   if (has_snapshot_cursor_ &&
-    (snapshot.batch_revision() < last_snapshot_batch_revision_ ||
+    ((snapshot_floor_is_exclusive_ &&
+    snapshot.batch_revision() <= last_snapshot_batch_revision_) ||
+    snapshot.batch_revision() < last_snapshot_batch_revision_ ||
     snapshot.snapshot_time_s() < last_snapshot_time_s_ ||
     (snapshot.batch_revision() == last_snapshot_batch_revision_ &&
     snapshot.snapshot_time_s() != last_snapshot_time_s_)))
   {
-    reset_required_ = true;
-    revoke_target_authority();
+    latch_reset_required();
     return {SerpentineSelectionStatus::ResetRequired, std::nullopt};
   }
   has_snapshot_cursor_ = true;
+  snapshot_floor_is_exclusive_ = false;
   last_snapshot_batch_revision_ = snapshot.batch_revision();
   last_snapshot_time_s_ = snapshot.snapshot_time_s();
-  return select_tracks(snapshot.tracks(), snapshot.snapshot_time_s());
+  try {
+    return select_tracks(snapshot.tracks(), snapshot.snapshot_time_s());
+  } catch (...) {
+    // This provenance-valid snapshot is already part of the anti-replay high
+    // water. Mission state may be partially built, so only an explicit reset
+    // may continue and the admitted revision is deliberately not rolled back.
+    latch_reset_required();
+    return {SerpentineSelectionStatus::ResetRequired, std::nullopt};
+  }
 }
 
 SerpentineSelection SerpentineGateSelector::select_tracks(
@@ -493,11 +534,14 @@ SerpentineSelection SerpentineGateSelector::select_tracks(
 }
 
 CrossingResult SerpentineGateSelector::confirm_crossing(
-  const VerifiedGateCrossing & crossing)
+  const VerifiedGateCrossing & crossing) noexcept
 {
+  if (reset_required_) {
+    return CrossingResult::ResetRequired;
+  }
   if (!selector_numeric_environment_supported()) {
-    revoke_target_authority();
-    return CrossingResult::NoActiveTarget;
+    latch_reset_required();
+    return CrossingResult::ResetRequired;
   }
   if (course_complete()) {
     return CrossingResult::CourseComplete;
@@ -511,7 +555,11 @@ CrossingResult SerpentineGateSelector::confirm_crossing(
   if (crossing.world_frame_epoch != course_frame_.world_frame_epoch) {
     return CrossingResult::WrongEpoch;
   }
-  const auto & active = active_leg_plan_.at(current_slot_index_);
+  if (current_slot_index_ >= active_leg_plan_.size()) {
+    latch_reset_required();
+    return CrossingResult::ResetRequired;
+  }
+  const auto & active = active_leg_plan_[current_slot_index_];
   if (crossing.slot != active.slot) {
     return CrossingResult::WrongSlot;
   }
@@ -519,13 +567,38 @@ CrossingResult SerpentineGateSelector::confirm_crossing(
     return CrossingResult::WrongTrack;
   }
   if (!finite(crossing.stamp_s) || crossing.stamp_s < target_ready_since_s_ ||
-    crossing.stamp_s > target_valid_until_s_)
+    (has_accepted_crossing_watermark_ &&
+    crossing.stamp_s <= last_accepted_crossing_time_s_) ||
+    static_cast<long double>(crossing.stamp_s) >= target_valid_until_s_)
   {
     return CrossingResult::StaleEvent;
   }
 
-  completed_track_ids_.push_back(active.track_id);
-  completed_centers_.push_back(active.latest_resolved_center);
+  if (active.alias_count == 0U ||
+    retired_slots_.size() >= configured_gate_count_)
+  {
+    latch_reset_required();
+    return CrossingResult::ResetRequired;
+  }
+  RetiredSlot retired;
+  retired.slot = active.slot;
+  retired.aliases = active.aliases;
+  retired.alias_count = active.alias_count;
+  // Rebinding is proven against this immutable acquisition enclosure. Keeping
+  // it as the retirement geometry prevents an A->B->C chain from moving the
+  // exclusion center away from an earlier physical-gate identity.
+  retired.center = active.locked_center;
+  retired.center_error_radius_m = active.locked_center_error_radius_m;
+  try {
+    // Capacity for every configured slot was reserved at construction. Keeping
+    // all aliases and geometry in one value makes retirement all-or-nothing.
+    retired_slots_.push_back(retired);
+  } catch (...) {
+    latch_reset_required();
+    return CrossingResult::ResetRequired;
+  }
+  has_accepted_crossing_watermark_ = true;
+  last_accepted_crossing_time_s_ = crossing.stamp_s;
   ++completed_gate_count_;
   revoke_target_authority();
 
@@ -546,6 +619,7 @@ CrossingResult SerpentineGateSelector::confirm_crossing(
 void SerpentineGateSelector::reset(const CourseFrame course_frame)
 {
   if (!selector_numeric_environment_supported()) {
+    latch_reset_required();
     throw std::runtime_error(
             "serpentine selector floating-point environment changed");
   }
@@ -559,6 +633,39 @@ void SerpentineGateSelector::reset(const CourseFrame course_frame)
   {
     throw std::invalid_argument("invalid course frame");
   }
+  const bool same_source =
+    course_frame.expected_tracker_source_instance ==
+    course_frame_.expected_tracker_source_instance;
+  if (same_source) {
+    if (course_frame.world_frame_epoch != course_frame_.world_frame_epoch) {
+      latch_reset_required();
+      throw std::invalid_argument(
+              "one tracker source cannot change world-frame epoch");
+    }
+    if (course_frame.monotonic_clock_epoch <
+      course_frame_.monotonic_clock_epoch)
+    {
+      latch_reset_required();
+      throw std::invalid_argument(
+              "tracker monotonic-clock epoch cannot decrease");
+    }
+  } else {
+    if (tracker_source_is_retired(
+        course_frame.expected_tracker_source_instance))
+    {
+      latch_reset_required();
+      throw std::invalid_argument(
+              "retired tracker source instance cannot be reused");
+    }
+    if (!retire_current_tracker_source()) {
+      latch_reset_required();
+      throw std::runtime_error(
+              "retired tracker source history exhausted");
+    }
+  }
+  const bool same_provenance = same_source &&
+    course_frame.monotonic_clock_epoch ==
+    course_frame_.monotonic_clock_epoch;
   course_frame_ = course_frame;
   leg_anchor_ = course_frame.start_position;
   leg_anchor_error_radius_m_ = course_frame.start_position_error_radius_m;
@@ -566,12 +673,21 @@ void SerpentineGateSelector::reset(const CourseFrame course_frame)
   current_slot_index_ = 0U;
   completed_gate_count_ = 0U;
   active_leg_plan_.clear();
-  completed_track_ids_.clear();
-  completed_centers_.clear();
+  retired_slots_.clear();
   revoke_target_authority();
-  has_snapshot_cursor_ = false;
-  last_snapshot_batch_revision_ = 0U;
-  last_snapshot_time_s_ = 0.0;
+  if (same_provenance) {
+    // A mission reset cannot reopen any previously admitted revision in the
+    // same tracker/world/clock namespace. Accepted crossing timestamps are
+    // likewise retained so a pre-reset proof cannot complete the fresh mission.
+    snapshot_floor_is_exclusive_ = has_snapshot_cursor_;
+  } else {
+    has_accepted_crossing_watermark_ = false;
+    last_accepted_crossing_time_s_ = 0.0;
+    has_snapshot_cursor_ = false;
+    snapshot_floor_is_exclusive_ = false;
+    last_snapshot_batch_revision_ = 0U;
+    last_snapshot_time_s_ = 0.0;
+  }
   reset_required_ = false;
 }
 
@@ -600,20 +716,34 @@ bool SerpentineGateSelector::track_is_eligible(
     !finite(track.normal_angle_error_rad) || track.normal_angle_error_rad < 0.0 ||
     !finite(track.quality) || track.quality < config_.minimum_track_quality ||
     track.quality > 1.0 || !finite(track.last_seen_s) ||
-    track.last_seen_s > now_s || now_s - track.last_seen_s > config_.maximum_track_age_s)
+    track.last_seen_s > now_s)
   {
     return false;
   }
-  if (std::find(
-      completed_track_ids_.begin(), completed_track_ids_.end(), track.id) !=
-    completed_track_ids_.end())
+  const long double freshness_deadline = conservative_deadline_lower(
+    track.last_seen_s, config_.maximum_track_age_s);
+  if (!std::isfinite(freshness_deadline) ||
+    static_cast<long double>(now_s) >= freshness_deadline)
   {
     return false;
   }
   return std::none_of(
-    completed_centers_.begin(), completed_centers_.end(),
-    [&track, this](const std::array<double, 3> & center) {
-      return distance_xy(center, track.center) <= config_.completed_exclusion_radius_m;
+    retired_slots_.begin(), retired_slots_.end(),
+    [&track, this](const RetiredSlot & retired) {
+      if (has_alias(retired, track.id)) {
+        return true;
+      }
+      const long double nominal_distance_lower = distance_xy_lower(
+        retired.center, track.center);
+      const long double combined_center_error = nonnegative_sum_upper(
+        static_cast<long double>(retired.center_error_radius_m),
+        static_cast<long double>(track.center_error_radius_m));
+      const long double possible_exclusion_reach = nonnegative_sum_upper(
+        static_cast<long double>(config_.completed_exclusion_radius_m),
+        combined_center_error);
+      return !std::isfinite(nominal_distance_lower) ||
+      !std::isfinite(possible_exclusion_reach) ||
+      nominal_distance_lower <= possible_exclusion_reach;
     });
 }
 
@@ -918,10 +1048,19 @@ SerpentineSelection SerpentineGateSelector::infer_and_lock_current_leg(
   active_leg_plan_.reserve(unique.ordered.size());
   for (std::size_t slot_index = 0U; slot_index < unique.ordered.size(); ++slot_index) {
     const auto * track = unique.ordered[slot_index].track;
-    active_leg_plan_.push_back(
-      {{current_leg_index_, slot_index, course_index(current_leg_index_, slot_index)},
-        track->id, track->center, track->center_error_radius_m,
-        track->center, track->center_error_radius_m, false});
+    PlannedSlot planned;
+    planned.slot = {
+      current_leg_index_, slot_index,
+      course_index(current_leg_index_, slot_index)};
+    planned.track_id = track->id;
+    planned.aliases[0U] = track->id;
+    planned.alias_count = 1U;
+    planned.locked_center = track->center;
+    planned.locked_center_error_radius_m = track->center_error_radius_m;
+    planned.latest_resolved_center = track->center;
+    planned.latest_resolved_center_error_radius_m =
+      track->center_error_radius_m;
+    active_leg_plan_.push_back(planned);
   }
   current_slot_index_ = 0U;
   revoke_target_authority();
@@ -954,7 +1093,8 @@ SerpentineSelection SerpentineGateSelector::resolve_active_target(
       index < active_leg_plan_.size(); ++index)
     {
       const auto & other = active_leg_plan_[index];
-      reserved_for_other_slot = reserved_for_other_slot || track->id == other.track_id;
+      reserved_for_other_slot = reserved_for_other_slot ||
+        has_alias(other, track->id);
       overlaps_other_slot = overlaps_other_slot ||
         rebind_is_possible(
         other.locked_center, *track, other.locked_center_error_radius_m,
@@ -987,22 +1127,40 @@ SerpentineSelection SerpentineGateSelector::resolve_active_target(
   }
 
   const GateTrack * resolved = exact;
-  bool rebound_event = false;
   if (resolved == nullptr) {
     resolved = compatible.front();
+  }
+  const bool resolved_id_changed = resolved->id != active.track_id;
+  if (!has_alias(active, resolved->id) && !append_alias(active, resolved->id)) {
+    latch_reset_required();
+    return {SerpentineSelectionStatus::ResetRequired, std::nullopt};
+  }
+  if (resolved_id_changed) {
     active.track_id = resolved->id;
     active.rebound = true;
-    rebound_event = true;
   }
 
-  if (!target_has_been_presented_ || rebound_event) {
-    target_ready_since_s_ = now_s;
+  double ready_lower_bound_s = now_s;
+  if (has_accepted_crossing_watermark_) {
+    ready_lower_bound_s = std::max(
+      ready_lower_bound_s, last_accepted_crossing_time_s_);
+  }
+  if (!target_has_been_presented_ || resolved_id_changed) {
+    target_ready_since_s_ = ready_lower_bound_s;
   }
   target_has_been_presented_ = true;
   active.latest_resolved_center = resolved->center;
   active.latest_resolved_center_error_radius_m =
     resolved->center_error_radius_m;
-  target_valid_until_s_ = resolved->last_seen_s + config_.maximum_track_age_s;
+  target_valid_until_s_ = conservative_deadline_lower(
+    resolved->last_seen_s, config_.maximum_track_age_s);
+  if (!std::isfinite(target_valid_until_s_) ||
+    static_cast<long double>(now_s) >= target_valid_until_s_ ||
+    static_cast<long double>(target_ready_since_s_) >= target_valid_until_s_)
+  {
+    revoke_target_authority();
+    return {SerpentineSelectionStatus::ReacquirePending, std::nullopt};
+  }
   return {
     SerpentineSelectionStatus::TargetReady,
     SerpentineTarget{active.slot, *resolved, active.locked_center, active.rebound}};
@@ -1017,11 +1175,81 @@ std::size_t SerpentineGateSelector::course_index(
     slot_index);
 }
 
+bool SerpentineGateSelector::has_alias(
+  const PlannedSlot & slot, const std::uint64_t track_id) noexcept
+{
+  return std::find(
+    slot.aliases.begin(),
+    slot.aliases.begin() + static_cast<std::ptrdiff_t>(slot.alias_count),
+    track_id) !=
+         slot.aliases.begin() + static_cast<std::ptrdiff_t>(slot.alias_count);
+}
+
+bool SerpentineGateSelector::has_alias(
+  const RetiredSlot & slot, const std::uint64_t track_id) noexcept
+{
+  return std::find(
+    slot.aliases.begin(),
+    slot.aliases.begin() + static_cast<std::ptrdiff_t>(slot.alias_count),
+    track_id) !=
+         slot.aliases.begin() + static_cast<std::ptrdiff_t>(slot.alias_count);
+}
+
+bool SerpentineGateSelector::append_alias(
+  PlannedSlot & slot, const std::uint64_t track_id) noexcept
+{
+  if (has_alias(slot, track_id)) {
+    return true;
+  }
+  if (track_id == 0U ||
+    slot.alias_count >= config_.maximum_track_aliases_per_slot ||
+    slot.alias_count >= slot.aliases.size())
+  {
+    return false;
+  }
+  slot.aliases[slot.alias_count] = track_id;
+  ++slot.alias_count;
+  return true;
+}
+
+bool SerpentineGateSelector::tracker_source_is_retired(
+  const std::uint64_t source_instance) const noexcept
+{
+  const auto history_end = retired_tracker_source_instances_.begin() +
+    static_cast<std::ptrdiff_t>(retired_tracker_source_count_);
+  return std::find(
+    retired_tracker_source_instances_.begin(), history_end,
+    source_instance) != history_end;
+}
+
+bool SerpentineGateSelector::retire_current_tracker_source() noexcept
+{
+  const std::uint64_t current_source =
+    course_frame_.expected_tracker_source_instance;
+  if (current_source == 0U || tracker_source_is_retired(current_source) ||
+    retired_tracker_source_count_ >=
+    config_.maximum_retired_tracker_source_instances ||
+    retired_tracker_source_count_ >= retired_tracker_source_instances_.size())
+  {
+    return false;
+  }
+  retired_tracker_source_instances_[retired_tracker_source_count_] =
+    current_source;
+  ++retired_tracker_source_count_;
+  return true;
+}
+
 void SerpentineGateSelector::revoke_target_authority() noexcept
 {
   target_has_been_presented_ = false;
   target_ready_since_s_ = 0.0;
-  target_valid_until_s_ = 0.0;
+  target_valid_until_s_ = 0.0L;
+}
+
+void SerpentineGateSelector::latch_reset_required() noexcept
+{
+  reset_required_ = true;
+  revoke_target_authority();
 }
 
 }  // namespace racing_planning

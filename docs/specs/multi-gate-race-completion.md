@@ -135,12 +135,23 @@ lost.
 - A selected target is locked as logical `(leg, slot)` plus a world-frame spatial
   snapshot, not only as a detector track ID. Track-ID loss or shape
   reclassification may rebind the same slot only when exactly one fresh track is
-  geometrically compatible. Rebinding never counts a crossing or advances the
-  mission.
+  geometrically compatible. Every bounded rebind alias remains attached to the
+  slot and is retired atomically after crossing; no previous alias may become a
+  later slot. Rebinding never counts a crossing or advances the mission.
 - Do not activate a future leg until every slot in the active leg has an
   independently verified plane crossing. A wrong, duplicate, or stale crossing
-  event is rejected; the expected index advances exactly once for the locked
-  slot.
+  event is rejected; crossing timestamps must be strictly increasing across
+  slots, and the expected index advances exactly once for the locked slot.
+- Snapshot revisions and times retain a same-provenance anti-replay high-water
+  across mission reset. Freshness and crossing leases are half-open. Allocation,
+  numeric-environment, alias-budget, or internal-invariant failure revokes target
+  authority and requires explicit reset rather than continuing from partial
+  selector state.
+- A tracker source keeps one world-frame epoch; its clock epoch may only advance.
+  Switching tracker instances permanently retires the prior globally unique
+  source ID inside the selector, so an A-to-B-to-A namespace bounce cannot reopen
+  an old snapshot. Crossing proofs still require the later sealed intent and
+  generation binding before this core may be connected to flight execution.
 - This increment is a deterministic `racing_planning` core with unit tests. It
   remains disconnected from the flight controller and cannot authorize takeoff;
   ROS messages, controller consumption, and staged NUC integration are later

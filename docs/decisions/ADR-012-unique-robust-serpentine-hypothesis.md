@@ -66,8 +66,9 @@ relative to that computed axis, but a measured bound between it and the physical
 course axis is not yet part of `CourseFrame`. That bound must be made explicit
 before this layer can become flight authority.
 
-The public `VerifiedGateCrossing` boolean, selector exception transaction,
-same-provenance reset replay floor, rebound-alias retirement, conservative
-completed-gate exclusion, and sealed passage-intent generation are also later
+ADR-013 closes the selector exception transaction, same-provenance replay floor,
+rebound-alias retirement, conservative completed-gate exclusion, half-open
+freshness, and cross-slot timestamp-ordering boundaries. The public
+`VerifiedGateCrossing` boolean and sealed passage-intent generation remain later
 boundaries. `TargetReady` remains an offline planning result, not permission to
 move the vehicle.

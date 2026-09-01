@@ -35,6 +35,12 @@ struct SerpentineCourseConfig
   double completed_exclusion_radius_m{0.6};
   std::size_t maximum_candidate_tracks{24U};
   std::size_t maximum_hypotheses{4096U};
+  // Includes the acquisition ID. Exhaustion is an identity-integrity failure
+  // and latches ResetRequired rather than forgetting an older alias.
+  std::size_t maximum_track_aliases_per_slot{4U};
+  // A tracker source instance is globally single-use. This bounds how many
+  // superseded source IDs remain permanently reserved by one selector.
+  std::size_t maximum_retired_tracker_source_instances{8U};
 };
 
 struct CourseFrame
@@ -118,6 +124,7 @@ enum class CrossingResult : std::uint8_t
   WrongTrack,
   StaleEvent,
   CourseComplete,
+  ResetRequired,
 };
 
 // Pure deterministic ordering core. All GateTrack centers must be snapshots in
@@ -126,22 +133,37 @@ class SerpentineGateSelector
 {
 public:
   SerpentineGateSelector(SerpentineCourseConfig config, CourseFrame course_frame);
+  // Cursor and crossing authority are single-instance state; neither
+  // duplication nor transfer is supported.
+  SerpentineGateSelector(const SerpentineGateSelector &) = delete;
+  SerpentineGateSelector & operator=(const SerpentineGateSelector &) = delete;
+  SerpentineGateSelector(SerpentineGateSelector &&) = delete;
+  SerpentineGateSelector & operator=(SerpentineGateSelector &&) = delete;
 
-  SerpentineSelection select(const GateTrackSnapshot & snapshot);
+  SerpentineSelection select(const GateTrackSnapshot & snapshot) noexcept;
 
-  CrossingResult confirm_crossing(const VerifiedGateCrossing & crossing);
+  CrossingResult confirm_crossing(const VerifiedGateCrossing & crossing) noexcept;
 
   // A frame reset is intentionally destructive to mission progress and locks.
+  // Replacing the tracker/world frame requires a globally new source instance;
+  // the same source may only retain or strictly advance its clock epoch.
   void reset(CourseFrame course_frame);
 
   std::size_t completed_gate_count() const noexcept;
   bool course_complete() const noexcept;
 
 private:
+  static constexpr std::size_t kHardMaximumTrackAliasesPerSlot = 16U;
+  static constexpr std::size_t kHardMaximumRetiredTrackerSourceInstances = 64U;
+
   struct PlannedSlot
   {
     LogicalGateSlot slot{};
+    // The most recently resolved ID names the only crossing event accepted for
+    // this slot. aliases retains every prior ID for reservation and retirement.
     std::uint64_t track_id{0U};
+    std::array<std::uint64_t, kHardMaximumTrackAliasesPerSlot> aliases{};
+    std::size_t alias_count{0U};
     std::array<double, 3> locked_center{};
     double locked_center_error_radius_m{0.0};
     // Refreshed only by a successful, unambiguous resolution. The final slot's
@@ -154,6 +176,15 @@ private:
     bool rebound{false};
   };
 
+  struct RetiredSlot
+  {
+    LogicalGateSlot slot{};
+    std::array<std::uint64_t, kHardMaximumTrackAliasesPerSlot> aliases{};
+    std::size_t alias_count{0U};
+    std::array<double, 3> center{};
+    double center_error_radius_m{0.0};
+  };
+
   bool track_is_eligible(const GateTrack & track, double now_s) const;
   std::vector<const GateTrack *> eligible_tracks(
     const std::vector<GateTrack> & tracks, double now_s) const;
@@ -164,22 +195,35 @@ private:
   SerpentineSelection resolve_active_target(
     const std::vector<const GateTrack *> & tracks, double now_s);
   std::size_t course_index(std::size_t leg_index, std::size_t slot_index) const;
+  static bool has_alias(const PlannedSlot & slot, std::uint64_t track_id) noexcept;
+  static bool has_alias(const RetiredSlot & slot, std::uint64_t track_id) noexcept;
+  bool append_alias(PlannedSlot & slot, std::uint64_t track_id) noexcept;
+  bool tracker_source_is_retired(std::uint64_t source_instance) const noexcept;
+  bool retire_current_tracker_source() noexcept;
   void revoke_target_authority() noexcept;
+  void latch_reset_required() noexcept;
 
   SerpentineCourseConfig config_{};
   CourseFrame course_frame_{};
+  std::array<
+    std::uint64_t,
+    kHardMaximumRetiredTrackerSourceInstances> retired_tracker_source_instances_{};
+  std::size_t retired_tracker_source_count_{0U};
   std::array<double, 2> leg_anchor_{};
   double leg_anchor_error_radius_m_{0.0};
   std::size_t current_leg_index_{0U};
   std::size_t current_slot_index_{0U};
   std::size_t completed_gate_count_{0U};
+  std::size_t configured_gate_count_{0U};
   std::vector<PlannedSlot> active_leg_plan_{};
-  std::vector<std::uint64_t> completed_track_ids_{};
-  std::vector<std::array<double, 3>> completed_centers_{};
+  std::vector<RetiredSlot> retired_slots_{};
   bool target_has_been_presented_{false};
   double target_ready_since_s_{0.0};
-  double target_valid_until_s_{0.0};
+  long double target_valid_until_s_{0.0L};
+  bool has_accepted_crossing_watermark_{false};
+  double last_accepted_crossing_time_s_{0.0};
   bool has_snapshot_cursor_{false};
+  bool snapshot_floor_is_exclusive_{false};
   std::uint64_t last_snapshot_batch_revision_{0U};
   double last_snapshot_time_s_{0.0};
   bool reset_required_{false};
