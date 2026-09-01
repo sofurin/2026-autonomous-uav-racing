@@ -370,6 +370,98 @@ SerpentineSelection diagnostic_selection(
 
 }  // namespace
 
+std::uint64_t OrderedFreshGatePrefix::tracker_source_instance() const noexcept
+{
+  return tracker_source_instance_;
+}
+
+std::uint64_t OrderedFreshGatePrefix::world_frame_epoch() const noexcept
+{
+  return world_frame_epoch_;
+}
+
+std::uint64_t OrderedFreshGatePrefix::monotonic_clock_epoch() const noexcept
+{
+  return monotonic_clock_epoch_;
+}
+
+std::uint64_t OrderedFreshGatePrefix::batch_revision() const noexcept
+{
+  return batch_revision_;
+}
+
+double OrderedFreshGatePrefix::snapshot_time_s() const noexcept
+{
+  return snapshot_time_s_;
+}
+
+std::size_t OrderedFreshGatePrefix::completed_gate_count() const noexcept
+{
+  return completed_gate_count_;
+}
+
+std::size_t OrderedFreshGatePrefix::gate_count() const noexcept
+{
+  return gate_count_;
+}
+
+const std::array<
+  SerpentineTarget,
+  OrderedFreshGatePrefix::kMaximumGateCount> &
+OrderedFreshGatePrefix::gates() const noexcept
+{
+  return gates_;
+}
+
+OrderedFreshGatePrefixStopReason
+OrderedFreshGatePrefix::stop_reason() const noexcept
+{
+  return stop_reason_;
+}
+
+const std::optional<LogicalGateSlot> &
+OrderedFreshGatePrefix::first_blocked_slot() const noexcept
+{
+  return first_blocked_slot_;
+}
+
+std::uint32_t OrderedFreshGatePrefix::possible_candidate_count() const noexcept
+{
+  return possible_candidate_count_;
+}
+
+std::uint32_t OrderedFreshGatePrefix::compatible_candidate_count() const noexcept
+{
+  return compatible_candidate_count_;
+}
+
+std::uint32_t OrderedFreshGatePrefix::cross_slot_conflict_count() const noexcept
+{
+  return cross_slot_conflict_count_;
+}
+
+SerpentineSelectionWithOrderedFreshGatePrefix::
+SerpentineSelectionWithOrderedFreshGatePrefix(
+  SerpentineSelection selection,
+  std::optional<OrderedFreshGatePrefix> ordered_fresh_gate_prefix) noexcept
+: selection_(std::move(selection)),
+  ordered_fresh_gate_prefix_(std::move(ordered_fresh_gate_prefix))
+{
+}
+
+const SerpentineSelection &
+SerpentineSelectionWithOrderedFreshGatePrefix::selection() const noexcept
+{
+  return selection_;
+}
+
+const std::optional<OrderedFreshGatePrefix> &
+SerpentineSelectionWithOrderedFreshGatePrefix::
+ordered_fresh_gate_prefix() const noexcept
+{
+  return ordered_fresh_gate_prefix_;
+}
+
 SerpentineGateSelector::SerpentineGateSelector(
   SerpentineCourseConfig config, CourseFrame course_frame)
 : config_(std::move(config)), course_frame_(course_frame),
@@ -526,6 +618,161 @@ SerpentineSelection SerpentineGateSelector::select(
       SerpentineSelectionStatus::ResetRequired,
       SerpentineSelectionReason::InternalFailure);
   }
+}
+
+SerpentineSelectionWithOrderedFreshGatePrefix
+SerpentineGateSelector::select_with_ordered_fresh_prefix(
+  const GateTrackSnapshot & snapshot) noexcept
+{
+  auto selection = select(snapshot);
+  if (selection.status != SerpentineSelectionStatus::TargetReady ||
+    !selection.active_target.has_value())
+  {
+    return {std::move(selection), std::nullopt};
+  }
+
+  OrderedFreshGatePrefix prefix;
+  prefix.tracker_source_instance_ = snapshot.tracker_source_instance();
+  prefix.world_frame_epoch_ = snapshot.world_frame_epoch();
+  prefix.monotonic_clock_epoch_ = snapshot.monotonic_clock_epoch();
+  prefix.batch_revision_ = snapshot.batch_revision();
+  prefix.snapshot_time_s_ = snapshot.snapshot_time_s();
+  prefix.completed_gate_count_ = completed_gate_count_;
+  prefix.gates_[0U] = *selection.active_target;
+  prefix.gate_count_ = 1U;
+
+  // The active leg was locked by select() from this immutable snapshot or an
+  // earlier admitted one. Future entries are observational previews only: an
+  // exact identity must still be fresh, uniquely possible, certainly inside
+  // its acquisition enclosure, and disjoint from every other uncompleted slot.
+  std::size_t plan_index = current_slot_index_ + 1U;
+  for (;
+    plan_index < active_leg_plan_.size() &&
+    prefix.gate_count_ < OrderedFreshGatePrefix::kMaximumGateCount;
+    ++plan_index)
+  {
+    const auto & planned = active_leg_plan_[plan_index];
+    if (planned.slot.leg_index !=
+      selection.active_target->slot.leg_index || planned.rebound)
+    {
+      prefix.stop_reason_ =
+        OrderedFreshGatePrefixStopReason::InternalPlanInvariant;
+      prefix.first_blocked_slot_ = planned.slot;
+      break;
+    }
+
+    const GateTrack * exact = nullptr;
+    bool exact_present = false;
+    bool exact_eligible = false;
+    std::size_t possible_candidate_count = 0U;
+    std::size_t compatible_candidate_count = 0U;
+    std::size_t cross_slot_conflict_count = 0U;
+    for (const auto & track : snapshot.tracks()) {
+      if (track.id == planned.track_id) {
+        exact_present = true;
+      }
+      if (!track_is_eligible(track, snapshot.snapshot_time_s())) {
+        continue;
+      }
+      if (track.id == planned.track_id) {
+        exact_eligible = true;
+      }
+      if (!rebind_is_possible(
+          planned.locked_center, track,
+          planned.locked_center_error_radius_m,
+          config_.target_rebind_radius_m))
+      {
+        continue;
+      }
+      ++possible_candidate_count;
+
+      bool track_crosses_slot = false;
+      for (std::size_t other_index = current_slot_index_;
+        other_index < active_leg_plan_.size(); ++other_index)
+      {
+        if (other_index == plan_index) {
+          continue;
+        }
+        const auto & other = active_leg_plan_[other_index];
+        if (has_alias(other, track.id) ||
+          rebind_is_possible(
+            other.locked_center, track,
+            other.locked_center_error_radius_m,
+            config_.target_rebind_radius_m))
+        {
+          track_crosses_slot = true;
+          break;
+        }
+      }
+      if (track_crosses_slot) {
+        ++cross_slot_conflict_count;
+      }
+
+      const bool compatible = rebind_is_certainly_compatible(
+          planned.locked_center, track,
+          planned.locked_center_error_radius_m,
+          config_.target_rebind_radius_m);
+      if (compatible) {
+        ++compatible_candidate_count;
+      }
+      if (track.id == planned.track_id && compatible) {
+        exact = &track;
+      }
+    }
+
+    prefix.possible_candidate_count_ = diagnostic_count(
+      possible_candidate_count);
+    prefix.compatible_candidate_count_ = diagnostic_count(
+      compatible_candidate_count);
+    prefix.cross_slot_conflict_count_ = diagnostic_count(
+      cross_slot_conflict_count);
+    if (!exact_present) {
+      prefix.stop_reason_ =
+        OrderedFreshGatePrefixStopReason::FutureExactTrackAbsent;
+      prefix.first_blocked_slot_ = planned.slot;
+      break;
+    }
+    if (!exact_eligible) {
+      prefix.stop_reason_ =
+        OrderedFreshGatePrefixStopReason::FutureExactTrackIneligible;
+      prefix.first_blocked_slot_ = planned.slot;
+      break;
+    }
+    if (exact == nullptr) {
+      prefix.stop_reason_ =
+        OrderedFreshGatePrefixStopReason::FutureExactTrackUncertain;
+      prefix.first_blocked_slot_ = planned.slot;
+      break;
+    }
+    if (possible_candidate_count != 1U || compatible_candidate_count != 1U) {
+      prefix.stop_reason_ =
+        OrderedFreshGatePrefixStopReason::FutureSlotAmbiguous;
+      prefix.first_blocked_slot_ = planned.slot;
+      break;
+    }
+    if (cross_slot_conflict_count != 0U) {
+      prefix.stop_reason_ =
+        OrderedFreshGatePrefixStopReason::CrossSlotConflict;
+      prefix.first_blocked_slot_ = planned.slot;
+      break;
+    }
+    prefix.gates_[prefix.gate_count_] = {
+      planned.slot, *exact, planned.locked_center, false};
+    ++prefix.gate_count_;
+  }
+
+  if (!prefix.first_blocked_slot_.has_value()) {
+    prefix.stop_reason_ = plan_index >= active_leg_plan_.size() ?
+      OrderedFreshGatePrefixStopReason::CurrentLegEnd :
+      OrderedFreshGatePrefixStopReason::CapacityReached;
+    prefix.possible_candidate_count_ = 0U;
+    prefix.compatible_candidate_count_ = 0U;
+    prefix.cross_slot_conflict_count_ = 0U;
+  }
+
+  return {
+    std::move(selection),
+    std::optional<OrderedFreshGatePrefix>{std::move(prefix)}};
 }
 
 SerpentineSelection SerpentineGateSelector::select_tracks(

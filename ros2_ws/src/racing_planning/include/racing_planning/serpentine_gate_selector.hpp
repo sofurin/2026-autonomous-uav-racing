@@ -198,6 +198,100 @@ struct SerpentineSelection
   SerpentineSelectionDiagnostics diagnostics{};
 };
 
+// Why a ready active target did not yield another gate in the rolling prefix.
+// Stable values are intended for bag telemetry; none grants motion authority.
+enum class OrderedFreshGatePrefixStopReason : std::uint8_t
+{
+  CurrentLegEnd = 0U,
+  CapacityReached = 1U,
+  FutureExactTrackAbsent = 2U,
+  FutureExactTrackIneligible = 3U,
+  FutureExactTrackUncertain = 4U,
+  FutureSlotAmbiguous = 5U,
+  CrossSlotConflict = 6U,
+  InternalPlanInvariant = 7U,
+};
+
+// Non-forgeable ordered geometry from exactly one selector-admitted snapshot.
+// The first entry is the active target returned by the same selection call.
+// Later entries remain on the current locked leg and retain their exact locked
+// IDs; this product never rebinds a future slot. It is bounded planning input,
+// not crossing, trajectory-adoption, controller, or vehicle-motion authority.
+class OrderedFreshGatePrefix final
+{
+public:
+  static constexpr std::size_t kMaximumGateCount = 3U;
+
+  OrderedFreshGatePrefix(const OrderedFreshGatePrefix &) = default;
+  OrderedFreshGatePrefix & operator=(const OrderedFreshGatePrefix &) = default;
+  OrderedFreshGatePrefix(OrderedFreshGatePrefix &&) noexcept = default;
+  OrderedFreshGatePrefix & operator=(OrderedFreshGatePrefix &&) noexcept = default;
+
+  std::uint64_t tracker_source_instance() const noexcept;
+  std::uint64_t world_frame_epoch() const noexcept;
+  std::uint64_t monotonic_clock_epoch() const noexcept;
+  std::uint64_t batch_revision() const noexcept;
+  double snapshot_time_s() const noexcept;
+  std::size_t completed_gate_count() const noexcept;
+  std::size_t gate_count() const noexcept;
+  const std::array<SerpentineTarget, kMaximumGateCount> & gates() const noexcept;
+  OrderedFreshGatePrefixStopReason stop_reason() const noexcept;
+  const std::optional<LogicalGateSlot> & first_blocked_slot() const noexcept;
+  std::uint32_t possible_candidate_count() const noexcept;
+  std::uint32_t compatible_candidate_count() const noexcept;
+  std::uint32_t cross_slot_conflict_count() const noexcept;
+
+private:
+  friend class SerpentineGateSelector;
+
+  OrderedFreshGatePrefix() = default;
+
+  std::uint64_t tracker_source_instance_{0U};
+  std::uint64_t world_frame_epoch_{0U};
+  std::uint64_t monotonic_clock_epoch_{0U};
+  std::uint64_t batch_revision_{0U};
+  double snapshot_time_s_{0.0};
+  std::size_t completed_gate_count_{0U};
+  std::size_t gate_count_{0U};
+  std::array<SerpentineTarget, kMaximumGateCount> gates_{};
+  OrderedFreshGatePrefixStopReason stop_reason_{
+    OrderedFreshGatePrefixStopReason::CurrentLegEnd};
+  std::optional<LogicalGateSlot> first_blocked_slot_{};
+  std::uint32_t possible_candidate_count_{0U};
+  std::uint32_t compatible_candidate_count_{0U};
+  std::uint32_t cross_slot_conflict_count_{0U};
+};
+
+class SerpentineSelectionWithOrderedFreshGatePrefix final
+{
+public:
+  SerpentineSelectionWithOrderedFreshGatePrefix(
+    const SerpentineSelectionWithOrderedFreshGatePrefix &) = default;
+  SerpentineSelectionWithOrderedFreshGatePrefix & operator=(
+    const SerpentineSelectionWithOrderedFreshGatePrefix &) = default;
+  SerpentineSelectionWithOrderedFreshGatePrefix(
+    SerpentineSelectionWithOrderedFreshGatePrefix &&) noexcept = default;
+  SerpentineSelectionWithOrderedFreshGatePrefix & operator=(
+    SerpentineSelectionWithOrderedFreshGatePrefix &&) noexcept = default;
+
+  const SerpentineSelection & selection() const noexcept;
+  const std::optional<OrderedFreshGatePrefix> &
+  ordered_fresh_gate_prefix() const noexcept;
+
+private:
+  friend class SerpentineGateSelector;
+
+  SerpentineSelectionWithOrderedFreshGatePrefix(
+    SerpentineSelection selection,
+    std::optional<OrderedFreshGatePrefix> ordered_fresh_gate_prefix) noexcept;
+
+  SerpentineSelection selection_{};
+  // Present only when selection is TargetReady. A ready selection always
+  // contributes its active target, while unsafe future evidence truncates the
+  // prefix without revoking that independently proven active target.
+  std::optional<OrderedFreshGatePrefix> ordered_fresh_gate_prefix_{};
+};
+
 struct VerifiedGateCrossing
 {
   std::uint64_t world_frame_epoch{0U};
@@ -235,6 +329,13 @@ public:
   SerpentineGateSelector & operator=(SerpentineGateSelector &&) = delete;
 
   SerpentineSelection select(const GateTrackSnapshot & snapshot) noexcept;
+
+  // Selects once and, only for TargetReady, seals up to three fresh exact-ID
+  // targets from that same snapshot. Prefix construction is fixed-capacity and
+  // cannot infer the next leg or mutate a future slot's identity.
+  SerpentineSelectionWithOrderedFreshGatePrefix
+  select_with_ordered_fresh_prefix(
+    const GateTrackSnapshot & snapshot) noexcept;
 
   CrossingResult confirm_crossing(const VerifiedGateCrossing & crossing) noexcept;
 

@@ -72,10 +72,22 @@ namespace
 {
 
 using SelectorSelectMember = decltype(&SerpentineGateSelector::select);
+using SelectorSelectWithOrderedFreshPrefixMember = decltype(
+  &SerpentineGateSelector::select_with_ordered_fresh_prefix);
 constexpr bool kSelectorAcceptsRawTrackVector = std::is_invocable_v<
   SelectorSelectMember, SerpentineGateSelector &,
   const std::vector<GateTrack> &, double, std::uint64_t>;
 static_assert(!kSelectorAcceptsRawTrackVector);
+static_assert(!std::is_default_constructible_v<OrderedFreshGatePrefix>);
+static_assert(!std::is_aggregate_v<OrderedFreshGatePrefix>);
+static_assert(!std::is_default_constructible_v<
+  SerpentineSelectionWithOrderedFreshGatePrefix>);
+static_assert(!std::is_aggregate_v<
+  SerpentineSelectionWithOrderedFreshGatePrefix>);
+static_assert(std::is_nothrow_move_constructible_v<SerpentineSelection>);
+static_assert(std::is_nothrow_move_constructible_v<OrderedFreshGatePrefix>);
+static_assert(std::is_nothrow_move_constructible_v<
+  SerpentineSelectionWithOrderedFreshGatePrefix>);
 static_assert(!std::is_copy_constructible_v<SerpentineGateSelector>);
 static_assert(!std::is_copy_assignable_v<SerpentineGateSelector>);
 static_assert(!std::is_move_constructible_v<SerpentineGateSelector>);
@@ -83,6 +95,10 @@ static_assert(!std::is_move_assignable_v<SerpentineGateSelector>);
 static_assert(
   noexcept(
     std::declval<SerpentineGateSelector &>().select(
+      std::declval<const GateTrackSnapshot &>())));
+static_assert(
+  noexcept(
+    std::declval<SerpentineGateSelector &>().select_with_ordered_fresh_prefix(
       std::declval<const GateTrackSnapshot &>())));
 static_assert(
   noexcept(
@@ -395,6 +411,359 @@ TEST(SerpentineGateSelector, SelectsOnlyFromASealedGateTrackSnapshot)
   EXPECT_EQ(selection.diagnostics.robust_hypothesis_count, 1U);
   ASSERT_TRUE(selection.active_target.has_value());
   EXPECT_DOUBLE_EQ(selection.active_target->track.center[0], 3.0);
+}
+
+TEST(SerpentineGateSelector, SealsAtMostThreeOrderedFreshGatesFromOneSnapshot)
+{
+  SerpentineGateSelector selector(
+    test_config({4U}), test_course_frame());
+  TestSnapshotStream snapshots;
+  const auto snapshot = snapshots.update(
+    {track(10U, 3.0, 0.0, 1.0, GateShape::Circle),
+      track(11U, 5.0, 0.0, 1.1, GateShape::Rectangle),
+      track(12U, 7.0, 0.0, 1.2, GateShape::Circle),
+      track(13U, 9.0, 0.0, 1.3, GateShape::Rectangle)},
+    10.1);
+  const auto expected_batch_revision = snapshot.batch_revision();
+
+  const auto result = selector.select_with_ordered_fresh_prefix(snapshot);
+
+  ASSERT_EQ(result.selection().status, SerpentineSelectionStatus::TargetReady);
+  ASSERT_TRUE(result.selection().active_target.has_value());
+  ASSERT_TRUE(result.ordered_fresh_gate_prefix().has_value());
+  const auto & prefix = *result.ordered_fresh_gate_prefix();
+  EXPECT_EQ(prefix.tracker_source_instance(), kTrackerSourceInstance);
+  EXPECT_EQ(prefix.world_frame_epoch(), kWorldFrameEpoch);
+  EXPECT_EQ(prefix.monotonic_clock_epoch(), kMonotonicClockEpoch);
+  EXPECT_EQ(prefix.batch_revision(), expected_batch_revision);
+  EXPECT_DOUBLE_EQ(prefix.snapshot_time_s(), 10.1);
+  EXPECT_EQ(prefix.completed_gate_count(), 0U);
+  ASSERT_EQ(prefix.gate_count(), OrderedFreshGatePrefix::kMaximumGateCount);
+  EXPECT_EQ(
+    prefix.stop_reason(),
+    OrderedFreshGatePrefixStopReason::CapacityReached);
+  EXPECT_FALSE(prefix.first_blocked_slot().has_value());
+  const auto & gates = prefix.gates();
+  EXPECT_EQ(gates[0U].slot, result.selection().active_target->slot);
+  EXPECT_EQ(gates[0U].track.id, result.selection().active_target->track.id);
+  EXPECT_EQ(
+    gates[0U].track.geometry_revision,
+    result.selection().active_target->track.geometry_revision);
+  EXPECT_EQ(gates[0U].track.center, result.selection().active_target->track.center);
+  EXPECT_EQ(gates[0U].locked_center, result.selection().active_target->locked_center);
+  EXPECT_EQ(gates[0U].rebound, result.selection().active_target->rebound);
+  EXPECT_EQ(gates[0U].slot, (LogicalGateSlot{0U, 0U, 0U}));
+  EXPECT_EQ(gates[1U].slot, (LogicalGateSlot{0U, 1U, 1U}));
+  EXPECT_EQ(gates[2U].slot, (LogicalGateSlot{0U, 2U, 2U}));
+  EXPECT_DOUBLE_EQ(gates[0U].track.center[0], 3.0);
+  EXPECT_DOUBLE_EQ(gates[1U].track.center[0], 5.0);
+  EXPECT_DOUBLE_EQ(gates[2U].track.center[0], 7.0);
+  EXPECT_FALSE(gates[1U].rebound);
+  EXPECT_FALSE(gates[2U].rebound);
+  for (std::size_t index = 1U; index < prefix.gate_count(); ++index) {
+    const auto found = std::find_if(
+      snapshot.tracks().begin(), snapshot.tracks().end(),
+      [&gates, index](const GateTrack & candidate) {
+        return candidate.id == gates[index].track.id;
+      });
+    ASSERT_NE(found, snapshot.tracks().end());
+    EXPECT_EQ(gates[index].track.geometry_revision, found->geometry_revision);
+    EXPECT_EQ(gates[index].track.center, found->center);
+    EXPECT_EQ(gates[index].track.normal, found->normal);
+    EXPECT_DOUBLE_EQ(gates[index].track.last_seen_s, found->last_seen_s);
+    EXPECT_DOUBLE_EQ(gates[index].track.quality, found->quality);
+    EXPECT_EQ(gates[index].track.confirmed, found->confirmed);
+    EXPECT_EQ(
+      gates[index].track.last_observation_partial,
+      found->last_observation_partial);
+    EXPECT_DOUBLE_EQ(
+      gates[index].track.center_error_radius_m,
+      found->center_error_radius_m);
+    EXPECT_DOUBLE_EQ(
+      gates[index].track.normal_angle_error_rad,
+      found->normal_angle_error_rad);
+  }
+}
+
+TEST(SerpentineGateSelector, NonReadySelectionNeverCarriesAnOrderedFreshPrefix)
+{
+  SerpentineGateSelector selector(
+    test_config({3U}), test_course_frame());
+  TestSnapshotStream snapshots;
+  const auto snapshot = snapshots.update(
+    {track(10U, 3.0, 0.0, 1.0, GateShape::Circle),
+      track(11U, 5.0, 0.0, 1.0, GateShape::Circle)},
+    10.1);
+
+  const auto result = selector.select_with_ordered_fresh_prefix(snapshot);
+
+  EXPECT_EQ(
+    result.selection().status,
+    SerpentineSelectionStatus::NeedMoreEvidence);
+  EXPECT_FALSE(result.selection().active_target.has_value());
+  EXPECT_FALSE(result.ordered_fresh_gate_prefix().has_value());
+}
+
+TEST(SerpentineGateSelector, FreshPrefixStopsAtTheFirstMissingExactFutureTrack)
+{
+  SerpentineGateSelector selector(
+    test_config({3U}), test_course_frame());
+  TestSnapshotStream snapshots;
+  const std::vector<GateTrack> initial{
+    track(10U, 3.0, 0.0, 1.0, GateShape::Circle),
+    track(11U, 5.0, 0.0, 1.0, GateShape::Circle),
+    track(12U, 7.0, 0.0, 1.0, GateShape::Circle),
+  };
+  const auto locked = selector.select_with_ordered_fresh_prefix(
+    snapshots.update(initial, 10.1));
+  ASSERT_TRUE(locked.ordered_fresh_gate_prefix().has_value());
+  ASSERT_EQ(locked.ordered_fresh_gate_prefix()->gate_count(), 3U);
+
+  const auto refreshed_snapshot =
+    snapshots.update({initial[0U], initial[2U]}, 12.2);
+  const auto later_gate = std::find_if(
+    refreshed_snapshot.tracks().begin(), refreshed_snapshot.tracks().end(),
+    [](const GateTrack & candidate) {
+      return candidate.confirmed && candidate.center[0] == 7.0;
+    });
+  ASSERT_NE(later_gate, refreshed_snapshot.tracks().end());
+  const auto refreshed = selector.select_with_ordered_fresh_prefix(
+    refreshed_snapshot);
+
+  ASSERT_EQ(
+    refreshed.selection().status,
+    SerpentineSelectionStatus::TargetReady);
+  ASSERT_TRUE(refreshed.ordered_fresh_gate_prefix().has_value());
+  const auto & prefix = *refreshed.ordered_fresh_gate_prefix();
+  EXPECT_EQ(prefix.gate_count(), 1U);
+  EXPECT_DOUBLE_EQ(
+    prefix.gates()[0U].track.center[0], 3.0);
+  EXPECT_EQ(
+    prefix.stop_reason(),
+    OrderedFreshGatePrefixStopReason::FutureExactTrackAbsent);
+  ASSERT_TRUE(prefix.first_blocked_slot().has_value());
+  EXPECT_EQ(*prefix.first_blocked_slot(), (LogicalGateSlot{0U, 1U, 1U}));
+  EXPECT_EQ(prefix.possible_candidate_count(), 0U);
+}
+
+TEST(SerpentineGateSelector, FreshPrefixRejectsAnUncertainExactFutureTrack)
+{
+  SerpentineGateSelector selector(
+    test_config({3U}), test_course_frame());
+  TestSnapshotStream snapshots{
+    kTrackerSourceInstance, kWorldFrameEpoch, kMonotonicClockEpoch, 0.5};
+  std::vector<GateTrack> gates{
+    track(10U, 3.0, 0.0, 1.0, GateShape::Circle),
+    track(11U, 5.0, 0.0, 1.0, GateShape::Circle),
+    track(12U, 7.0, 0.0, 1.0, GateShape::Circle),
+  };
+  ASSERT_EQ(
+    selector.select_with_ordered_fresh_prefix(
+      snapshots.update(gates, 10.1)).selection().status,
+    SerpentineSelectionStatus::TargetReady);
+  gates[1U].center_error_radius_m = 0.4;
+
+  const auto refreshed = selector.select_with_ordered_fresh_prefix(
+    snapshots.update(gates, 10.2));
+
+  ASSERT_EQ(
+    refreshed.selection().status,
+    SerpentineSelectionStatus::TargetReady);
+  ASSERT_TRUE(refreshed.ordered_fresh_gate_prefix().has_value());
+  const auto & uncertain_prefix = *refreshed.ordered_fresh_gate_prefix();
+  EXPECT_EQ(uncertain_prefix.gate_count(), 1U);
+  EXPECT_EQ(
+    uncertain_prefix.stop_reason(),
+    OrderedFreshGatePrefixStopReason::FutureExactTrackUncertain);
+  ASSERT_TRUE(uncertain_prefix.first_blocked_slot().has_value());
+  EXPECT_EQ(
+    *uncertain_prefix.first_blocked_slot(),
+    (LogicalGateSlot{0U, 1U, 1U}));
+}
+
+TEST(SerpentineGateSelector, FreshPrefixRejectsAFutureSlotCompetitor)
+{
+  SerpentineGateSelector selector(
+    test_config({3U}), test_course_frame());
+  TestSnapshotStream snapshots;
+  const std::vector<GateTrack> initial{
+    track(10U, 3.0, 0.0, 1.0, GateShape::Circle),
+    track(11U, 5.0, 0.0, 1.0, GateShape::Circle),
+    track(12U, 7.0, 0.0, 1.0, GateShape::Circle),
+  };
+  ASSERT_EQ(
+    selector.select_with_ordered_fresh_prefix(
+      snapshots.update(initial, 10.1)).selection().status,
+    SerpentineSelectionStatus::TargetReady);
+  auto with_competitor = initial;
+  with_competitor.push_back(
+    track(99U, 5.1, 0.0, 1.0, GateShape::Rectangle));
+
+  const auto refreshed = selector.select_with_ordered_fresh_prefix(
+    snapshots.update(with_competitor, 10.2));
+
+  ASSERT_EQ(
+    refreshed.selection().status,
+    SerpentineSelectionStatus::TargetReady);
+  ASSERT_TRUE(refreshed.ordered_fresh_gate_prefix().has_value());
+  const auto & ambiguous_prefix = *refreshed.ordered_fresh_gate_prefix();
+  EXPECT_EQ(ambiguous_prefix.gate_count(), 1U);
+  EXPECT_EQ(
+    ambiguous_prefix.stop_reason(),
+    OrderedFreshGatePrefixStopReason::FutureSlotAmbiguous);
+  EXPECT_EQ(ambiguous_prefix.possible_candidate_count(), 2U);
+}
+
+TEST(SerpentineGateSelector, FreshPrefixRejectsCrossSlotOverlap)
+{
+  auto config = test_config({3U});
+  config.target_rebind_radius_m = 0.62;
+  config.completed_exclusion_radius_m = 0.7;
+  SerpentineGateSelector selector(config, test_course_frame());
+  TestSnapshotStream snapshots{
+    kTrackerSourceInstance, kWorldFrameEpoch, kMonotonicClockEpoch, 0.55};
+  const std::vector<GateTrack> initial{
+    track(10U, 2.0, 0.0, 1.0, GateShape::Circle),
+    track(11U, 4.0, 0.0, 1.0, GateShape::Circle),
+    track(12U, 5.1, 0.0, 1.0, GateShape::Circle),
+  };
+  ASSERT_EQ(
+    selector.select_with_ordered_fresh_prefix(
+      snapshots.update(initial, 10.1)).selection().status,
+    SerpentineSelectionStatus::TargetReady);
+  auto with_overlap = initial;
+  // The exact slot-1 track remains its only possible/compatible candidate,
+  // but its current uncertainty enclosure also reaches slot 2. This makes the
+  // test depend specifically on the cross-slot rejection branch.
+  with_overlap[1U].center_error_radius_m = 0.49;
+
+  const auto refreshed = selector.select_with_ordered_fresh_prefix(
+    snapshots.update(with_overlap, 10.2));
+
+  ASSERT_EQ(
+    refreshed.selection().status,
+    SerpentineSelectionStatus::TargetReady);
+  ASSERT_TRUE(refreshed.ordered_fresh_gate_prefix().has_value());
+  const auto & conflict_prefix = *refreshed.ordered_fresh_gate_prefix();
+  EXPECT_EQ(conflict_prefix.gate_count(), 1U);
+  EXPECT_EQ(
+    conflict_prefix.stop_reason(),
+    OrderedFreshGatePrefixStopReason::CrossSlotConflict);
+  EXPECT_EQ(conflict_prefix.possible_candidate_count(), 1U);
+  EXPECT_EQ(conflict_prefix.compatible_candidate_count(), 1U);
+  EXPECT_EQ(conflict_prefix.cross_slot_conflict_count(), 1U);
+}
+
+TEST(SerpentineGateSelector, FreshPrefixDoesNotRebindAFutureSlotEarly)
+{
+  SerpentineGateSelector selector(
+    test_config({3U}), test_course_frame());
+  TestSnapshotStream snapshots;
+  const std::vector<GateTrack> initial{
+    track(10U, 3.0, 0.0, 1.0, GateShape::Circle),
+    track(11U, 5.0, 0.0, 1.0, GateShape::Circle),
+    track(12U, 7.0, 0.0, 1.0, GateShape::Circle),
+  };
+  const auto locked = selector.select_with_ordered_fresh_prefix(
+    snapshots.update(initial, 10.1));
+  ASSERT_TRUE(locked.ordered_fresh_gate_prefix().has_value());
+  ASSERT_EQ(locked.ordered_fresh_gate_prefix()->gate_count(), 3U);
+  const auto original_future_id =
+    locked.ordered_fresh_gate_prefix()->gates()[1U].track.id;
+
+  const std::vector<GateTrack> replacement_visible{
+    initial[0U],
+    track(99U, 5.1, 0.0, 1.0, GateShape::Rectangle),
+    initial[2U],
+  };
+  const auto before_crossing_snapshot =
+    snapshots.update(replacement_visible, 11.2);
+  const auto replacement_track = std::find_if(
+    before_crossing_snapshot.tracks().begin(),
+    before_crossing_snapshot.tracks().end(),
+    [](const GateTrack & candidate) {
+      return candidate.confirmed && candidate.center[0] == 5.1;
+    });
+  ASSERT_NE(replacement_track, before_crossing_snapshot.tracks().end());
+  ASSERT_NE(replacement_track->id, original_future_id);
+  const auto before_crossing = selector.select_with_ordered_fresh_prefix(
+    before_crossing_snapshot);
+  ASSERT_EQ(
+    before_crossing.selection().status,
+    SerpentineSelectionStatus::TargetReady);
+  ASSERT_TRUE(before_crossing.selection().active_target.has_value());
+  ASSERT_TRUE(before_crossing.ordered_fresh_gate_prefix().has_value());
+  ASSERT_EQ(before_crossing.ordered_fresh_gate_prefix()->gate_count(), 1U);
+  EXPECT_EQ(
+    before_crossing.ordered_fresh_gate_prefix()->stop_reason(),
+    OrderedFreshGatePrefixStopReason::FutureExactTrackIneligible);
+  ASSERT_EQ(
+    selector.confirm_crossing(
+      {kWorldFrameEpoch, before_crossing.selection().active_target->slot,
+        before_crossing.selection().active_target->track.id, 11.21, true}),
+    CrossingResult::Accepted);
+
+  auto revoked_replacement = replacement_visible[1U];
+  revoked_replacement.confirmed = false;
+  revoked_replacement.last_observation_partial = true;
+  const auto after_crossing = selector.select_with_ordered_fresh_prefix(
+    snapshots.update(
+      {initial[0U], initial[1U], revoked_replacement, initial[2U]}, 11.3));
+
+  ASSERT_EQ(
+    after_crossing.selection().status,
+    SerpentineSelectionStatus::TargetReady);
+  ASSERT_TRUE(after_crossing.selection().active_target.has_value());
+  EXPECT_EQ(
+    after_crossing.selection().active_target->track.id,
+    original_future_id);
+  EXPECT_FALSE(after_crossing.selection().active_target->rebound);
+}
+
+TEST(SerpentineGateSelector, FreshPrefixNeverCrossesTheCurrentLegBoundary)
+{
+  SerpentineGateSelector selector(
+    test_config({3U, 3U}), test_course_frame());
+  TestSnapshotStream snapshots;
+  const std::vector<GateTrack> tracks{
+    track(22U, 3.0, 2.0, 0.5, GateShape::Circle),
+    track(11U, 7.0, 0.0, 2.8, GateShape::Circle),
+    track(20U, 9.0, 2.0, 1.1, GateShape::Rectangle),
+    track(10U, 5.0, 0.0, 3.0, GateShape::Rectangle),
+    track(21U, 6.0, 2.0, 2.4, GateShape::Circle),
+    track(12U, 9.0, 0.0, 0.8, GateShape::Circle),
+  };
+  auto result = selector.select_with_ordered_fresh_prefix(
+    snapshots.update(tracks, 10.1));
+  ASSERT_TRUE(result.ordered_fresh_gate_prefix().has_value());
+  ASSERT_EQ(result.ordered_fresh_gate_prefix()->gate_count(), 3U);
+
+  for (std::size_t completed = 0U; completed < 2U; ++completed) {
+    ASSERT_TRUE(result.selection().active_target.has_value());
+    ASSERT_EQ(
+      selector.confirm_crossing(
+        {kWorldFrameEpoch, result.selection().active_target->slot,
+          result.selection().active_target->track.id,
+          10.15 + static_cast<double>(completed) * 0.1, true}),
+      CrossingResult::Accepted);
+    result = selector.select_with_ordered_fresh_prefix(
+      snapshots.update(
+        tracks, 10.2 + static_cast<double>(completed) * 0.1));
+  }
+
+  ASSERT_EQ(result.selection().status, SerpentineSelectionStatus::TargetReady);
+  ASSERT_TRUE(result.selection().active_target.has_value());
+  ASSERT_TRUE(result.ordered_fresh_gate_prefix().has_value());
+  EXPECT_EQ(result.selection().active_target->slot.leg_index, 0U);
+  EXPECT_EQ(result.selection().active_target->slot.slot_index, 2U);
+  EXPECT_EQ(result.ordered_fresh_gate_prefix()->completed_gate_count(), 2U);
+  ASSERT_EQ(result.ordered_fresh_gate_prefix()->gate_count(), 1U);
+  EXPECT_EQ(
+    result.ordered_fresh_gate_prefix()->stop_reason(),
+    OrderedFreshGatePrefixStopReason::CurrentLegEnd);
+  EXPECT_EQ(
+    result.ordered_fresh_gate_prefix()->gates()[0U].slot,
+    result.selection().active_target->slot);
 }
 
 TEST(SerpentineGateSelector, RejectsZeroSnapshotProvenanceExpectations)
