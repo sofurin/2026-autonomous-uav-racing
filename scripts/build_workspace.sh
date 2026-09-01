@@ -45,4 +45,7 @@ colcon build --symlink-install
 if [[ "$run_tests" == true ]]; then
   colcon test --event-handlers console_cohesion+
   colcon test-result --verbose
+  PYTHONDONTWRITEBYTECODE=1 python3 -m pytest -q -p no:cacheprovider \
+    "$repository_root/tests/test_flight_bag_audit.py" \
+    "$repository_root/tests/test_shadow_wire_enum_integration.py"
 fi

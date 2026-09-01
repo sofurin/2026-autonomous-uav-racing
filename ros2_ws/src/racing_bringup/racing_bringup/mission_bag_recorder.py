@@ -10,6 +10,8 @@ from std_msgs.msg import String
 
 from racing_bringup.bag_recording import (
     BagStopPolicy,
+    collect_git_provenance,
+    recording_process_initialization_guard,
     stop_process_group,
     validate_bag_artifact,
     write_bag_session_manifest,
@@ -31,6 +33,7 @@ class MissionBagRecorder(Node):
 
         self._output_path = Path(output_path_value)
         self._output_path.parent.mkdir(parents=True, exist_ok=True)
+        self._recorded_topics = topics
         self._policy = BagStopPolicy(float(stop_delay_s))
         self._terminal_state: Optional[str] = None
         self._finished = False
@@ -47,13 +50,18 @@ class MissionBagRecorder(Node):
             ],
             start_new_session=True,
         )
-        self.create_subscription(
-            String, "/offboard_mission/state", self._on_state, 10
-        )
-        self.create_timer(0.1, self._tick)
-        self.get_logger().info(
-            f"Recording mission bag to {self._output_path}"
-        )
+        with recording_process_initialization_guard(self._process):
+            self.create_subscription(
+                String, "/offboard_mission/state", self._on_state, 10
+            )
+            self.create_timer(0.1, self._tick)
+            # Start rosbag and create the terminal-state subscription before
+            # the bounded Git probe.  A slow filesystem must not create a
+            # multi-second hole at the beginning of retained flight evidence.
+            self._source_git = collect_git_provenance(Path(__file__))
+            self.get_logger().info(
+                f"Recording mission bag to {self._output_path}"
+            )
 
     @property
     def finished(self) -> bool:
@@ -101,6 +109,8 @@ class MissionBagRecorder(Node):
                 recorder_exit_code=stop_result.exit_code,
                 forced_termination=stop_result.forced_termination,
                 validation=validation,
+                source_git=self._source_git,
+                recorded_topics=self._recorded_topics,
             )
             if validation.valid:
                 self.get_logger().info(

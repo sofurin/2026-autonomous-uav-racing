@@ -3,10 +3,11 @@ import json
 import os
 import signal
 import subprocess
-from dataclasses import dataclass
+from contextlib import contextmanager
+from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Optional
+from typing import Optional, Sequence
 
 
 @dataclass
@@ -37,6 +38,74 @@ class BagValidationResult:
     detail: str
 
 
+@dataclass(frozen=True)
+class GitProvenance:
+    repository_root: Optional[str]
+    commit: Optional[str]
+    dirty: Optional[bool]
+    status_sha256: Optional[str]
+
+
+def collect_git_provenance(
+    source_path: Path,
+    run_command=subprocess.run,
+    timeout_s: float = 5.0,
+) -> GitProvenance:
+    """Describe the enclosing worktree without changing Git or its files."""
+    source_path = Path(source_path).resolve()
+    cursor = source_path if source_path.is_dir() else source_path.parent
+    repository_root = next(
+        (
+            candidate
+            for candidate in (cursor, *cursor.parents)
+            if (candidate / ".git").exists()
+        ),
+        None,
+    )
+    if repository_root is None:
+        return GitProvenance(None, None, None, None)
+
+    def run_git(arguments):
+        return run_command(
+            [
+                "git",
+                "--no-optional-locks",
+                "-c",
+                f"safe.directory={repository_root}",
+                "-C",
+                str(repository_root),
+                *arguments,
+            ],
+            capture_output=True,
+            text=True,
+            timeout=timeout_s,
+            check=False,
+        )
+
+    try:
+        revision = run_git(["rev-parse", "HEAD"])
+    except (OSError, subprocess.TimeoutExpired):
+        return GitProvenance(str(repository_root), None, None, None)
+
+    commit = revision.stdout.strip() if revision.returncode == 0 else None
+    try:
+        status = run_git(
+            ["status", "--porcelain=v1", "--untracked-files=all"]
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return GitProvenance(str(repository_root), commit, None, None)
+
+    if status.returncode != 0:
+        return GitProvenance(str(repository_root), commit, None, None)
+    status_text = status.stdout
+    return GitProvenance(
+        repository_root=str(repository_root),
+        commit=commit,
+        dirty=bool(status_text),
+        status_sha256=hashlib.sha256(status_text.encode("utf-8")).hexdigest(),
+    )
+
+
 def stop_process_group(
     process,
     interrupt_timeout_s: float = 30.0,
@@ -65,6 +134,19 @@ def stop_process_group(
             kill_group(process.pid, signal.SIGKILL)
             process.wait(timeout=terminate_timeout_s)
     return ProcessStopResult(process.returncode, forced_termination)
+
+
+@contextmanager
+def recording_process_initialization_guard(
+    process,
+    stop_process=stop_process_group,
+):
+    """Stop a started rosbag child if recorder construction cannot finish."""
+    try:
+        yield process
+    except BaseException:
+        stop_process(process)
+        raise
 
 
 def validate_bag_artifact(
@@ -115,6 +197,8 @@ def write_bag_session_manifest(
     recorder_exit_code: Optional[int],
     forced_termination: bool,
     validation: BagValidationResult,
+    source_git: Optional[GitProvenance] = None,
+    recorded_topics: Optional[Sequence[str]] = None,
 ) -> Path:
     """Persist a small audit record outside the rosbag directory itself."""
     output_path = Path(output_path)
@@ -127,7 +211,7 @@ def write_bag_session_manifest(
         for path in _storage_files(output_path)
     ]
     manifest = {
-        "schema_version": 1,
+        "schema_version": 2,
         "closed_at_utc": datetime.now(timezone.utc).isoformat(),
         "output_path": str(output_path),
         "terminal_state": terminal_state,
@@ -138,6 +222,8 @@ def write_bag_session_manifest(
         "validation_detail": validation.detail,
         "metadata_sha256": metadata_sha256,
         "storage_files": storage_files,
+        "source_git": asdict(source_git) if source_git is not None else None,
+        "recorded_topics": list(recorded_topics or []),
     }
     manifest_path = output_path.parent / f"{output_path.name}.session.json"
     temporary_path = manifest_path.with_suffix(manifest_path.suffix + ".tmp")

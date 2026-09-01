@@ -254,6 +254,14 @@ def test_workspace_helper_sources_underlays_without_nounset_then_builds_and_test
         encoding="utf-8",
     )
     fake_colcon.chmod(0o755)
+    python_log = tmp_path / "python.log"
+    fake_python = fake_bin / "python3"
+    fake_python.write_text(
+        "#!/usr/bin/env bash\n"
+        'printf "%s\\n" "$*" >>"$PYTHON_LOG"\n',
+        encoding="utf-8",
+    )
+    fake_python.chmod(0o755)
     ros_setup = tmp_path / "ros_setup.bash"
     px4_msgs_setup = tmp_path / "px4_msgs_setup.bash"
     ros_setup.write_text(
@@ -270,6 +278,7 @@ def test_workspace_helper_sources_underlays_without_nounset_then_builds_and_test
     environment = os.environ.copy()
     environment["PATH"] = f"{fake_bin}:{environment['PATH']}"
     environment["COLCON_LOG"] = str(colcon_log)
+    environment["PYTHON_LOG"] = str(python_log)
     environment["ROS_SETUP"] = str(ros_setup)
     environment["PX4_MSGS_SETUP"] = str(px4_msgs_setup)
     environment["ROS2_WORKSPACE"] = str(workspace)
@@ -286,6 +295,12 @@ def test_workspace_helper_sources_underlays_without_nounset_then_builds_and_test
         "build --symlink-install",
         "test --event-handlers console_cohesion+",
         "test-result --verbose",
+    ]
+    resolved_repository_root = Path.cwd().resolve()
+    assert python_log.read_text(encoding="utf-8").splitlines() == [
+        "-m pytest -q -p no:cacheprovider "
+        f"{resolved_repository_root / 'tests' / 'test_flight_bag_audit.py'} "
+        f"{resolved_repository_root / 'tests' / 'test_shadow_wire_enum_integration.py'}"
     ]
 
 

@@ -51,6 +51,8 @@ def _start_bag(context):
         "/fmu/out/vehicle_land_detected",
         "/fmu/out/estimator_status_flags",
         "/fmu/out/failsafe_flags",
+        "/fmu/out/manual_control_setpoint",
+        "/fmu/out/vehicle_control_mode",
         "/fmu/out/vehicle_command_ack",
         "/fmu/in/vehicle_visual_odometry",
         "/fmu/in/trajectory_setpoint",
@@ -80,6 +82,9 @@ def _start_bag(context):
         "/camera/realsense2_camera/depth/image_rect_raw/compressedDepth",
         "/camera/realsense2_camera/infra1/image_rect_raw/compressed",
         "/camera/realsense2_camera/infra2/image_rect_raw/compressed",
+        "/planning/shadow/selection",
+        "/tf",
+        "/tf_static",
         "/rosout",
     ]
     recorder = Node(

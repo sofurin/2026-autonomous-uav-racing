@@ -1,5 +1,6 @@
 import json
 import signal
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -7,6 +8,9 @@ from types import SimpleNamespace
 
 from racing_bringup.bag_recording import (
     BagStopPolicy,
+    GitProvenance,
+    collect_git_provenance,
+    recording_process_initialization_guard,
     stop_process_group,
     validate_bag_artifact,
     write_bag_session_manifest,
@@ -62,6 +66,37 @@ class BagStopPolicyTest(unittest.TestCase):
             "validation = validate_bag_artifact(self._output_path)", source
         )
         self.assertIn("write_bag_session_manifest(", source)
+
+    def test_recorder_starts_evidence_capture_before_git_probe(self) -> None:
+        source = (
+            Path(__file__).resolve().parents[1]
+            / "racing_bringup"
+            / "mission_bag_recorder.py"
+        ).read_text(encoding="utf-8")
+
+        process_start = source.index("self._process = subprocess.Popen(")
+        state_subscription = source.index("self.create_subscription(")
+        provenance_probe = source.index("self._source_git = collect_git_provenance(")
+
+        self.assertLess(process_start, state_subscription)
+        self.assertLess(state_subscription, provenance_probe)
+        self.assertIn(
+            "with recording_process_initialization_guard(self._process):",
+            source,
+        )
+
+    def test_post_start_interrupt_stops_recording_process(self) -> None:
+        process = object()
+        stopped = []
+
+        with self.assertRaises(KeyboardInterrupt):
+            with recording_process_initialization_guard(
+                process,
+                stop_process=lambda value: stopped.append(value),
+            ):
+                raise KeyboardInterrupt()
+
+        self.assertEqual(stopped, [process])
 
     def test_process_group_is_interrupted_for_a_clean_rosbag_close(self) -> None:
         class FakeProcess:
@@ -127,6 +162,14 @@ class BagStopPolicyTest(unittest.TestCase):
                 validation=SimpleNamespace(
                     valid=True, reindexed=False, detail="ok"
                 ),
+                source_git=GitProvenance(
+                    repository_root="/workspace",
+                    commit="a" * 40,
+                    dirty=False,
+                    status_sha256="e3b0c44298fc1c149afbf4c8996fb924"
+                    "27ae41e4649b934ca495991b7852b855",
+                ),
+                recorded_topics=["/offboard_mission/state", "/rosout"],
             )
             manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
 
@@ -140,6 +183,96 @@ class BagStopPolicyTest(unittest.TestCase):
                 [{"name": "flight_0.db3", "size_bytes": 6}],
             )
             self.assertEqual(len(manifest["metadata_sha256"]), 64)
+            self.assertEqual(manifest["schema_version"], 2)
+            self.assertEqual(manifest["source_git"]["commit"], "a" * 40)
+            self.assertFalse(manifest["source_git"]["dirty"])
+            self.assertEqual(
+                manifest["recorded_topics"],
+                ["/offboard_mission/state", "/rosout"],
+            )
+
+    def test_git_provenance_is_collected_without_modifying_the_tree(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            repository = Path(temporary_directory) / "repository"
+            source_file = repository / "package" / "node.py"
+            source_file.parent.mkdir(parents=True)
+            source_file.write_text("# source\n", encoding="utf-8")
+            (repository / ".git").write_text(
+                "gitdir: elsewhere\n", encoding="utf-8"
+            )
+            commands = []
+
+            def run(command, **kwargs):
+                commands.append(command)
+                if command[-2:] == ["rev-parse", "HEAD"]:
+                    return SimpleNamespace(
+                        returncode=0, stdout="b" * 40 + "\n", stderr=""
+                    )
+                return SimpleNamespace(
+                    returncode=0, stdout=" M tracked.py\n", stderr=""
+                )
+
+            provenance = collect_git_provenance(
+                source_file, run_command=run
+            )
+
+            self.assertEqual(provenance.repository_root, str(repository))
+            self.assertEqual(provenance.commit, "b" * 40)
+            self.assertTrue(provenance.dirty)
+            self.assertEqual(len(provenance.status_sha256), 64)
+            self.assertEqual(
+                commands,
+                [
+                    [
+                        "git",
+                        "--no-optional-locks",
+                        "-c",
+                        f"safe.directory={repository}",
+                        "-C",
+                        str(repository),
+                        "rev-parse",
+                        "HEAD",
+                    ],
+                    [
+                        "git",
+                        "--no-optional-locks",
+                        "-c",
+                        f"safe.directory={repository}",
+                        "-C",
+                        str(repository),
+                        "status",
+                        "--porcelain=v1",
+                        "--untracked-files=all",
+                    ],
+                ],
+            )
+
+    def test_git_status_timeout_preserves_the_resolved_commit(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            repository = Path(temporary_directory) / "repository"
+            source_file = repository / "package" / "node.py"
+            source_file.parent.mkdir(parents=True)
+            source_file.write_text("# source\n", encoding="utf-8")
+            (repository / ".git").mkdir()
+            calls = 0
+
+            def run(command, **kwargs):
+                nonlocal calls
+                calls += 1
+                if calls == 1:
+                    return SimpleNamespace(
+                        returncode=0, stdout="c" * 40 + "\n", stderr=""
+                    )
+                raise subprocess.TimeoutExpired(command, kwargs["timeout"])
+
+            provenance = collect_git_provenance(
+                source_file, run_command=run, timeout_s=0.01
+            )
+
+            self.assertEqual(provenance.repository_root, str(repository))
+            self.assertEqual(provenance.commit, "c" * 40)
+            self.assertIsNone(provenance.dirty)
+            self.assertIsNone(provenance.status_sha256)
 
 
 if __name__ == "__main__":

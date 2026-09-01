@@ -698,6 +698,23 @@ class GateAlignmentLaunchContractTest(unittest.TestCase):
         source = (LAUNCH_DIR / "gate_alignment.launch.py").read_text(encoding="utf-8")
         self.assertIn('"/perception/gates/detections"', source)
 
+    def test_gate_alignment_records_manual_and_control_mode_evidence(self) -> None:
+        source = (LAUNCH_DIR / "gate_alignment.launch.py").read_text(encoding="utf-8")
+
+        self.assertIn('"/fmu/out/manual_control_setpoint"', source)
+        self.assertIn('"/fmu/out/vehicle_control_mode"', source)
+
+    def test_gate_alignment_records_dynamic_and_static_frame_evidence(self) -> None:
+        source = (LAUNCH_DIR / "gate_alignment.launch.py").read_text(encoding="utf-8")
+
+        self.assertIn('"/tf"', source)
+        self.assertIn('"/tf_static"', source)
+
+    def test_gate_alignment_records_typed_shadow_selection_evidence(self) -> None:
+        source = (LAUNCH_DIR / "gate_alignment.launch.py").read_text(encoding="utf-8")
+
+        self.assertIn('"/planning/shadow/selection"', source)
+
     def test_gate_alignment_stops_bag_after_terminal_mission_state(self) -> None:
         source = (LAUNCH_DIR / "gate_alignment.launch.py").read_text(encoding="utf-8")
 
