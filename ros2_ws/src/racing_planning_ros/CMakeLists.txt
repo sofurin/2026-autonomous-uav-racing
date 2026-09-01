@@ -7,7 +7,9 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 find_package(ament_cmake REQUIRED)
 find_package(builtin_interfaces REQUIRED)
+find_package(Eigen3 3.3 REQUIRED NO_MODULE)
 find_package(geometry_msgs REQUIRED)
+find_package(nav_msgs REQUIRED)
 find_package(racing_interfaces REQUIRED)
 find_package(racing_planning REQUIRED)
 find_package(std_msgs REQUIRED)
@@ -42,6 +44,38 @@ ament_target_dependencies(
   gate_observation_adapter
   builtin_interfaces
   geometry_msgs
+  racing_interfaces
+  racing_planning
+  std_msgs
+)
+
+add_library(
+  openvins_event_state_parser
+  src/openvins_event_state_parser.cpp
+)
+target_compile_features(openvins_event_state_parser PUBLIC cxx_std_17)
+if(MSVC)
+  target_compile_options(openvins_event_state_parser PRIVATE /fp:strict)
+elseif(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+  target_compile_options(
+    openvins_event_state_parser
+    PRIVATE
+      -fno-fast-math
+      -ffp-contract=off
+  )
+endif()
+target_include_directories(
+  openvins_event_state_parser
+  PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<INSTALL_INTERFACE:include>
+)
+target_link_libraries(openvins_event_state_parser PRIVATE Eigen3::Eigen)
+ament_target_dependencies(
+  openvins_event_state_parser
+  builtin_interfaces
+  geometry_msgs
+  nav_msgs
   racing_interfaces
   racing_planning
   std_msgs
@@ -96,12 +130,75 @@ ament_target_dependencies(
   std_msgs
 )
 
+add_library(
+  rolling_minco_shadow_result_adapter
+  src/rolling_minco_shadow_result_adapter.cpp
+)
+target_compile_features(
+  rolling_minco_shadow_result_adapter PUBLIC cxx_std_17
+)
+if(MSVC)
+  target_compile_options(rolling_minco_shadow_result_adapter PRIVATE /we4062)
+elseif(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+  target_compile_options(
+    rolling_minco_shadow_result_adapter
+    PRIVATE
+      -Wswitch-enum
+      -Werror=switch-enum
+  )
+endif()
+target_include_directories(
+  rolling_minco_shadow_result_adapter
+  PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<INSTALL_INTERFACE:include>
+)
+target_link_libraries(
+  rolling_minco_shadow_result_adapter
+  gate_track_event_snapshot
+)
+ament_target_dependencies(
+  rolling_minco_shadow_result_adapter
+  builtin_interfaces
+  geometry_msgs
+  racing_interfaces
+  racing_planning
+  std_msgs
+)
+
+add_library(
+  rolling_minco_shadow_event_builder
+  src/rolling_minco_shadow_event_builder.cpp
+)
+target_compile_features(
+  rolling_minco_shadow_event_builder PUBLIC cxx_std_17
+)
+target_include_directories(
+  rolling_minco_shadow_event_builder
+  PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<INSTALL_INTERFACE:include>
+)
+target_link_libraries(
+  rolling_minco_shadow_event_builder
+  gate_track_event_snapshot
+  openvins_event_state_parser
+)
+ament_target_dependencies(
+  rolling_minco_shadow_event_builder
+  racing_planning
+  std_msgs
+)
+
 install(DIRECTORY include/ DESTINATION include)
 install(
   TARGETS
     gate_observation_adapter
     gate_track_event_snapshot
+    openvins_event_state_parser
     planner_shadow_selection_adapter
+    rolling_minco_shadow_event_builder
+    rolling_minco_shadow_result_adapter
   EXPORT export_${PROJECT_NAME}
   ARCHIVE DESTINATION lib
   LIBRARY DESTINATION lib
@@ -112,6 +209,7 @@ ament_export_targets(export_${PROJECT_NAME} HAS_LIBRARY_TARGET)
 ament_export_include_directories(include)
 ament_export_dependencies(
   geometry_msgs
+  nav_msgs
   builtin_interfaces
   racing_interfaces
   racing_planning
@@ -170,6 +268,61 @@ if(BUILD_TESTING)
     test_gate_track_event_snapshot
     builtin_interfaces
     geometry_msgs
+    racing_interfaces
+    racing_planning
+    std_msgs
+  )
+
+  ament_add_gtest(
+    test_rolling_minco_shadow_result_adapter
+    test/test_rolling_minco_shadow_result_adapter.cpp
+  )
+  target_link_libraries(
+    test_rolling_minco_shadow_result_adapter
+    rolling_minco_shadow_result_adapter
+  )
+  ament_target_dependencies(
+    test_rolling_minco_shadow_result_adapter
+    builtin_interfaces
+    geometry_msgs
+    racing_interfaces
+    racing_planning
+    std_msgs
+  )
+
+  ament_add_gtest(
+    test_openvins_event_state_parser
+    test/test_openvins_event_state_parser.cpp
+  )
+  ament_target_dependencies(
+    test_openvins_event_state_parser
+    builtin_interfaces
+    geometry_msgs
+    nav_msgs
+    racing_planning
+    std_msgs
+  )
+  target_link_libraries(
+    test_openvins_event_state_parser
+    openvins_event_state_parser
+  )
+
+  ament_add_gtest(
+    test_rolling_minco_shadow_event_builder
+    test/test_rolling_minco_shadow_event_builder.cpp
+  )
+  target_link_libraries(
+    test_rolling_minco_shadow_event_builder
+    gate_observation_adapter
+    gate_track_event_snapshot
+    openvins_event_state_parser
+    rolling_minco_shadow_event_builder
+  )
+  ament_target_dependencies(
+    test_rolling_minco_shadow_event_builder
+    builtin_interfaces
+    geometry_msgs
+    nav_msgs
     racing_interfaces
     racing_planning
     std_msgs
