@@ -313,9 +313,12 @@ bool valid_rectangle_dimensions(const DetectionMessage & detection) noexcept
 
 bool valid_circle_dimensions(const DetectionMessage & detection) noexcept
 {
+  // The detector fits the centreline of the thin annulus.  That fitted radius
+  // is an independent measurement of the aperture, not an outer-frame radius,
+  // so there is no physically valid ordering against the course-configured
+  // nominal opening radius.
   return positive_float(detection.measured_ring_radius_m) &&
          positive_float(detection.nominal_opening_radius_m) &&
-         detection.nominal_opening_radius_m < detection.measured_ring_radius_m &&
          zero_float(detection.measured_outer_width_m) &&
          zero_float(detection.measured_outer_height_m) &&
          zero_float(detection.nominal_opening_width_m) &&

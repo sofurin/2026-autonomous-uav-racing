@@ -517,6 +517,29 @@ TEST(GateObservationAdapter, UsesCircleSpecificBoundsAndRejectsPartialCircle)
     GateObservationBatchRejectionReason::InvalidDetection);
 }
 
+TEST(GateObservationAdapter, AcceptsFittedCircleRadiusBelowNominalOpeningRadius)
+{
+  auto circle_batch = valid_rectangle_batch();
+  circle_batch.detections.clear();
+  auto circle = valid_circle_detection();
+  // The detector fits the thin ring/annulus centreline. It is not an outer
+  // frame radius, so sensor bias and ring thickness do not establish an
+  // ordering against the configured nominal opening radius. This reproduces
+  // the 2026-09-01 flight/probe data shape (about 0.36 m versus 0.50 m).
+  circle.measured_ring_radius_m = 0.36F;
+  circle.nominal_opening_radius_m = 0.50F;
+  circle_batch.detections.push_back(circle);
+
+  const auto result = try_make_gate_observation_batch(
+    circle_batch, valid_transform(), valid_provenance(), valid_config());
+
+  ASSERT_TRUE(result.accepted());
+  ASSERT_EQ(result.batch()->observations.size(), 1U);
+  EXPECT_EQ(
+    result.batch()->observations.front().shape,
+    racing_planning::GateShape::Circle);
+}
+
 TEST(GateObservationAdapter, PreservesRectanglePartialMarkerWithoutGrantingAuthority)
 {
   auto batch = valid_rectangle_batch();

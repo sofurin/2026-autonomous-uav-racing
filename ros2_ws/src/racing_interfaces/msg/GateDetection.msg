@@ -18,9 +18,11 @@ geometry_msgs/Pose pose
 
 # Shape-conditioned dimensions in metres. RECTANGLE requires positive outer
 # and nominal opening width/height and zero radii. CIRCLE requires positive
-# measured ring and nominal opening radii and zero rectangle dimensions.
-# Nominal opening dimensions come from the approved course configuration; they
-# are not inferred from frame thickness.
+# measured ring-centreline and nominal opening radii and zero rectangle
+# dimensions. The fitted ring-centreline radius is an independent aperture
+# measurement, not an outer-frame radius; no ordering between the two circle
+# radii is implied. Nominal opening dimensions come from the approved course
+# configuration; they are not inferred from frame thickness.
 float32 measured_outer_width_m
 float32 measured_outer_height_m
 float32 measured_ring_radius_m
