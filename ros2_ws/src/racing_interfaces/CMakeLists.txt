@@ -11,6 +11,7 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/GateDetection.msg"
   "msg/GateDetectionArray.msg"
   "msg/PlannerShadowSelection.msg"
+  "msg/RollingMincoShadowResult.msg"
   DEPENDENCIES geometry_msgs sensor_msgs std_msgs
 )
 
@@ -19,6 +20,11 @@ if(BUILD_TESTING)
   ament_add_pytest_test(
     test_planner_shadow_selection_contract
     test/test_planner_shadow_selection_contract.py
+    TIMEOUT 30
+  )
+  ament_add_pytest_test(
+    test_rolling_minco_shadow_result_contract
+    test/test_rolling_minco_shadow_result_contract.py
     TIMEOUT 30
   )
 endif()
