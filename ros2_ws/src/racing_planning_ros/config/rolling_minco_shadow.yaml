@@ -1,0 +1,81 @@
+# Shadow-only rolling MINCO configuration.
+#
+# This file is intentionally NOT runnable as shipped. Replace every INVALID
+# identity and every .nan calibration value with the reviewed, device-specific
+# IMU <- camera_depth_optical_frame calibration before starting the node.
+# Do not replace missing calibration with an identity transform.
+rolling_minco_shadow:
+  ros__parameters:
+    openvins.calibration_id: "INVALID_SET_FULL_IMU_FROM_DEPTH_OPTICAL"
+    openvins.camera_to_imu_offset_s: .nan
+    openvins.maximum_bracket_gap_s: .nan
+    openvins.transform_translation_uncertainty_m: .nan
+    openvins.transform_rotation_uncertainty_rad: .nan
+    openvins.maximum_buffered_odometry_samples: 128
+    openvins.imu_from_camera_depth_optical.translation.x: .nan
+    openvins.imu_from_camera_depth_optical.translation.y: .nan
+    openvins.imu_from_camera_depth_optical.translation.z: .nan
+    openvins.imu_from_camera_depth_optical.rotation.x: .nan
+    openvins.imu_from_camera_depth_optical.rotation.y: .nan
+    openvins.imu_from_camera_depth_optical.rotation.z: .nan
+    openvins.imu_from_camera_depth_optical.rotation.w: .nan
+
+    adapter.world_frame_id: "global"
+    # rectangle | circle; both detector passes must have completed.
+    adapter.required_evaluated_shape_mask: 3
+    adapter.maximum_detections_per_batch: 32
+    adapter.maximum_image_width_px: 1920
+    adapter.maximum_image_height_px: 1080
+    adapter.minimum_valid_depth_fraction: 0.25
+    adapter.quaternion_norm_tolerance: 1.0e-6
+    adapter.rectangle.center_uncertainty_m: 0.08
+    adapter.rectangle.normal_uncertainty_rad: 0.04
+    adapter.circle.center_uncertainty_m: 0.06
+    adapter.circle.normal_uncertainty_rad: 0.03
+
+    # Allocate these nonzero identities for this concrete tracker/process boot.
+    # Reusing an old source/epoch pair can relabel stale bag or detector data.
+    provenance.tracker_source_instance: 0
+    provenance.world_frame_epoch: 0
+    provenance.monotonic_clock_epoch: 0
+
+    tracker.association_distance_m: 0.75
+    tracker.confirmations_required: 3
+    tracker.max_age_s: 2.0
+    tracker.maximum_stable_center_deviation_m: 0.25
+    tracker.maximum_stable_normal_angle_rad: 0.20
+    tracker.maximum_identity_center_deviation_m: 0.75
+    tracker.maximum_identity_normal_angle_rad: 0.35
+    tracker.maximum_observations_per_batch: 64
+    tracker.maximum_live_tracks: 32
+
+    # First hardware iteration: exactly one three-gate leg. Gate positions,
+    # heights, and shapes are learned from admitted detector events.
+    course.leg_gate_counts: [3]
+    course.sweep_lateral_sign: 0
+    course.minimum_track_quality: 0.5
+    course.maximum_track_age_s: 1.0
+    course.maximum_row_lateral_residual_m: 0.30
+    course.minimum_gate_spacing_m: 0.75
+    course.maximum_gate_spacing_m: 4.0
+    course.maximum_initial_lateral_offset_m: 0.75
+    course.minimum_inter_leg_lateral_offset_m: 1.0
+    course.maximum_inter_leg_lateral_offset_m: 1.75
+    course.maximum_transition_distance_m: 5.0
+    course.maximum_first_gate_backward_m: 0.25
+    course.maximum_leg_lateral_slope: 0.365
+    course.target_rebind_radius_m: 0.35
+    course.completed_exclusion_radius_m: 0.60
+    course.maximum_candidate_tracks: 24
+    course.maximum_hypotheses: 4096
+    course.maximum_track_aliases_per_slot: 4
+    course.maximum_retired_tracker_source_instances: 8
+    course.start_position_error_radius_m: 0.10
+
+    # Diagnostic request timing only. These are not dynamics, clearance,
+    # braking, tracking, or execution limits.
+    minco.nominal_speed_m_s: 1.0
+    minco.minimum_piece_duration_s: 0.25
+    minco.maximum_piece_duration_s: 3.0
+    minco.maximum_total_duration_s: 10.0
+    minco.post_terminal_stop_distance_m: 0.50

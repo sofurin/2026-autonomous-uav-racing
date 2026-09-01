@@ -12,6 +12,8 @@ find_package(geometry_msgs REQUIRED)
 find_package(nav_msgs REQUIRED)
 find_package(racing_interfaces REQUIRED)
 find_package(racing_planning REQUIRED)
+find_package(rcl_interfaces REQUIRED)
+find_package(rclcpp REQUIRED)
 find_package(std_msgs REQUIRED)
 
 add_library(gate_observation_adapter src/gate_observation_adapter.cpp)
@@ -190,6 +192,32 @@ ament_target_dependencies(
   std_msgs
 )
 
+add_executable(
+  rolling_minco_shadow_node
+  src/rolling_minco_shadow_node.cpp
+)
+target_compile_features(rolling_minco_shadow_node PUBLIC cxx_std_17)
+target_link_libraries(
+  rolling_minco_shadow_node
+  gate_observation_adapter
+  gate_track_event_snapshot
+  openvins_event_state_parser
+  planner_shadow_selection_adapter
+  rolling_minco_shadow_event_builder
+  rolling_minco_shadow_result_adapter
+)
+ament_target_dependencies(
+  rolling_minco_shadow_node
+  builtin_interfaces
+  geometry_msgs
+  nav_msgs
+  racing_interfaces
+  racing_planning
+  rcl_interfaces
+  rclcpp
+  std_msgs
+)
+
 install(DIRECTORY include/ DESTINATION include)
 install(
   TARGETS
@@ -204,6 +232,15 @@ install(
   LIBRARY DESTINATION lib
   RUNTIME DESTINATION bin
 )
+install(
+  TARGETS rolling_minco_shadow_node
+  RUNTIME DESTINATION lib/${PROJECT_NAME}
+)
+install(
+  DIRECTORY config launch
+  DESTINATION share/${PROJECT_NAME}
+  PATTERN "__pycache__" EXCLUDE
+)
 
 ament_export_targets(export_${PROJECT_NAME} HAS_LIBRARY_TARGET)
 ament_export_include_directories(include)
@@ -214,11 +251,19 @@ ament_export_dependencies(
   builtin_interfaces
   racing_interfaces
   racing_planning
+  rcl_interfaces
+  rclcpp
   std_msgs
 )
 
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
+  find_package(ament_cmake_pytest REQUIRED)
+
+  ament_add_pytest_test(
+    test_rolling_minco_shadow_node_contract
+    test/test_rolling_minco_shadow_node_contract.py
+  )
   ament_add_gtest(
     test_gate_observation_adapter
     test/test_gate_observation_adapter.cpp

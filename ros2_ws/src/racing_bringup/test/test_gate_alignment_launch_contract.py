@@ -715,6 +715,91 @@ class GateAlignmentLaunchContractTest(unittest.TestCase):
 
         self.assertIn('"/planning/shadow/selection"', source)
 
+    def test_gate_alignment_opt_in_starts_rolling_minco_shadow_and_records_it(
+        self,
+    ) -> None:
+        source = (LAUNCH_DIR / "gate_alignment.launch.py").read_text(
+            encoding="utf-8"
+        )
+        package = (LAUNCH_DIR.parent / "package.xml").read_text(
+            encoding="utf-8"
+        )
+
+        self.assertRegex(
+            source,
+            r'DeclareLaunchArgument\(\s*"start_rolling_minco_shadow",\s*'
+            r'default_value="false"',
+        )
+        self.assertIn('"rolling_minco_shadow_config_path"', source)
+        self.assertIn('"rolling_minco_shadow.launch.py"', source)
+        self.assertIn(
+            'condition=IfCondition(start_rolling_minco_shadow)', source
+        )
+        self.assertIn(
+            '"config_path": rolling_minco_shadow_config_path', source
+        )
+        self.assertIn('"/planning/shadow/selection"', source)
+        self.assertIn('"/planning/shadow/rolling_minco_result"', source)
+        self.assertIn('"/parameter_events"', source)
+        self.assertIn(
+            '<exec_depend>racing_planning_ros</exec_depend>', package
+        )
+
+    def test_shadow_probe_is_observation_only_and_records_all_planner_evidence(
+        self,
+    ) -> None:
+        source = (
+            LAUNCH_DIR / "rolling_minco_shadow_probe.launch.py"
+        ).read_text(encoding="utf-8")
+
+        self.assertIn('"hardware.launch.py"', source)
+        for argument in (
+            '"start_xrce_agent": "true"',
+            '"start_vio_inputs": "true"',
+            '"start_camera": "true"',
+            '"start_imu_bridge": "true"',
+            '"start_openvins": "true"',
+            '"start_visual_odometry_bridge": "false"',
+            '"start_offboard_controller": "false"',
+            '"allow_mission_start": "false"',
+            '"allow_arming_command": "false"',
+            '"auto_start": "false"',
+            '"enable_gate_crossing": "false"',
+            '"enable_continuous_gate_trajectory": "false"',
+        ):
+            self.assertIn(argument, source)
+
+        self.assertIn('package="racing_perception_cpp"', source)
+        self.assertIn('executable="square_gate_detector"', source)
+        self.assertIn('package="racing_planning_ros"', source)
+        self.assertIn('executable="rolling_minco_shadow_node"', source)
+        self.assertIn('parameters=[rolling_minco_shadow_config_path]', source)
+        self.assertIn('target_action=shadow', source)
+        self.assertIn("refusing ", source)
+        self.assertIn('"a hardware probe without planner evidence"', source)
+        self.assertIn('executable="mission_bag_recorder"', source)
+        self.assertIn('"stop_on_mission_state": False', source)
+        self.assertIn('"maximum_duration_s": ParameterValue(', source)
+        self.assertIn(
+            'DeclareLaunchArgument("probe_duration_s", default_value="120.0")',
+            source,
+        )
+        for topic in (
+            '"/ov_msckf/odomimu"',
+            '"/perception/gates/detections"',
+            '"/planning/shadow/selection"',
+            '"/planning/shadow/rolling_minco_result"',
+            '"/parameter_events"',
+            '"/rosout"',
+        ):
+            self.assertIn(topic, source)
+
+        self.assertNotIn('package="racing_px4_control"', source)
+        self.assertNotIn('"start_offboard_controller": "true"', source)
+        self.assertNotIn('"allow_mission_start": "true"', source)
+        self.assertNotIn('"allow_arming_command": "true"', source)
+        self.assertNotIn('"/fmu/in/', source)
+
     def test_gate_alignment_stops_bag_after_terminal_mission_state(self) -> None:
         source = (LAUNCH_DIR / "gate_alignment.launch.py").read_text(encoding="utf-8")
 

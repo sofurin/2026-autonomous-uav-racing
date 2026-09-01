@@ -43,6 +43,26 @@ class BagStopPolicyTest(unittest.TestCase):
 
         self.assertTrue(policy.should_stop(now_s=15.0))
 
+    def test_bounded_probe_stops_without_a_mission_state(self) -> None:
+        policy = BagStopPolicy(
+            stop_delay_s=5.0, maximum_duration_s=120.0
+        )
+        policy.start(now_s=10.0)
+
+        self.assertFalse(policy.should_stop(now_s=129.99))
+        self.assertTrue(policy.should_stop(now_s=130.0))
+        self.assertEqual(policy.stop_reason, "maximum_duration")
+
+    def test_earlier_terminal_deadline_wins_over_bounded_duration(self) -> None:
+        policy = BagStopPolicy(
+            stop_delay_s=2.0, maximum_duration_s=120.0
+        )
+        policy.start(now_s=0.0)
+        policy.observe_state("complete", now_s=10.0)
+
+        self.assertTrue(policy.should_stop(now_s=12.0))
+        self.assertEqual(policy.stop_reason, "terminal_state")
+
     def test_recorder_declares_topics_as_a_string_array(self) -> None:
         source = (
             Path(__file__).resolve().parents[1]

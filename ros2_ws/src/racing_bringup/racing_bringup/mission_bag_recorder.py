@@ -1,5 +1,6 @@
 import subprocess
 import time
+import math
 from pathlib import Path
 from typing import Optional
 
@@ -26,15 +27,33 @@ class MissionBagRecorder(Node):
             self.declare_parameter("topics", Parameter.Type.STRING_ARRAY).value
         )
         stop_delay_s = self.declare_parameter("stop_delay_s", 5.0).value
+        stop_on_mission_state = bool(
+            self.declare_parameter("stop_on_mission_state", True).value
+        )
+        maximum_duration_s = float(
+            self.declare_parameter("maximum_duration_s", 0.0).value
+        )
         if not output_path_value or not topics:
             raise RuntimeError(
                 "output_path and at least one topic are required"
+            )
+        if not math.isfinite(maximum_duration_s) or maximum_duration_s < 0.0:
+            raise RuntimeError("maximum_duration_s must be finite and nonnegative")
+        if not stop_on_mission_state and maximum_duration_s <= 0.0:
+            raise RuntimeError(
+                "a recorder without mission-state stopping requires a "
+                "positive maximum_duration_s"
             )
 
         self._output_path = Path(output_path_value)
         self._output_path.parent.mkdir(parents=True, exist_ok=True)
         self._recorded_topics = topics
-        self._policy = BagStopPolicy(float(stop_delay_s))
+        self._policy = BagStopPolicy(
+            float(stop_delay_s),
+            maximum_duration_s=(
+                maximum_duration_s if maximum_duration_s > 0.0 else None
+            ),
+        )
         self._terminal_state: Optional[str] = None
         self._finished = False
         self._finalized = False
@@ -51,9 +70,11 @@ class MissionBagRecorder(Node):
             start_new_session=True,
         )
         with recording_process_initialization_guard(self._process):
-            self.create_subscription(
-                String, "/offboard_mission/state", self._on_state, 10
-            )
+            self._policy.start(time.monotonic())
+            if stop_on_mission_state:
+                self.create_subscription(
+                    String, "/offboard_mission/state", self._on_state, 10
+                )
             self.create_timer(0.1, self._tick)
             # Start rosbag and create the terminal-state subscription before
             # the bounded Git probe.  A slow filesystem must not create a
@@ -87,9 +108,14 @@ class MissionBagRecorder(Node):
                 )
             self._finished = True
         elif self._policy.should_stop(time.monotonic()):
-            self.get_logger().info(
-                f"Stopping rosbag after terminal state {self._terminal_state}"
-            )
+            if self._policy.stop_reason == "maximum_duration":
+                self._terminal_state = "bounded_duration"
+                self.get_logger().info("Stopping rosbag at its bounded duration")
+            else:
+                self.get_logger().info(
+                    "Stopping rosbag after terminal state "
+                    f"{self._terminal_state}"
+                )
             self.close()
 
     def close(self) -> None:

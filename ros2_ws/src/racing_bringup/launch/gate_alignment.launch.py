@@ -15,6 +15,7 @@ from launch.actions import (
     TimerAction,
 )
 from launch.event_handlers import OnProcessExit
+from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import EnvironmentVariable, LaunchConfiguration
 from launch_ros.actions import Node
@@ -83,6 +84,8 @@ def _start_bag(context):
         "/camera/realsense2_camera/infra1/image_rect_raw/compressed",
         "/camera/realsense2_camera/infra2/image_rect_raw/compressed",
         "/planning/shadow/selection",
+        "/planning/shadow/rolling_minco_result",
+        "/parameter_events",
         "/tf",
         "/tf_static",
         "/rosout",
@@ -176,6 +179,9 @@ def _start_perception(context, config_path):
 def generate_launch_description():
     bringup_share = Path(get_package_share_directory("racing_bringup"))
     perception_share = Path(get_package_share_directory("racing_perception"))
+    planning_ros_share = Path(
+        get_package_share_directory("racing_planning_ros")
+    )
     openvins_share = Path(get_package_share_directory("ov_msckf"))
     openvins_config_path = LaunchConfiguration("openvins_config_path")
     start_rviz = LaunchConfiguration("start_rviz")
@@ -234,6 +240,12 @@ def generate_launch_description():
     landing_forward_offset_m = LaunchConfiguration("landing_forward_offset_m")
     landing_right_offset_m = LaunchConfiguration("landing_right_offset_m")
     xrce_agent_port = LaunchConfiguration("xrce_agent_port")
+    start_rolling_minco_shadow = LaunchConfiguration(
+        "start_rolling_minco_shadow"
+    )
+    rolling_minco_shadow_config_path = LaunchConfiguration(
+        "rolling_minco_shadow_config_path"
+    )
     perception_start = OpaqueFunction(
         function=_start_perception,
         args=[str(perception_share / "config" / "square_gate.yaml")],
@@ -332,6 +344,19 @@ def generate_launch_description():
             DeclareLaunchArgument("record_bag", default_value="true"),
             DeclareLaunchArgument("bag_stop_delay_s", default_value="5.0"),
             DeclareLaunchArgument(
+                "start_rolling_minco_shadow", default_value="false"
+            ),
+            DeclareLaunchArgument(
+                "rolling_minco_shadow_config_path",
+                default_value=EnvironmentVariable(
+                    "ROLLING_MINCO_SHADOW_CONFIG_PATH",
+                    default_value=str(
+                        planning_ros_share
+                        / "config" / "rolling_minco_shadow.yaml"
+                    ),
+                ),
+            ),
+            DeclareLaunchArgument(
                 "bag_output_dir",
                 default_value="/root/docker_ws/flight_data/rosbags",
             ),
@@ -426,6 +451,20 @@ def generate_launch_description():
                     # 0.06-0.069 m motor-on prediction transients.  Keep the
                     # three-sample debounce and all other VIO safety gates.
                     "max_position_prediction_error_m": "0.08",
+                }.items(),
+            ),
+            # This is observation-only: it publishes typed shadow evidence and
+            # never receives controller or PX4 command authority.
+            IncludeLaunchDescription(
+                PythonLaunchDescriptionSource(
+                    str(
+                        planning_ros_share
+                        / "launch" / "rolling_minco_shadow.launch.py"
+                    )
+                ),
+                condition=IfCondition(start_rolling_minco_shadow),
+                launch_arguments={
+                    "config_path": rolling_minco_shadow_config_path,
                 }.items(),
             ),
             TimerAction(period=3.0, actions=[perception_start]),

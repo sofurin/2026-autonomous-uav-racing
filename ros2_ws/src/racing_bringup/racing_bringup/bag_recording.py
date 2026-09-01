@@ -1,5 +1,6 @@
 import hashlib
 import json
+import math
 import os
 import signal
 import subprocess
@@ -14,6 +15,21 @@ from typing import Optional, Sequence
 class BagStopPolicy:
     stop_delay_s: float
     deadline_s: Optional[float] = None
+    maximum_duration_s: Optional[float] = None
+    started_s: Optional[float] = None
+    stop_reason: Optional[str] = None
+
+    def start(self, now_s: float) -> None:
+        if not math.isfinite(now_s):
+            raise ValueError("recording start time must be finite")
+        if self.started_s is not None:
+            raise RuntimeError("recording stop policy was already started")
+        if self.maximum_duration_s is not None and (
+            not math.isfinite(self.maximum_duration_s)
+            or self.maximum_duration_s <= 0.0
+        ):
+            raise ValueError("maximum recording duration must be positive")
+        self.started_s = now_s
 
     def observe_state(self, state: str, now_s: float) -> None:
         terminal_state = state.partition(":")[0].strip().lower()
@@ -22,7 +38,27 @@ class BagStopPolicy:
             self.deadline_s = now_s + max(0.0, self.stop_delay_s)
 
     def should_stop(self, now_s: float) -> bool:
-        return self.deadline_s is not None and now_s >= self.deadline_s
+        terminal_due = self.deadline_s is not None and now_s >= self.deadline_s
+        duration_due = (
+            self.maximum_duration_s is not None
+            and self.started_s is not None
+            and now_s >= self.started_s + self.maximum_duration_s
+        )
+        if not terminal_due and not duration_due:
+            return False
+        duration_deadline = (
+            self.started_s + self.maximum_duration_s
+            if self.started_s is not None
+            and self.maximum_duration_s is not None
+            else None
+        )
+        if duration_due and (
+            self.deadline_s is None or duration_deadline <= self.deadline_s
+        ):
+            self.stop_reason = "maximum_duration"
+        else:
+            self.stop_reason = "terminal_state"
+        return True
 
 
 @dataclass(frozen=True)
