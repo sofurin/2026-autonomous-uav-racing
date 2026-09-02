@@ -118,6 +118,7 @@ public:
       "vio_prediction_error_timeout_s", 0.5);
     config.gate_guidance_timeout_s = declare_parameter("gate_guidance_timeout_s", 0.5);
     config.enable_per_gate_heading = declare_parameter("enable_per_gate_heading", false);
+    config.hold_takeoff_yaw = declare_parameter("hold_takeoff_yaw", false);
     config.enable_gate_normal_path = declare_parameter("enable_gate_normal_path", true);
     config.gate_normal_timeout_s = declare_parameter("gate_normal_timeout_s", 0.5);
     config.max_gate_heading_step_rad = declare_parameter(

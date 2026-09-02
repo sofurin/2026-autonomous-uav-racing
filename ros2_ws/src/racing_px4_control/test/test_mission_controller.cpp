@@ -3083,6 +3083,184 @@ TEST(MissionController, GateAlignmentTurnsTowardVisibleCenterWhenNormalDisagrees
   EXPECT_LT(following.target_yaw, 0.0);
 }
 
+TEST(MissionController, HoldTakeoffYawPreservesLateralAndVerticalAlignment)
+{
+  EXPECT_FALSE(MissionConfig{}.hold_takeoff_yaw);
+  for (const bool hold_yaw : {false, true}) {
+    SCOPED_TRACE(hold_yaw);
+    MissionConfig config{};
+    config.allow_mission_start = true;
+    config.allow_arming_command = true;
+    config.warmup_duration_s = 0.0;
+    config.preflight_stable_s = 0.0;
+    config.enable_gate_alignment = true;
+    config.enable_gate_crossing = true;
+    config.gate_search_hold_mode = true;
+    config.enable_per_gate_heading = true;
+    config.max_gate_heading_step_rad = 1.0;
+    config.hold_takeoff_yaw = hold_yaw;
+    MissionController mission{config};
+    auto telemetry = valid_telemetry();
+    const double takeoff_yaw = 0.4;
+    telemetry.heading = takeoff_yaw;
+    advance_gate_search_to_takeoff(mission, telemetry);
+    telemetry.z = -1.0;
+    telemetry.gate_guidance_valid = true;
+    telemetry.gate_guidance_age_s = 0.0;
+    telemetry.gate_forward_distance_m = 2.0;
+    telemetry.gate_horizontal_error_m = 1.0;
+    telemetry.gate_vertical_error_m = -0.25;
+    mission.update(0.4, telemetry);
+    ASSERT_EQ(mission.state(), MissionState::GateAlign);
+
+    MissionOutput output{};
+    for (int step = 1; step <= 20; ++step) {
+      output = mission.update(0.4 + 0.1 * step, telemetry);
+      ASSERT_EQ(mission.state(), MissionState::GateAlign);
+      EXPECT_TRUE(output.publish_setpoint);
+      if (hold_yaw) {
+        EXPECT_NEAR(output.target_yaw, takeoff_yaw, 1e-6);
+      }
+      const double right_correction =
+        -std::sin(takeoff_yaw) * (output.target_x - telemetry.x) +
+        std::cos(takeoff_yaw) * (output.target_y - telemetry.y);
+      EXPECT_GT(right_correction, 0.01);
+      EXPECT_LT(output.target_z, telemetry.z - 0.01);
+    }
+    if (!hold_yaw) {
+      EXPECT_GT(output.target_yaw, takeoff_yaw + 0.1)
+        << "Default-off must retain the existing gate-bearing yaw correction";
+    }
+  }
+}
+
+TEST(MissionController, HoldTakeoffYawOverridesBothSearchSweepModes)
+{
+  for (const bool full_rotation : {false, true}) {
+    SCOPED_TRACE(full_rotation);
+    MissionConfig config{};
+    config.allow_mission_start = true;
+    config.allow_arming_command = true;
+    config.warmup_duration_s = 0.0;
+    config.preflight_stable_s = 0.0;
+    config.enable_gate_alignment = true;
+    config.enable_gate_crossing = true;
+    config.gate_search_hold_mode = true;
+    config.hold_takeoff_yaw = true;
+    config.gate_search_timeout_s = 20.0;
+    config.gate_search_vertical_rate_m_s = 0.15;
+    config.gate_search_full_rotation = full_rotation;
+    config.gate_search_yaw_amplitude_rad = 1.0;
+    config.gate_search_yaw_rate_rad_s = 0.5;
+    MissionController mission{config};
+    auto telemetry = valid_telemetry();
+    const double takeoff_yaw = 0.4;
+    telemetry.heading = takeoff_yaw;
+    advance_gate_search_to_takeoff(mission, telemetry);
+    telemetry.z = -1.0;
+    // Heading drift after capture must not redefine the yaw hold reference.
+    telemetry.heading = -0.2;
+    for (const double now_s : {0.4, 1.4, 3.4, 6.4}) {
+      const auto searching = mission.update(now_s, telemetry);
+      ASSERT_EQ(mission.state(), MissionState::GateSearchHold);
+      EXPECT_TRUE(searching.publish_setpoint);
+      EXPECT_NEAR(searching.target_yaw, takeoff_yaw, 1e-6);
+      if (now_s > 0.4) {
+        EXPECT_LT(searching.target_z, -1.0);
+      }
+    }
+  }
+}
+
+TEST(MissionController, HoldTakeoffYawPreservesObliqueGateNormalPathAndPostGateSearch)
+{
+  MissionConfig config{};
+  config.allow_mission_start = true;
+  config.allow_arming_command = true;
+  config.warmup_duration_s = 0.0;
+  config.preflight_stable_s = 0.0;
+  config.enable_gate_alignment = true;
+  config.enable_gate_crossing = true;
+  config.gate_search_hold_mode = true;
+  config.enable_per_gate_heading = true;
+  config.enable_gate_normal_path = true;
+  config.hold_takeoff_yaw = true;
+  config.alignment_hold_s = 0.0;
+  config.gate_count = 2;
+  config.gate_approach_standoff_m = 0.3;
+  config.gate_cross_clearance_m = 0.5;
+  config.post_gate_forward_continue_m = 0.3;
+  config.post_gate_forward_acquire_s = 0.5;
+  config.inter_gate_settle_s = 0.0;
+  config.gate_search_timeout_s = 20.0;
+  config.gate_search_full_rotation = true;
+  config.gate_search_yaw_rate_rad_s = 0.5;
+  MissionController mission{config};
+  auto telemetry = valid_telemetry();
+  const double takeoff_yaw = 0.4;
+  const double normal_forward = std::sqrt(3.0) / 2.0;
+  const double normal_right = 0.5;
+  const double c = std::cos(takeoff_yaw), s = std::sin(takeoff_yaw);
+  const double normal_x = c * normal_forward - s * normal_right;
+  const double normal_y = s * normal_forward + c * normal_right;
+  telemetry.heading = takeoff_yaw;
+  advance_gate_search_to_takeoff(mission, telemetry);
+  telemetry.z = -1.0;
+  telemetry.gate_guidance_valid = true;
+  telemetry.gate_guidance_age_s = 0.0;
+  telemetry.gate_forward_distance_m = 2.0;
+  telemetry.gate_centered = true;
+  telemetry.gate_normal_valid = true;
+  telemetry.gate_normal_age_s = 0.0;
+  telemetry.gate_normal_forward = normal_forward;
+  telemetry.gate_normal_right = normal_right;
+  const auto alignment = mission.update(0.4, telemetry);
+  ASSERT_EQ(mission.state(), MissionState::GateAlign);
+  EXPECT_NEAR(alignment.target_yaw, takeoff_yaw, 1e-6);
+  mission.update(0.5, telemetry);
+  const auto approach = mission.update(0.6, telemetry);
+  ASSERT_EQ(mission.state(), MissionState::GateApproach);
+  EXPECT_NEAR(approach.target_x, 2.0 * c - 0.3 * normal_x, 1e-6);
+  EXPECT_NEAR(approach.target_y, 2.0 * s - 0.3 * normal_y, 1e-6);
+  EXPECT_NEAR(approach.target_z, -1.0, 1e-6);
+  EXPECT_NEAR(approach.target_yaw, takeoff_yaw, 1e-6);
+
+  telemetry.x = approach.target_x;
+  telemetry.y = approach.target_y;
+  // Same physical center and normal, now seen from the pre-gate waypoint.
+  // Its 0.15 m lateral offset remains inside the existing crossing envelope.
+  telemetry.gate_forward_distance_m = 0.3 * normal_forward;
+  telemetry.gate_horizontal_error_m = 0.3 * normal_right;
+  mission.update(0.7, telemetry);
+  ASSERT_EQ(mission.state(), MissionState::GateAlign);
+  mission.update(0.8, telemetry);
+  const auto crossing = mission.update(0.9, telemetry);
+  ASSERT_EQ(mission.state(), MissionState::GateCross);
+  EXPECT_NEAR(crossing.target_x, 2.0 * c + 0.5 * normal_x, 1e-6);
+  EXPECT_NEAR(crossing.target_y, 2.0 * s + 0.5 * normal_y, 1e-6);
+  EXPECT_NEAR(crossing.target_z, -1.0, 1e-6);
+  EXPECT_NEAR(crossing.target_yaw, takeoff_yaw, 1e-6);
+
+  telemetry.x = crossing.target_x;
+  telemetry.y = crossing.target_y;
+  telemetry.gate_guidance_valid = false;
+  telemetry.gate_guidance_age_s = 1.0;
+  const auto acquiring = mission.update(1.0, telemetry);
+  ASSERT_EQ(mission.state(), MissionState::PostGateAcquire);
+  EXPECT_NEAR(acquiring.target_x, crossing.target_x + 0.3 * normal_x, 1e-6);
+  EXPECT_NEAR(acquiring.target_y, crossing.target_y + 0.3 * normal_y, 1e-6);
+  EXPECT_NEAR(acquiring.target_yaw, takeoff_yaw, 1e-6);
+  telemetry.heading = takeoff_yaw + 0.2;
+  const auto observing = mission.update(1.2, telemetry);
+  EXPECT_EQ(mission.state(), MissionState::PostGateAcquire);
+  EXPECT_NEAR(observing.target_yaw, takeoff_yaw, 1e-6);
+  for (const double now_s : {1.6, 2.6, 6.0}) {
+    const auto searching = mission.update(now_s, telemetry);
+    ASSERT_EQ(mission.state(), MissionState::GateSearchHold);
+    EXPECT_NEAR(searching.target_yaw, takeoff_yaw, 1e-6);
+  }
+}
+
 TEST(MissionController, GateAlignmentYawTargetDoesNotJumpAtVisualAcquisition)
 {
   MissionConfig config{};

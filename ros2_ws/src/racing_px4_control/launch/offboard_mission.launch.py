@@ -71,6 +71,7 @@ def generate_launch_description():
                 "post_gate_forward_continue_m", default_value="0.0"
             ),
             DeclareLaunchArgument("enable_per_gate_heading", default_value="false"),
+            DeclareLaunchArgument("hold_takeoff_yaw", default_value="false"),
             DeclareLaunchArgument(
                 "max_gate_heading_step_rad", default_value="0.35"
             ),
@@ -220,6 +221,7 @@ def generate_launch_description():
                         "enable_per_gate_heading": LaunchConfiguration(
                             "enable_per_gate_heading"
                         ),
+                        "hold_takeoff_yaw": LaunchConfiguration("hold_takeoff_yaw"),
                         "max_gate_heading_step_rad": LaunchConfiguration(
                             "max_gate_heading_step_rad"
                         ),

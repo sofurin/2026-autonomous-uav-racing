@@ -160,6 +160,8 @@ struct MissionConfig
   double completed_gate_exclusion_radius_m{0.0};
   double active_gate_lock_radius_m{0.8};
   bool enable_per_gate_heading{false};
+  // Keep the camera heading fixed without disabling gate-normal geometry.
+  bool hold_takeoff_yaw{false};
   bool enable_gate_normal_path{true};
   double gate_normal_timeout_s{0.5};
   double max_gate_heading_step_rad{0.35};

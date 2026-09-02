@@ -1655,6 +1655,9 @@ void MissionController::update_active_gate_heading(
   const Telemetry & telemetry, const double maximum_yaw_delta_rad)
 {
   active_gate_normal_valid_ = false;
+  if (config_.hold_takeoff_yaw) {
+    active_gate_heading_ = home_heading_;
+  }
   if (!config_.enable_per_gate_heading) {
     active_gate_heading_ = home_heading_;
     active_gate_direction_x_ = std::cos(active_gate_heading_);
@@ -1679,8 +1682,10 @@ void MissionController::update_active_gate_heading(
   // direction below; it no longer overrides the centring command.
   const double desired_heading = wrapped_angle(
     telemetry.heading + std::clamp(bearing_error, -maximum_step, maximum_step));
-  active_gate_heading_ = moved_angle_towards(
-    active_gate_heading_, desired_heading, std::max(0.0, maximum_yaw_delta_rad));
+  if (!config_.hold_takeoff_yaw) {
+    active_gate_heading_ = moved_angle_towards(
+      active_gate_heading_, desired_heading, std::max(0.0, maximum_yaw_delta_rad));
+  }
   if (config_.enable_gate_normal_path && gate_normal_is_fresh(telemetry)) {
     const double down = std::clamp(telemetry.gate_normal_down, -1.0, 1.0);
     const double horizontal = std::sqrt(std::max(0.0, 1.0 - down * down));
@@ -1845,6 +1850,11 @@ void MissionController::update_search_heading(
       search_vertical_direction_ = 1.0;
     }
     gate_search_hold_z_ = home_z_ - altitude;
+  }
+  // Keep vertical recovery above active when camera yaw is locked.
+  if (config_.hold_takeoff_yaw) {
+    search_heading_ = home_heading_;
+    return;
   }
   search_progress_rad_ += rate * std::clamp(rate_scale, 0.0, 1.0) * yaw_dt_s;
   double progress_rad = search_progress_rad_;
@@ -2325,7 +2335,8 @@ MissionOutput MissionController::output_for_state() const
       output.target_x = gate_search_hold_x_;
       output.target_y = gate_search_hold_y_;
       output.target_z = gate_search_hold_z_;
-      output.target_yaw = search_heading_;
+      // Provisional acquisition can capture measured yaw between scan updates.
+      output.target_yaw = config_.hold_takeoff_yaw ? home_heading_ : search_heading_;
       break;
     case MissionState::GateAlign:
       output.publish_setpoint = true;

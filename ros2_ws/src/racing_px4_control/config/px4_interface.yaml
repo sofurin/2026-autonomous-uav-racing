@@ -58,6 +58,9 @@ offboard_mission:
     # Preserve the flight-proven straight single-gate behavior unless a course
     # profile explicitly opts into re-estimating the heading for every gate.
     enable_per_gate_heading: false
+    # Straight-flight trials may lock camera yaw while retaining normal-path
+    # geometry. This overrides visual yaw alignment and yaw search, not Z scan.
+    hold_takeoff_yaw: false
     max_gate_heading_step_rad: 0.35
     alignment_gain: 0.7
     # Detect and align from farther away, then stop about 1 m in front of the
