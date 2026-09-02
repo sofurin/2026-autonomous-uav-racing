@@ -129,6 +129,8 @@ struct Obstacle {
   // Control-facing confidence may combine independent geometry evidence.
   // NaN means "use quality", preserving the existing behaviour for partial
   // squares, rings, and manually constructed test obstacles.
+  // An explicit zero on a partial square retains structural evidence without
+  // claiming a usable opening center; it must not renew target association.
   double guidance_confidence = std::numeric_limits<double>::quiet_NaN();
   // SquareFrame only: measured in-plane width axis. CircularRing roll is
   // generated deterministically from the camera frame when serialized.

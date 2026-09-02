@@ -110,6 +110,18 @@ TEST(GateDetectionBatch, RejectsRectangleWithoutMeasuredOuterMargin) {
   EXPECT_FALSE(try_make_gate_detection(obstacle, test_config()).has_value());
 }
 
+TEST(GateDetectionBatch, UnusablePartialCenterCannotRefreshShadowGeometry) {
+  auto obstacle = rectangle_obstacle();
+  obstacle.partial = true;
+  obstacle.guidance_confidence = 0.0;
+  const auto batch = make_gate_detection_array(
+      test_header(), full_frame_metadata(), {obstacle}, test_config());
+  EXPECT_TRUE(batch.detections.empty());
+  EXPECT_NE(batch.status_flags &
+                racing_interfaces::msg::GateDetectionArray::STATUS_FLAG_REJECTED_CANDIDATE,
+            0U);
+}
+
 TEST(GateDetectionBatch, CircleUsesShapeSpecificRadiusAndFallbackConfidence) {
   auto obstacle = circle_obstacle();
   obstacle.guidance_confidence = std::numeric_limits<double>::quiet_NaN();

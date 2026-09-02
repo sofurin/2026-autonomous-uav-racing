@@ -141,6 +141,13 @@ detect_square_frame(const std::vector<Eigen::Vector3d> &points,
                         0.0,
                         true};
       obstacle.axis_x = partial->axis_x;
+      // If the visible extent already exceeds the opening model, the fitter
+      // did not complete a missing edge: its center is only a bounding-box
+      // midpoint (also produced by a lower crossbar plus support legs).
+      // Keep that structural hypothesis for diagnostics/foreground ordering,
+      // but do not use it as an aperture center, even for an existing lock.
+      if (partial->height > config.expected_opening_height_m)
+        obstacle.guidance_confidence = 0.0;
       return obstacle;
     }
   }

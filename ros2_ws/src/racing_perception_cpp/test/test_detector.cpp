@@ -240,6 +240,81 @@ TEST(ObsDetector, DefaultTargetLockRejectsPartialFrameFromAcquisition) {
   EXPECT_FALSE(lock.select_target({partial_gate}).has_value());
 }
 
+TEST(ObsDetector, UnresolvedForegroundFrameBlocksAcquisitionOfRearGate) {
+  ObsTargetLock lock;
+  Obstacle foreground;
+  foreground.center = Eigen::Vector3d(0.0, -0.10, 1.08);
+  foreground.width = 1.56;
+  foreground.height = 1.02;
+  foreground.quality = 0.88;
+  foreground.partial = true;
+  Obstacle rear;
+  rear.center = Eigen::Vector3d(-0.54, -0.23, 2.78);
+  rear.width = 1.6;
+  rear.height = 1.0;
+  rear.quality = 0.6;
+  EXPECT_FALSE(lock.select_target({foreground, rear}).has_value());
+
+  // An expired/provisional target must not bypass the same ordering check.
+  Obstacle stale = rear;
+  stale.center.x() = 2.0;
+  lock.observe(stale, false);
+  EXPECT_FALSE(lock.select_target({foreground, rear}).has_value());
+  lock.reset();
+  lock.observe(rear, false);
+  EXPECT_FALSE(lock.select_target({foreground, rear}).has_value())
+      << "A provisional rear match must not bypass foreground ordering";
+}
+
+TEST(ObsDetector, OffAxisPartialDoesNotBlockUnrelatedFullGate) {
+  ObsTargetLock lock;
+  Obstacle foreground;
+  foreground.center = Eigen::Vector3d(1.4, 0.0, 1.0);
+  foreground.width = 1.2;
+  foreground.height = 0.7;
+  foreground.quality = 0.9;
+  foreground.partial = true;
+  Obstacle rear;
+  rear.center = Eigen::Vector3d(0.0, 0.0, 2.5);
+  rear.quality = 0.6;
+  auto selected = lock.select_target({foreground, rear});
+  ASSERT_TRUE(selected.has_value());
+  EXPECT_EQ(selected->index, 1);
+
+  // Near-coincident estimates are not two successive gates.
+  foreground.center = Eigen::Vector3d(0.0, 0.0, 2.4);
+  selected = lock.select_target({foreground, rear});
+  ASSERT_TRUE(selected.has_value());
+  EXPECT_EQ(selected->index, 1);
+
+  // Low-quality clutter and invalid dimensions cannot veto a valid gate.
+  foreground.center.z() = 1.0;
+  foreground.quality = 0.05;
+  EXPECT_TRUE(lock.select_target({foreground, rear}).has_value());
+  foreground.quality = 0.9;
+  foreground.width = std::numeric_limits<double>::quiet_NaN();
+  EXPECT_TRUE(lock.select_target({foreground, rear}).has_value());
+}
+
+TEST(ObsDetector, ForegroundOrderingUsesTheMeasuredFramePlane) {
+  ObsTargetLock lock;
+  Obstacle front;
+  front.center = Eigen::Vector3d(0.7, 0.0, 1.5);
+  front.normal = Eigen::Vector3d(1.0, 0.0, -1.0).normalized();
+  front.axis_x = Eigen::Vector3d(1.0, 0.0, 1.0).normalized();
+  front.width = 1.6;
+  front.height = 1.0;
+  front.quality = 0.9;
+  front.partial = true;
+  Obstacle rear;
+  rear.center = Eigen::Vector3d(0.0, 0.0, 3.0);
+  rear.quality = 0.6;
+  // The ray intersects the plane at z=.8, but outside its width axis.
+  EXPECT_TRUE(lock.select_target({front, rear}).has_value());
+  front.center.x() = 0.4;
+  EXPECT_FALSE(lock.select_target({front, rear}).has_value());
+}
+
 TEST(ObsDetector, PartialFrameTargetLockRequiresExplicitOptIn) {
   ObsTargetLock lock{
       TargetLockConfig{0.35, 0.75, 0.35, 0.18, true}};

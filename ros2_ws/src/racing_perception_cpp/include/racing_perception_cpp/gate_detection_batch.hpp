@@ -173,6 +173,10 @@ try_make_gate_detection(const Obstacle &obstacle,
   if (!std::isfinite(geometry_confidence) || geometry_confidence < 0.0 ||
       geometry_confidence > 1.0)
     return std::nullopt;
+  // A structural partial with no usable opening center must not refresh a
+  // planning track. Keep it locally for foreground ordering, not as a pose.
+  if (obstacle.partial && geometry_confidence == 0.0)
+    return std::nullopt;
   const auto orientation = gate_frame_orientation(obstacle);
   if (!orientation)
     return std::nullopt;

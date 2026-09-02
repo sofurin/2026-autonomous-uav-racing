@@ -197,6 +197,11 @@ public:
     std::vector<Candidate> admissible;
 
     for (int i = 0; i < static_cast<int>(obstacles.size()); ++i) {
+      if (obstacles[i].partial &&
+          !(obstacle_guidance_confidence(obstacles[i]) > 0.0))
+        continue;
+      if (!locked_ && has_unresolved_foreground(obstacles[i], obstacles))
+        continue;
       // Partial geometry cannot acquire or provisionally replace a target,
       // but it may continue an already-confirmed identity when it passes the
       // same spatial and kind association gates as a full frame.
@@ -258,6 +263,43 @@ public:
   }
 
 private:
+  bool has_unresolved_foreground(
+      const Obstacle &target, const std::vector<Obstacle> &obstacles) const {
+    if (!target.center.allFinite() || target.center.z() <= 0.0)
+      return false;
+    // A rear full frame is not automatically the next gate. Check the ray
+    // against each unresolved frame's measured plane and local width/height.
+    // This is an acquisition veto, not a collision-free-path certificate.
+    return std::any_of(obstacles.begin(), obstacles.end(),
+                       [&](const Obstacle &front) {
+      if (!front.partial ||
+          !is_target_candidate_eligible(front, cfg_.min_initial_quality) ||
+          !std::isfinite(front.width) || front.width <= 0.0 ||
+          !std::isfinite(front.height) || front.height <= 0.0 ||
+          !front.normal.allFinite() || !front.axis_x.allFinite() ||
+          target.center.z() - front.center.z() <= cfg_.max_depth_jump_m)
+        return false;
+      const double normal_norm = front.normal.norm();
+      if (!std::isfinite(normal_norm) || normal_norm < 1e-9)
+        return false;
+      const Eigen::Vector3d normal = front.normal / normal_norm;
+      const Eigen::Vector3d width_axis =
+          front.axis_x - normal.dot(front.axis_x) * normal;
+      const double width_norm = width_axis.norm();
+      const double denominator = normal.dot(target.center);
+      if (!std::isfinite(width_norm) || width_norm < 1e-9 ||
+          !std::isfinite(denominator) || std::abs(denominator) < 1e-9)
+        return false;
+      const double scale = normal.dot(front.center) / denominator;
+      if (!std::isfinite(scale) || scale <= 0.0 || scale >= 1.0)
+        return false;
+      const Eigen::Vector3d local = scale * target.center - front.center;
+      const Eigen::Vector3d axis_x = width_axis / width_norm;
+      return std::abs(local.dot(axis_x)) <= 0.5 * front.width &&
+             std::abs(local.dot(normal.cross(axis_x))) <= 0.5 * front.height;
+    });
+  }
+
   std::optional<int>
   select_initial_candidate(const std::vector<Obstacle> &obstacles) const {
     const bool has_eligible_full_square =
@@ -274,12 +316,16 @@ private:
       const auto &obstacle = obstacles[i];
       if (!cfg_.allow_partial_targets && obstacle.partial)
         continue;
+      if (obstacle.partial && !(obstacle_guidance_confidence(obstacle) > 0.0))
+        continue;
       if (locked_kind_ && obstacle.kind != *locked_kind_)
         continue;
       if (has_eligible_full_square &&
           (obstacle.kind != ObstacleKind::SquareFrame || obstacle.partial))
         continue;
       if (!is_target_candidate_eligible(obstacle, cfg_.min_initial_quality))
+        continue;
+      if (has_unresolved_foreground(obstacle, obstacles))
         continue;
       const double forward = obstacle.center.z();
       if (!best_index || forward < best_forward ||
