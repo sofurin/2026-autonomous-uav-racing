@@ -23,7 +23,8 @@ estimate_square_frame(const std::vector<Eigen::Vector3d> &points,
                       double min_size = 0.20, double max_size = 5.00,
                       double min_frame_score = 0.32,
                       double max_plane_rms = 0.08, double max_radial_rms = 0.05,
-                      int min_edge_points_for_circle = 12) {
+                      int min_edge_points_for_circle = 12,
+                      bool allow_three_sided_structure = false) {
   // --- Validate inputs -------------------------------------------------
   if (min_size <= 0.0 || max_size <= min_size)
     throw std::invalid_argument("size limits must be positive and increasing");
@@ -216,12 +217,15 @@ estimate_square_frame(const std::vector<Eigen::Vector3d> &points,
   const double frame_score = static_cast<double>(edge_count) / N;
   if (frame_score < min_frame_score)
     return std::nullopt;
+  int supported_sides = 0;
   for (const auto &side : side_bins) {
     const int supported_bins = static_cast<int>(std::count_if(
         side.begin(), side.end(), [](int count) { return count >= 2; }));
-    if (supported_bins < 3)
-      return std::nullopt;
+    if (supported_bins >= 3)
+      ++supported_sides;
   }
+  if (supported_sides < (allow_three_sided_structure ? 3 : 4))
+    return std::nullopt;
 
   // --- Circular-ring exclusion (symmetric to the ring channel) ---------
   // A circular ring's depth points also satisfy the square-frame priors above
@@ -271,6 +275,9 @@ estimate_square_frame(const std::vector<Eigen::Vector3d> &points,
   SquareFrameEstimate estimate{center, frame_normal, width,
                                height, plane_rms,    frame_score};
   estimate.axis_x = best_axis_x;
+  // Opt-in partials provide shape evidence only. Their bounding-box midpoint
+  // is not a reconstructed aperture center and must not authorize guidance.
+  estimate.partial = supported_sides < 4;
   return estimate;
 }
 

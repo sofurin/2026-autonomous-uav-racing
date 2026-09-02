@@ -853,6 +853,136 @@ TEST(ObsDetector, SquareFrameRejectsCircularRing) {
   EXPECT_FALSE(estimate_square_frame(points).has_value());
 }
 
+std::vector<Eigen::Vector3d> thick_three_sided_course_frame(double width,
+                                                          double height) {
+  std::vector<Eigen::Vector3d> points;
+  const int columns = static_cast<int>(std::lround(width / 0.02));
+  const int rows = static_cast<int>(std::lround(height / 0.02));
+  for (int row = 0; row <= rows; ++row) {
+    const double y = -height / 2.0 + row * 0.02;
+    for (int col = 0; col <= columns; ++col) {
+      const double x = -width / 2.0 + col * 0.02;
+      if (std::abs(x) >= 0.6 - 1e-9 || y <= -0.35 + 1e-9)
+        points.emplace_back(x, y, 1.0);
+    }
+  }
+  return points;
+}
+
+DetectorConfig rectangular_course_prior() {
+  DetectorConfig config;
+  config.expected_opening_width_m = 1.2;
+  config.expected_opening_height_m = 0.7;
+  config.max_aspect_ratio_log_error = 0.25;
+  config.min_outer_opening_scale = 1.10;
+  config.min_frame_score = 0.18;
+  config.max_ring_radial_rms_m = 0.15;
+  return config;
+}
+
+TEST(ObsDetector, CoursePriorThreeSidedFramesCannotPublishTraversableRings) {
+  const auto config = rectangular_course_prior();
+  const double dimensions[][2] = {{1.4, 0.9}, {1.6, 1.0}, {1.6, 1.2}};
+  for (const auto &dimension : dimensions) {
+    SCOPED_TRACE(::testing::Message()
+                 << "outer=" << dimension[0] << "x" << dimension[1]);
+    const auto points = thick_three_sided_course_frame(dimension[0], dimension[1]);
+    EXPECT_FALSE(estimate_square_frame(
+        points, config.min_frame_size_m, config.max_frame_size_m,
+        config.min_frame_score, config.max_plane_rms_m).has_value());
+    const auto square = detect_square_frame(points, config);
+    ASSERT_TRUE(square.has_value());
+    EXPECT_TRUE(square->partial);
+    EXPECT_GE(square->quality, 0.32);
+    EXPECT_FALSE(is_guidance_eligible(*square, 0.30));
+
+    // Verify that these measured structural extents really belong to the
+    // configured course; this regression does not cover arbitrary rectangles.
+    SquareFrameEstimate extent;
+    extent.normal = square->normal;
+    extent.width = square->width;
+    extent.height = square->height;
+    ASSERT_TRUE(std::get<0>(frame_matches_prior(extent, config)))
+        << "measured=" << extent.width << "x" << extent.height;
+
+    const auto ring = detect_circular_ring(points, config);
+    EXPECT_FALSE(ring.has_value());
+    std::vector<Obstacle> hypotheses{*square};
+    if (ring)
+      hypotheses.push_back(*ring);
+    const auto selected = arbitrate_cluster_hypotheses(hypotheses);
+    ASSERT_TRUE(selected.has_value());
+    EXPECT_EQ(selected->kind, ObstacleKind::SquareFrame);
+    EXPECT_TRUE(selected->partial);
+    EXPECT_FALSE(is_guidance_eligible(*selected, 0.30))
+        << "quality=" << selected->quality;
+    ObsTargetLock lock;
+    EXPECT_FALSE(lock.select_target({*selected}).has_value());
+  }
+}
+
+TEST(ObsDetector, CoursePriorKeepsTrueThickRingsIncludingThePartialVetoCounterexample) {
+  // The second case defeated the previous unqualified partial/score veto.
+  const double cases[][3] = {{0.65, 0.06, 1.0}, {0.9, 0.08, 0.75}};
+  for (const auto &parameters : cases) {
+    SCOPED_TRACE(::testing::Message()
+                 << "radius=" << parameters[0] << " radial_step=" << parameters[1]
+                 << " visible_fraction=" << parameters[2]);
+    std::vector<Eigen::Vector3d> points;
+    const int density[] = {1, 4, 6, 4, 1};
+    for (int layer = 0; layer < 5; ++layer) {
+      const double radius = parameters[0] + (layer - 2) * parameters[1];
+      const int samples = static_cast<int>(120 * density[layer] * parameters[2]);
+      for (int i = 0; i < samples; ++i) {
+        const double angle = 2.0 * M_PI * parameters[2] *
+                             (static_cast<double>(i) / samples - 0.5);
+        points.emplace_back(radius * std::cos(angle), radius * std::sin(angle),
+                            1.0 + 0.03 * std::cos(7.0 * angle));
+      }
+    }
+    const auto config = rectangular_course_prior();
+    const auto raw_ring = estimate_circular_ring(
+        points, config.min_ring_points, config.min_ring_radius_m,
+        config.max_ring_radius_m, config.min_ring_score, config.max_plane_rms_m,
+        config.max_ring_radial_rms_m, config.min_ring_angular_coverage,
+        config.max_ring_kurtosis);
+    ASSERT_TRUE(raw_ring.has_value());
+    EXPECT_GT(raw_ring->radial_rms, 0.05);
+    EXPECT_GE(raw_ring->angular_coverage, 0.50);
+
+    std::vector<Obstacle> hypotheses;
+    for (const auto &detector : detector_registry()) {
+      if (const auto obstacle = detector.detect(points, config))
+        hypotheses.push_back(*obstacle);
+    }
+    const auto selected = arbitrate_cluster_hypotheses(hypotheses);
+    ASSERT_TRUE(selected.has_value());
+    EXPECT_EQ(selected->kind, ObstacleKind::CircularRing);
+    EXPECT_NEAR(selected->radius, parameters[0], 0.02);
+    EXPECT_TRUE(is_guidance_eligible(*selected, 0.30));
+  }
+}
+
+TEST(ObsDetector, WithoutSquarePriorCircleFitBehaviorIsUnchanged) {
+  // Deliberately preserve the existing circle-only interpretation when the
+  // caller has supplied no rectangular-course dimensions to disambiguate it.
+  const auto points = thick_three_sided_course_frame(1.6, 1.0);
+  const DetectorConfig config;
+  ASSERT_DOUBLE_EQ(config.expected_opening_width_m, 0.0);
+  ASSERT_DOUBLE_EQ(config.expected_opening_height_m, 0.0);
+  const auto raw_ring = estimate_circular_ring(
+      points, config.min_ring_points, config.min_ring_radius_m,
+      config.max_ring_radius_m, config.min_ring_score, config.max_plane_rms_m,
+      config.max_ring_radial_rms_m, config.min_ring_angular_coverage,
+      config.max_ring_kurtosis);
+  ASSERT_TRUE(raw_ring.has_value());
+  const auto ring = detect_circular_ring(points, config);
+  ASSERT_TRUE(ring.has_value());
+  EXPECT_EQ(ring->kind, ObstacleKind::CircularRing);
+  EXPECT_NEAR(ring->radius, raw_ring->radius, 1e-9);
+  EXPECT_NEAR((ring->center - raw_ring->center).norm(), 0.0, 1e-9);
+}
+
 TEST(ObsDetector, CrossbarAndDownwardPostsCannotAcquireAFullGate) {
   // A lower gate crossbar and its support legs bound a 1.6 x 1.0 m region,
   // but there is no bottom crossbar: the region below the bar is not a gate

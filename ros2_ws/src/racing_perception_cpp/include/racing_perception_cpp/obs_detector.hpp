@@ -169,6 +169,23 @@ detect_circular_ring(const std::vector<Eigen::Vector3d> &points,
   if (-estimate->normal.z() < config.min_facing_normal_z)
     return std::nullopt;
 
+  // The tolerant ring fit can accept a cropped course frame. Require strong
+  // three-sided structure AND the configured rectangular course prior before
+  // vetoing that interpretation. Weak minrect evidence and unconstrained
+  // dimensions also occur on real thick rings, so neither suffices alone.
+  // This applies to circle-only passes too, but never creates a square pose.
+  if (config.expected_opening_width_m > 0.0 &&
+      config.expected_opening_height_m > 0.0) {
+    constexpr double kMinRectangularVetoScore = 0.32;
+    const auto structure = estimate_square_frame(
+        points, config.min_frame_size_m, config.max_frame_size_m,
+        std::max(kMinRectangularVetoScore, config.min_frame_score),
+        config.max_plane_rms_m, 0.05, 12, true);
+    if (structure && structure->partial &&
+        std::get<0>(frame_matches_prior(*structure, config)))
+      return std::nullopt;
+  }
+
   return Obstacle{ObstacleKind::CircularRing,
                   estimate->center,
                   estimate->normal,
