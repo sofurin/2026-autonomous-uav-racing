@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cmath>
+#include <limits>
 #include <random>
 
 #include "racing_px4_control/mission_controller.hpp"
@@ -3525,6 +3526,252 @@ TEST(MissionController, ConfirmedGateKeepsAlignmentThroughLifecycleGrace)
   telemetry.gate_guidance_age_s = 2.6;
   mission.update(3.1, telemetry);
   EXPECT_EQ(mission.state(), MissionState::GateSearchHold);
+}
+
+TEST(MissionController, FreshRejectedRearGateCannotPreventNearGateReacquisition)
+{
+  MissionConfig config{};
+  config.allow_mission_start = true;
+  config.allow_arming_command = true;
+  config.warmup_duration_s = 0.0;
+  config.enable_gate_alignment = true;
+  config.enable_gate_crossing = true;
+  config.gate_search_hold_mode = true;
+  config.preflight_stable_s = 0.0;
+  config.active_gate_lock_radius_m = 0.8;
+  config.gate_guidance_timeout_s = 0.5;
+  config.initial_alignment_guidance_dropout_grace_s = 1.5;
+  config.gate_alignment_reacquire_timeout_s = 1.0;
+  MissionController mission{config};
+  auto telemetry = valid_telemetry();
+
+  advance_gate_search_to_takeoff(mission, telemetry);
+  telemetry.z = -1.0;
+  telemetry.gate_guidance_valid = true;
+  telemetry.gate_guidance_age_s = 0.05;
+  telemetry.gate_forward_distance_m = 1.0;
+  telemetry.gate_horizontal_error_m = 0.10;
+  mission.update(0.4, telemetry);
+  ASSERT_EQ(mission.state(), MissionState::GateAlign);
+  const auto locked = mission.update(0.5, telemetry);
+  ASSERT_GT(locked.target_y, telemetry.y);
+  const auto near_gate = mission.target_memory();
+  ASSERT_TRUE(near_gate.candidate_valid);
+  ASSERT_NEAR(near_gate.candidate_center.x_m, 1.0, 1e-6);
+  const auto locked_epoch = mission.target_epoch();
+
+  // These are new, finite, control-valid observations, but their world center
+  // is 1 m behind the locked gate: outside its 0.8 m association radius.
+  telemetry.gate_forward_distance_m = 2.0;
+  for (int sample = 1; sample <= 28; ++sample) {
+    const double now_s = 0.5 + 0.1 * sample;
+    SCOPED_TRACE(now_s);
+    telemetry.gate_guidance_age_s = 0.05;
+    const auto output = mission.update(now_s, telemetry);
+    EXPECT_TRUE(output.publish_setpoint);
+    EXPECT_FALSE(output.request_land);
+    EXPECT_NEAR(output.target_x, locked.target_x, 1e-6)
+      << "Rejecting the rear gate must never command a forward gate skip";
+    EXPECT_EQ(mission.target_epoch(), locked_epoch);
+  }
+
+  // More than 1.5 s grace + 1.0 s reacquisition delay has elapsed without any
+  // accepted observation of the near gate, despite the fresh input age.
+  EXPECT_EQ(mission.state(), MissionState::GateSearchHold)
+    << MissionController::state_name(mission.state());
+  EXPECT_NEAR(
+    mission.target_memory().candidate_center.x_m, near_gate.candidate_center.x_m, 1e-6);
+  EXPECT_NEAR(
+    mission.target_memory().candidate_center.y_m, near_gate.candidate_center.y_m, 1e-6);
+
+  telemetry.gate_forward_distance_m = 1.0;
+  mission.update(3.4, telemetry);
+  EXPECT_EQ(mission.state(), MissionState::GateAlign);
+  const auto recovered = mission.update(3.5, telemetry);
+  EXPECT_NEAR(recovered.target_x, locked.target_x, 1e-6);
+  EXPECT_NEAR(recovered.target_y, locked.target_y, 1e-6);
+  EXPECT_EQ(mission.target_epoch(), locked_epoch);
+}
+
+TEST(MissionController, NearGateRecoveryAfterBriefRejectedGuidanceDoesNotSearchEarly)
+{
+  MissionConfig config{};
+  config.allow_mission_start = true;
+  config.allow_arming_command = true;
+  config.warmup_duration_s = 0.0;
+  config.enable_gate_alignment = true;
+  config.enable_gate_crossing = true;
+  config.gate_search_hold_mode = true;
+  config.preflight_stable_s = 0.0;
+  config.active_gate_lock_radius_m = 0.8;
+  config.gate_guidance_timeout_s = 0.5;
+  config.initial_alignment_guidance_dropout_grace_s = 1.5;
+  config.gate_alignment_reacquire_timeout_s = 1.0;
+  MissionController mission{config};
+  auto telemetry = valid_telemetry();
+
+  advance_gate_search_to_takeoff(mission, telemetry);
+  telemetry.z = -1.0;
+  telemetry.gate_guidance_valid = true;
+  telemetry.gate_guidance_age_s = 0.05;
+  telemetry.gate_forward_distance_m = 1.0;
+  telemetry.gate_horizontal_error_m = 0.10;
+  mission.update(0.4, telemetry);
+  ASSERT_EQ(mission.state(), MissionState::GateAlign);
+  const auto locked = mission.update(0.5, telemetry);
+  ASSERT_TRUE(mission.target_memory().candidate_valid);
+  const auto locked_epoch = mission.target_epoch();
+
+  const auto expect_near_gate_alignment = [&](const double now_s) {
+      SCOPED_TRACE(now_s);
+      const auto output = mission.update(now_s, telemetry);
+      EXPECT_EQ(mission.state(), MissionState::GateAlign);
+      EXPECT_TRUE(output.publish_setpoint);
+      EXPECT_FALSE(output.request_land);
+      EXPECT_NEAR(output.target_x, locked.target_x, 1e-6);
+      EXPECT_NEAR(output.target_y, locked.target_y, 1e-6);
+      EXPECT_NEAR(output.target_z, locked.target_z, 1e-6);
+      EXPECT_EQ(mission.target_epoch(), locked_epoch);
+    };
+
+  telemetry.gate_forward_distance_m = 2.0;
+  expect_near_gate_alignment(0.6);
+  expect_near_gate_alignment(0.9);
+  telemetry.gate_guidance_valid = false;
+  telemetry.gate_guidance_age_s = 0.15;
+  expect_near_gate_alignment(1.0);
+
+  telemetry.gate_forward_distance_m = 1.0;
+  telemetry.gate_guidance_valid = true;
+  telemetry.gate_guidance_age_s = 0.05;
+  for (const double now_s : {1.3, 1.8, 2.3, 2.8, 3.0}) {
+    expect_near_gate_alignment(now_s);
+  }
+  // A later brief distraction must get the same grace after recovery, even
+  // though the original acquisition is now older than the combined timeout.
+  telemetry.gate_forward_distance_m = 2.0;
+  for (const double now_s : {3.1, 3.3, 3.5}) {
+    expect_near_gate_alignment(now_s);
+  }
+  telemetry.gate_forward_distance_m = 1.0;
+  expect_near_gate_alignment(3.6);
+  EXPECT_NEAR(mission.target_memory().candidate_center.x_m, 1.0, 1e-6);
+}
+
+TEST(MissionController, InvalidGuidanceAgeCannotPreventAcceptedTargetReacquisition)
+{
+  for (const double invalid_age_s : {
+      std::numeric_limits<double>::quiet_NaN(),
+      std::numeric_limits<double>::infinity(), -0.1})
+  {
+    SCOPED_TRACE(invalid_age_s);
+    MissionConfig config{};
+    config.allow_mission_start = true;
+    config.allow_arming_command = true;
+    config.warmup_duration_s = 0.0;
+    config.enable_gate_alignment = true;
+    config.enable_gate_crossing = true;
+    config.gate_search_hold_mode = true;
+    config.preflight_stable_s = 0.0;
+    config.active_gate_lock_radius_m = 0.8;
+    config.gate_guidance_timeout_s = 0.5;
+    config.initial_alignment_guidance_dropout_grace_s = 1.5;
+    config.gate_alignment_reacquire_timeout_s = 1.0;
+    MissionController mission{config};
+    auto telemetry = valid_telemetry();
+
+    advance_gate_search_to_takeoff(mission, telemetry);
+    telemetry.z = -1.0;
+    telemetry.gate_guidance_valid = true;
+    telemetry.gate_guidance_age_s = 0.05;
+    telemetry.gate_forward_distance_m = 1.0;
+    telemetry.gate_horizontal_error_m = 0.10;
+    mission.update(0.4, telemetry);
+    ASSERT_EQ(mission.state(), MissionState::GateAlign);
+    const auto locked = mission.update(0.5, telemetry);
+    const auto near_gate = mission.target_memory();
+    ASSERT_TRUE(near_gate.candidate_valid);
+    const auto locked_epoch = mission.target_epoch();
+
+    telemetry.gate_guidance_age_s = invalid_age_s;
+    for (const double now_s : {0.6, 1.0, 2.9}) {
+      SCOPED_TRACE(now_s);
+      const auto output = mission.update(now_s, telemetry);
+      EXPECT_EQ(mission.state(), MissionState::GateAlign)
+        << "Invalid age must not shorten the accepted target's recovery window";
+      EXPECT_TRUE(output.publish_setpoint);
+      EXPECT_FALSE(output.request_land);
+      EXPECT_NEAR(output.target_x, locked.target_x, 1e-6);
+      EXPECT_NEAR(output.target_y, locked.target_y, 1e-6);
+      EXPECT_EQ(mission.target_epoch(), locked_epoch);
+    }
+
+    // The last accepted receipt was at .45 s. NaN/infinity must not mask
+    // its expired 1.5 s grace + 1.0 s recovery delay.
+    const auto expired = mission.update(3.1, telemetry);
+    EXPECT_EQ(mission.state(), MissionState::GateSearchHold)
+      << MissionController::state_name(mission.state());
+    EXPECT_TRUE(expired.publish_setpoint);
+    EXPECT_FALSE(expired.request_land);
+    EXPECT_EQ(mission.target_epoch(), locked_epoch);
+    EXPECT_NEAR(
+      mission.target_memory().candidate_center.x_m, near_gate.candidate_center.x_m, 1e-6);
+    EXPECT_NEAR(
+      mission.target_memory().candidate_center.y_m, near_gate.candidate_center.y_m, 1e-6);
+  }
+}
+
+TEST(MissionController, InvalidGuidanceAgeClearsAlignmentEvidenceBeforeRecovery)
+{
+  for (const double invalid_age_s : {
+      std::numeric_limits<double>::quiet_NaN(),
+      std::numeric_limits<double>::infinity(), -0.1})
+  {
+    SCOPED_TRACE(invalid_age_s);
+    MissionConfig config{};
+    config.allow_mission_start = true;
+    config.allow_arming_command = true;
+    config.warmup_duration_s = 0.0;
+    config.enable_gate_alignment = true;
+    config.enable_gate_crossing = true;
+    config.gate_search_hold_mode = true;
+    config.preflight_stable_s = 0.0;
+    config.gate_guidance_timeout_s = 0.5;
+    config.initial_alignment_guidance_dropout_grace_s = 1.5;
+    config.gate_alignment_reacquire_timeout_s = 1.0;
+    config.alignment_evidence_window_s = 3.0;
+    config.alignment_evidence_min_observations = 3U;
+    config.alignment_hold_s = 2.0;
+    MissionController mission{config};
+    auto telemetry = valid_telemetry();
+
+    advance_gate_search_to_takeoff(mission, telemetry);
+    telemetry.z = -1.0;
+    telemetry.gate_guidance_valid = true;
+    telemetry.gate_guidance_age_s = 0.05;
+    telemetry.gate_forward_distance_m = 1.0;
+    telemetry.gate_centered = true;
+    mission.update(0.4, telemetry);
+    ASSERT_EQ(mission.state(), MissionState::GateAlign);
+    mission.update(0.5, telemetry);
+    mission.update(0.9, telemetry);
+    ASSERT_EQ(mission.state(), MissionState::GateAlign);
+
+    telemetry.gate_guidance_age_s = invalid_age_s;
+    mission.update(1.0, telemetry);
+    EXPECT_EQ(mission.state(), MissionState::GateAlign)
+      << "A brief invalid age clears evidence but does not trigger search";
+
+    // The two pre-dropout observations must not combine with this new one
+    // to trigger crossing. All three evidence samples must be reacquired.
+    telemetry.gate_guidance_age_s = 0.05;
+    mission.update(1.1, telemetry);
+    EXPECT_EQ(mission.state(), MissionState::GateAlign);
+    mission.update(1.2, telemetry);
+    EXPECT_EQ(mission.state(), MissionState::GateAlign);
+    mission.update(1.3, telemetry);
+    EXPECT_EQ(mission.state(), MissionState::GateCross);
+  }
 }
 
 TEST(MissionController, GateSearchYawSweepIsBoundedAndConfigurable)

@@ -364,6 +364,8 @@ private:
   bool gate_acquire_anchor_valid_{false};
   double gate_acquire_last_observation_s_{-1.0};
   std::uint64_t last_gate_guidance_observation_sequence_{0};
+  // Receipt of another gate's guidance must not renew this target's lifetime.
+  double last_accepted_gate_guidance_s_{-1.0};
   std::deque<double> gate_acquire_observation_times_s_{};
   bool preserve_gate_lock_during_acquisition_{false};
   bool preflight_stability_started_{false};

@@ -349,6 +349,7 @@ bool MissionController::start(const double now_s)
   alignment_evidence_observation_times_s_.clear();
   post_approach_alignment_ = false;
   completed_gate_count_ = 0;
+  last_accepted_gate_guidance_s_ = -1.0;
   active_gate_lock_valid_ = false;
   gate_acquire_started_ = false;
   gate_acquisition_guidance_fresh_ = false;
@@ -872,15 +873,29 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
         const double configured_dropout_grace_s = post_approach_alignment_ ?
           config_.post_approach_guidance_dropout_grace_s :
           config_.initial_alignment_guidance_dropout_grace_s;
+        // The node's age tracks any received guidance, including observations
+        // rejected by the active-target identity check. Only accepted current-
+        // target observations can postpone recovery; repeated rear-gate data
+        // must not leave the vehicle holding GateAlign indefinitely.
+        const double accepted_reference_s = last_accepted_gate_guidance_s_ >= 0.0 ?
+          last_accepted_gate_guidance_s_ : phase_started_s_;
+        const bool raw_guidance_age_valid =
+          std::isfinite(telemetry.gate_guidance_age_s) &&
+          telemetry.gate_guidance_age_s >= 0.0;
+        const double accepted_guidance_age_s = now_s - accepted_reference_s;
+        const double current_target_guidance_age_s = raw_guidance_age_valid ?
+          std::max(telemetry.gate_guidance_age_s, accepted_guidance_age_s) :
+          accepted_guidance_age_s;
         const double dropout_grace_s = std::max(
           config_.gate_guidance_timeout_s, configured_dropout_grace_s);
         const bool strict_initial_alignment =
           config_.enable_gate_crossing && !post_approach_alignment_ &&
           configured_dropout_grace_s <= 0.0;
         const bool dropout_expired = strict_initial_alignment ||
-          !std::isfinite(telemetry.gate_guidance_age_s) ||
-          telemetry.gate_guidance_age_s < 0.0 ||
-          telemetry.gate_guidance_age_s > dropout_grace_s;
+          !raw_guidance_age_valid ||
+          !std::isfinite(current_target_guidance_age_s) ||
+          current_target_guidance_age_s < 0.0 ||
+          current_target_guidance_age_s > dropout_grace_s;
         if (dropout_expired) {
           alignment_centered_ = false;
           alignment_centered_dropout_active_ = false;
@@ -895,8 +910,8 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
         // 1.5 s guidance grace and 1.0 s reassociation hysteresis.
         const double reacquire_after_s = dropout_grace_s + reacquire_timeout_s;
         if (config_.gate_search_hold_mode && reacquire_timeout_s > 0.0 &&
-          std::isfinite(telemetry.gate_guidance_age_s) &&
-          telemetry.gate_guidance_age_s > reacquire_after_s &&
+          std::isfinite(current_target_guidance_age_s) &&
+          current_target_guidance_age_s > reacquire_after_s &&
           now_s - phase_started_s_ > reacquire_after_s)
         {
           begin_gate_reacquisition(telemetry, now_s);
@@ -1978,6 +1993,7 @@ bool MissionController::gate_guidance_is_fresh(
   target_memory_.candidate_valid = true;
   target_memory_.candidate_center = candidate;
   ++target_memory_.observation_count;
+  last_accepted_gate_guidance_s_ = now_s - telemetry.gate_guidance_age_s;
   return true;
 }
 
