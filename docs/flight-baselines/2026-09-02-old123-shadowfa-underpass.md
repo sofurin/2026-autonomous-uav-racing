@@ -100,7 +100,7 @@ tracker 对大跳变拒收时返回旧的 confirmed center；发布端仍可用�
 
 ## 继续修复：歧义 partial 与前景顺序
 
-用户决定继续以本仓库为主，队友 fbd03b3 仅作参考，不切换成队友整套软件。此次仍未改 NUC、PX4 参数或旧控制器，也没有起飞。
+用户决定继续以本仓库为主，队友 fbd03b3 仅作参考，不切换成队友整套软件。此次未改 PX4 参数或旧控制器，也没有起飞；NUC 只新增独立候选构建，未切换原启动入口。
 
 ### 已实现
 
@@ -125,3 +125,11 @@ tracker 对大跳变拒收时返回旧的 confirmed center；发布端仍可用�
 有意收紧了“缺一边且可见高度已超过开口模型”的续跟，此类帧即使来自真实门也需要重新获得完整/可补全证据；不能宣称所有 partial 场景都无退化。此次没有放宽穿越条件、写死门高/顺序或新增无净空证据的倒飞。
 
 下一次必须核对第二门实际开口中心、无引导时旧搜索能否把门重新带入视野，再验证第三门。MINCO 仍旁路；真正补全的 partial 与 typed 外框尺寸契约、影子 track 确认门槛标定仍是独立未完成项。
+
+### NUC 独立候选准备
+
+- 代码版本 `713ac4a`，独立目录 `/root/docker_ws/candidate_worktrees/perception-713ac4a`，未覆盖旧 `rolling-minco-shadow-aed38dd` 或 `post-gate-continuity`。
+- Release 构建完成（42.2 s），NUC 本机实际执行 54 个 detector/continuation + 10 个 batch 测试，全部通过，XML 位于新目录 `ros2_ws/.nuc_build/{detector_verified,batch_verified}.xml`。
+- 新感知 install：`/root/docker_ws/candidate_worktrees/perception-713ac4a/ros2_ws/.nuc_install`。在临时 subshell 验证 source 优先级后，`racing_px4_control` 仍解析到 post-gate-continuity，`racing_perception_cpp` 解析到此候选，`racing_planning_ros` 仍解析到原 aed38dd 目录的 `.nuc_shadow_install`。
+- NUC 上用 localhost-only 独立 ROS domain 91 启动该感知二进制 3 秒，真实输出 detector ready 后按预设 SIGINT 停止。这只验证运行依赖与参数初始化，不是相机识别或飞控运行成功。
+- 原启动入口/录包脚本未改，未启动完整任务，未发送 PX4 命令。下一次三门验证需明确采用该 perception overlay，并核对本次门数及末门后的停止/降落配置；不要误用仓库中默认四门的旧辅助脚本。
