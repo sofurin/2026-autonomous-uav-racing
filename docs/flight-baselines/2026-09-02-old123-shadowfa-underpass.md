@@ -81,13 +81,17 @@ partial fitter 使用 `max(visible_height, expected_height)` 补全；凡真正�
 
 正确方向是区分已测外框范围、模型补全与完整开口证据，让 partial 只续跟已有身份。不能把推算尺寸改大一点冒充实测，也不能为让 MINCO 工作删掉不确定度约束。该接口修订需要独立测试与契约变更，暂不混入本次几何修复。
 
-## 另一个确认存在、尚未归因本次的旧 guidance 问题
+## 已修复的独立 guidance 漏洞（尚未归因本次）
 
-tracker 对大跳变拒收时返回旧的 confirmed center；发布端仍可用当前帧 header 和 confidence 将它作为新 guidance 发出。应补“本帧是否被接受”的状态，拒收可保留身份但不得累计新对准证据。现有 bag 需进一步核对发生窗口，不能当成本次第二门的已证实主因。
+tracker 对大跳变拒收时返回旧的 confirmed center；发布端仍可用当前帧 header 和 confidence 将它作为新 guidance 发出。现已增加 `observation_accepted`：拒收保留内部身份与确认计数，但不刷新接受时间，也不发布新的 legacy pose/normal/confidence/guidance；`guidance_valid` 与 `centered` 为 false。typed 原始候选不变，可接受观测恢复后正常发布，正常 partial 续跟仍受原空间关联约束。
+
+回归用例先运行失败（拒收帧仍被当 accepted，并可形成 guidance），修改后全包 49 个 detector + 9 个 batch 用例通过，Release 构建通过。另用实际 ROS 节点与合成深度帧验证：确认目标后输入两帧空间跳变，raw batch 仍有两帧，但新增 guidance 与 normal 都为 0；恢复两帧合理观测后 guidance 恢复两帧。此集成验证在 localhost-only 独立域完成，不含飞控节点。
+
+该漏洞本身确定存在；仍不能把它当成本次第二门的已证实主因，也不能据此宣称三门飞行成功。
 
 ## 后续顺序与真实验收
 
 1. 完成当前 full/partial 修复的整段开环重放与构建；保存可回退版本，不动旧控制器参数。
-2. 在此基础上修复拒收观测被当新 guidance 的确定漏洞；再单独处理 partial typed 契约与影子确认诊断。
+2. 拒收观测的 freshness 修复已独立验证；下一步处理“前门不完整时不能跳选后门”、有歧义的 partial 中心不能续跟，再单独修订 typed partial 契约与影子确认诊断。几何候选在这些问题闭环前不切真机。
 3. 由用户确认场地与飞行时机后，旧控制执行、影子旁路、两路录包继续。下一次必须以相机/门洞几何确认真实穿越，不能只看计数。
 4. 第二门进入真实洞内、第三门完成穿越前，旧任务目标仍未完成；离线测试通过不等于真机三门通过。

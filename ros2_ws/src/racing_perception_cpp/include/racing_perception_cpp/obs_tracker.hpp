@@ -58,7 +58,7 @@ public:
     if (jumped && was_confirmed && !expired) {
       // A confirmed gate cannot teleport to another contour.  Keep the last
       // accepted estimate until its normal timeout permits reacquisition.
-      return state();
+      return state(false);
     }
 
     if (!center_ || expired || jumped) {
@@ -70,7 +70,7 @@ public:
       confirmations_++;
     }
     last_obs_s_ = stamp_s;
-    return state();
+    return state(true);
   }
 
   bool miss(double stamp_s) {
@@ -95,10 +95,11 @@ public:
   }
 
 private:
-  TrackState state() const {
+  TrackState state(bool observation_accepted) const {
     if (!center_)
       throw std::runtime_error("tracker has no active observation");
-    return {*center_, confirmations_, confirmations_ >= cfg_.min_confirmations};
+    return {*center_, confirmations_, confirmations_ >= cfg_.min_confirmations,
+            observation_accepted};
   }
 
   TrackerConfig cfg_;

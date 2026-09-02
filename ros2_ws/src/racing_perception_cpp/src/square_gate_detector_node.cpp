@@ -627,6 +627,18 @@ private:
     valid_pub_->publish(valid);
 
     const auto &est = *sel;
+    const auto track = tracker_.update(est.center, stamp_s);
+    if (!track.observation_accepted) {
+      // Keep the confirmed identity without refreshing any control-facing
+      // pose/normal/confidence or guidance from the rejected observation.
+      // The unselected raw hypotheses remain available in the typed batch.
+      centered_pub_->publish(centered);
+      guidance_valid_pub_->publish(gv);
+      return;
+    }
+    Obstacle tracked_estimate = est;
+    tracked_estimate.center = track.center;
+    target_lock_.observe(tracked_estimate, track.confirmed);
     const std::string fid =
         header.frame_id.empty() ? frame_id_ : header.frame_id;
 
@@ -680,11 +692,6 @@ private:
     shape.data = gate_shape_name(est.kind);
     shape_pub_->publish(shape);
 
-    auto track = tracker_.update(est.center, stamp_s);
-    Obstacle tracked_estimate = est;
-    tracked_estimate.center = track.center;
-    target_lock_.observe(tracked_estimate, track.confirmed);
-
     // A detector-level target can be tracked before its confidence is high
     // enough for guidance.  Keep valid=true and the target identity alive, but
     // keep guidance_valid=false until both tracking confirmation and the
@@ -692,7 +699,8 @@ private:
     const bool guidance_eligible =
         is_guidance_eligible(est, min_guidance_confidence_);
     const auto publication_validity =
-        observation_validity(true, track.confirmed, guidance_eligible);
+        observation_validity(true, track.confirmed && track.observation_accepted,
+                             guidance_eligible);
     if (!publication_validity.guidance_valid) {
       centered_pub_->publish(centered);
       guidance_valid_pub_->publish(gv);

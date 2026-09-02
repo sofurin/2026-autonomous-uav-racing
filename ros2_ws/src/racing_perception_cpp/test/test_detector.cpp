@@ -441,6 +441,30 @@ TEST(ObsDetector, ConfirmedTrackRejectsTeleportUntilTimeout) {
   EXPECT_EQ(reacquired.confirmations, 1);
 }
 
+TEST(ObsDetector, RejectedObservationCannotRenewConfirmedGuidance) {
+  ObsCenterTracker tracker{TrackerConfig{0.35, 0.45, 2, 0.5}};
+  const Eigen::Vector3d target(0.0, 0.0, 1.5);
+  EXPECT_TRUE(tracker.update(target, 1.0).observation_accepted);
+  const auto confirmed = tracker.update(target, 1.1);
+  ASSERT_TRUE(confirmed.confirmed);
+  ASSERT_TRUE(confirmed.observation_accepted);
+
+  const auto rejected = tracker.update(Eigen::Vector3d(0.0, 0.6, 1.5), 1.2);
+  EXPECT_TRUE(rejected.confirmed);  // Keep identity, not fresh evidence.
+  EXPECT_FALSE(rejected.observation_accepted);
+  EXPECT_EQ(rejected.confirmations, confirmed.confirmations);
+  EXPECT_EQ(rejected.center, confirmed.center);
+  EXPECT_FALSE(observation_validity(true,
+      rejected.confirmed && rejected.observation_accepted, true).guidance_valid);
+
+  const auto recovered = tracker.update(Eigen::Vector3d(0.0, 0.05, 1.5), 1.3);
+  EXPECT_TRUE(recovered.confirmed);
+  EXPECT_TRUE(recovered.observation_accepted);
+  EXPECT_TRUE(observation_validity(true,
+      recovered.confirmed && recovered.observation_accepted, true).guidance_valid);
+  EXPECT_EQ(recovered.confirmations, confirmed.confirmations + 1);
+}
+
 TEST(ObsDetector, LockedTargetKindCannotBeStolenByAnAliasedShape) {
   ObsTargetLock lock{TargetLockConfig{0.35, 0.75, 0.35}};
 

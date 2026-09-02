@@ -167,6 +167,8 @@ struct TrackState {
   Eigen::Vector3d center{Eigen::Vector3d::Zero()};
   int confirmations = 0;
   bool confirmed = false;
+  // A retained confirmed identity is not evidence that this input was used.
+  bool observation_accepted = false;
 };
 
 // ============================================================
