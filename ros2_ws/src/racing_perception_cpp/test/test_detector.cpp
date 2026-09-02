@@ -754,6 +754,68 @@ TEST(ObsDetector, SquareFrameRejectsCircularRing) {
   EXPECT_FALSE(estimate_square_frame(points).has_value());
 }
 
+TEST(ObsDetector, CrossbarAndDownwardPostsCannotAcquireAFullGate) {
+  // A lower gate crossbar and its support legs bound a 1.6 x 1.0 m region,
+  // but there is no bottom crossbar: the region below the bar is not a gate
+  // aperture. Its bounding dimensions still satisfy the course priors.
+  std::vector<Eigen::Vector3d> points;
+  for (int i = 0; i <= 160; ++i) {
+    const double x = -0.8 + 1.6 * i / 160.0;
+    points.emplace_back(x, -0.5, 2.0);
+  }
+  for (int i = 0; i <= 100; ++i) {
+    const double y = -0.5 + 1.0 * i / 100.0;
+    points.emplace_back(-0.8, y, 2.0);
+    points.emplace_back(0.8, y, 2.0);
+  }
+
+  DetectorConfig config;
+  config.expected_opening_width_m = 1.2;
+  config.expected_opening_height_m = 0.7;
+  config.max_aspect_ratio_log_error = 0.25;
+  config.min_outer_opening_scale = 1.10;
+  config.min_frame_score = 0.18;
+
+  const auto obstacle = detect_square_frame(points, config);
+  if (obstacle) {
+    EXPECT_TRUE(obstacle->partial)
+        << "Three visible sides do not establish a complete gate aperture";
+    ObsTargetLock lock{TargetLockConfig{0.35, 0.75, 0.35, 0.18, false}};
+    EXPECT_FALSE(lock.select_target({*obstacle}).has_value())
+        << "Support geometry must not acquire a new gate target";
+  }
+}
+
+TEST(ObsDetector, FourSidedRectangleCanAcquireAFullGate) {
+  std::vector<Eigen::Vector3d> points;
+  for (int i = 0; i <= 160; ++i) {
+    const double x = -0.8 + 1.6 * i / 160.0;
+    points.emplace_back(x, -0.5, 2.0);
+    points.emplace_back(x, 0.5, 2.0);
+  }
+  for (int i = 0; i <= 100; ++i) {
+    const double y = -0.5 + 1.0 * i / 100.0;
+    points.emplace_back(-0.8, y, 2.0);
+    points.emplace_back(0.8, y, 2.0);
+  }
+
+  DetectorConfig config;
+  config.expected_opening_width_m = 1.2;
+  config.expected_opening_height_m = 0.7;
+  config.max_aspect_ratio_log_error = 0.25;
+  config.min_outer_opening_scale = 1.10;
+  config.min_frame_score = 0.18;
+
+  const auto obstacle = detect_square_frame(points, config);
+  ASSERT_TRUE(obstacle.has_value());
+  EXPECT_FALSE(obstacle->partial);
+  EXPECT_NEAR(obstacle->center.x(), 0.0, 0.02);
+  EXPECT_NEAR(obstacle->center.y(), 0.0, 0.02);
+  EXPECT_NEAR(obstacle->center.z(), 2.0, 1e-6);
+  ObsTargetLock lock{TargetLockConfig{0.35, 0.75, 0.35, 0.18, false}};
+  EXPECT_TRUE(lock.select_target({*obstacle}).has_value());
+}
+
 TEST(ObsDetector, PartialSquareRecoversOpeningCenterFromCrossbarAndTwoPosts) {
   std::vector<Eigen::Vector3d> points;
   for (int i = 0; i <= 80; ++i) {

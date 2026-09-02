@@ -181,12 +181,32 @@ estimate_square_frame(const std::vector<Eigen::Vector3d> &points,
   // --- Frame score (how many points lie on the boundary) ---------------
   const double edge_band = std::max(0.02, 0.06 * std::min(width, height));
   int edge_count = 0;
+  // Three sides (for example a bottom crossbar and its support legs) also
+  // produce a high aggregate frame score. A *full* aperture needs independent
+  // support along all four sides. Exclude corner bins so the ends of adjacent
+  // posts cannot manufacture the missing crossbar. Incomplete observations
+  // can still take the partial-frame path and continue an established target.
+  constexpr int kSideBins = 6;
+  std::array<std::array<int, kSideBins>, 4> side_bins{};
+  const auto record_side = [&side_bins](int side, double along) {
+    if (!std::isfinite(along) || along <= 0.0 || along >= 1.0)
+      return;
+    const int bin = static_cast<int>(std::floor(along * kSideBins));
+    if (bin > 0 && bin < kSideBins - 1)
+      ++side_bins[side][bin];
+  };
   std::vector<double> edge_x, edge_y; // boundary points centred on x_mid/y_mid
   edge_x.reserve(N);
   edge_y.reserve(N);
   for (int i = 0; i < N; ++i) {
     const double dx = std::abs(std::abs(local_x[i] - x_mid) - width / 2.0);
     const double dy = std::abs(std::abs(local_y[i] - y_mid) - height / 2.0);
+    if (dx <= edge_band)
+      record_side(local_x[i] < x_mid ? 0 : 1,
+                  (local_y[i] - y_mid) / height + 0.5);
+    if (dy <= edge_band)
+      record_side(local_y[i] < y_mid ? 2 : 3,
+                  (local_x[i] - x_mid) / width + 0.5);
     if (std::min(dx, dy) <= edge_band) {
       ++edge_count;
       edge_x.push_back(local_x[i] - x_mid);
@@ -196,6 +216,12 @@ estimate_square_frame(const std::vector<Eigen::Vector3d> &points,
   const double frame_score = static_cast<double>(edge_count) / N;
   if (frame_score < min_frame_score)
     return std::nullopt;
+  for (const auto &side : side_bins) {
+    const int supported_bins = static_cast<int>(std::count_if(
+        side.begin(), side.end(), [](int count) { return count >= 2; }));
+    if (supported_bins < 3)
+      return std::nullopt;
+  }
 
   // --- Circular-ring exclusion (symmetric to the ring channel) ---------
   // A circular ring's depth points also satisfy the square-frame priors above
