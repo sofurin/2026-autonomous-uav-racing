@@ -6,6 +6,10 @@
 
 #include <gtest/gtest.h>
 
+#include <fstream>
+#include <sstream>
+#include <stdexcept>
+
 namespace racing_perception_cpp {
 
 TEST(GateContract, ParsesLegacyShapeAliasesWithoutInventingAnIdentity) {
@@ -960,6 +964,119 @@ TEST(ObsDetector, CoursePriorKeepsTrueThickRingsIncludingThePartialVetoCounterex
     EXPECT_EQ(selected->kind, ObstacleKind::CircularRing);
     EXPECT_NEAR(selected->radius, parameters[0], 0.02);
     EXPECT_TRUE(is_guidance_eligible(*selected, 0.30));
+  }
+}
+
+std::vector<Eigen::Vector3d> load_recorded_depth_cluster(const char *filename) {
+  const std::string path =
+      std::string(RACING_PERCEPTION_TEST_DATA_DIR) + "/" + filename;
+  std::ifstream input(path);
+  if (!input)
+    throw std::runtime_error("Cannot open recorded depth fixture: " + path);
+
+  CameraIntrinsics camera;
+  bool have_intrinsics = false;
+  std::vector<Eigen::Vector3d> points;
+  std::string line;
+  while (std::getline(input, line)) {
+    if (line.empty() || line.front() == '#')
+      continue;
+    std::istringstream row(line);
+    if (!have_intrinsics) {
+      if (!(row >> camera.fx >> camera.fy >> camera.cx >> camera.cy) ||
+          camera.fx <= 0.0 || camera.fy <= 0.0)
+        throw std::runtime_error("Invalid fixture intrinsics: " + path);
+      have_intrinsics = true;
+      continue;
+    }
+    int u = 0, v = 0, depth_mm = 0;
+    if (!(row >> u >> v >> depth_mm) || depth_mm <= 0)
+      throw std::runtime_error("Invalid fixture depth sample: " + path);
+    // Identical projection arithmetic to depth_to_point_cloud, preserving
+    // the recorded cluster order and every original integer depth sample.
+    const double z = static_cast<double>(depth_mm) * 0.001;
+    points.emplace_back((static_cast<double>(u) - camera.cx) * z / camera.fx,
+                        (static_cast<double>(v) - camera.cy) * z / camera.fy, z);
+  }
+  return points;
+}
+
+TEST(ObsDetector, CoursePriorKeepsRecordedThirdRingWithClippedNoisyDepth) {
+  // Real flight frame at t=141.885239346, with synchronized IR/depth headers.
+  // 7f83aa7 incorrectly suppresses the baseline ring as a three-sided square.
+  const auto points = load_recorded_depth_cluster("actual_ring_t141_885.txt");
+  ASSERT_EQ(points.size(), 2064U);
+  const auto config = rectangular_course_prior();
+  const Eigen::Vector3d baseline_center(-0.053593059208567523,
+                                      0.14118914896889936,
+                                      0.87776546701181424);
+  const auto raw_ring = estimate_circular_ring(
+      points, config.min_ring_points, config.min_ring_radius_m,
+      config.max_ring_radius_m, config.min_ring_score, config.max_plane_rms_m,
+      config.max_ring_radial_rms_m, config.min_ring_angular_coverage,
+      config.max_ring_kurtosis);
+  ASSERT_TRUE(raw_ring.has_value());
+  EXPECT_NEAR((raw_ring->center - baseline_center).norm(), 0.0, 1e-9);
+  EXPECT_NEAR(raw_ring->radius, 0.6535537065594148, 1e-9);
+  EXPECT_NEAR(raw_ring->radial_rms, 0.07259782901506244, 1e-9);
+
+  // Both the circle-only channel and normal shared-channel arbitration must
+  // preserve this actual ring, not demote it to an unusable square partial.
+  const auto ring = detect_circular_ring(points, config);
+  EXPECT_TRUE(ring.has_value());
+  std::vector<Obstacle> hypotheses;
+  for (const auto &detector : detector_registry()) {
+    if (const auto obstacle = detector.detect(points, config))
+      hypotheses.push_back(*obstacle);
+  }
+  const auto selected = arbitrate_cluster_hypotheses(hypotheses);
+  ASSERT_TRUE(selected.has_value());
+  EXPECT_EQ(selected->kind, ObstacleKind::CircularRing);
+  EXPECT_FALSE(selected->partial);
+  EXPECT_NEAR((selected->center - baseline_center).norm(), 0.0, 1e-9);
+  EXPECT_TRUE(is_guidance_eligible(*selected, 0.30));
+}
+
+TEST(ObsDetector, RecordedFirstSquareCannotPublishTraversableRingOrFullFrame) {
+  const auto config = rectangular_course_prior();
+  const std::pair<const char *, std::size_t> frames[] = {
+      {"actual_square_t03_8.txt", 1610U},
+      {"actual_square_t18_3.txt", 1746U}};
+  for (const auto &frame : frames) {
+    SCOPED_TRACE(frame.first);
+    const auto points = load_recorded_depth_cluster(frame.first);
+    ASSERT_EQ(points.size(), frame.second);
+    // These real three-sided square clusters passed the original ring fit;
+    // keeping this check ensures the negatives exercise the ambiguity.
+    ASSERT_TRUE(estimate_circular_ring(
+        points, config.min_ring_points, config.min_ring_radius_m,
+        config.max_ring_radius_m, config.min_ring_score, config.max_plane_rms_m,
+        config.max_ring_radial_rms_m, config.min_ring_angular_coverage,
+        config.max_ring_kurtosis).has_value());
+    EXPECT_FALSE(estimate_square_frame(
+        points, config.min_frame_size_m, config.max_frame_size_m,
+        config.min_frame_score, config.max_plane_rms_m).has_value());
+    EXPECT_FALSE(detect_circular_ring(points, config).has_value());
+
+    std::vector<Obstacle> hypotheses;
+    for (const auto &detector : detector_registry()) {
+      if (const auto obstacle = detector.detect(points, config))
+        hypotheses.push_back(*obstacle);
+    }
+    const auto selected = arbitrate_cluster_hypotheses(hypotheses);
+    if (selected) {
+      EXPECT_EQ(selected->kind, ObstacleKind::SquareFrame);
+      EXPECT_TRUE(selected->partial);
+      EXPECT_FALSE(is_guidance_eligible(*selected, 0.30));
+      ObsTargetLock lock;
+      EXPECT_FALSE(lock.select_target({*selected}).has_value());
+      Obstacle confirmed = *selected;
+      confirmed.partial = false;
+      confirmed.guidance_confidence = 1.0;
+      lock.observe(confirmed, true);
+      EXPECT_FALSE(lock.select_target({*selected}).has_value())
+          << "An existing confirmed target must not make an unlocated aperture usable";
+    }
   }
 }
 

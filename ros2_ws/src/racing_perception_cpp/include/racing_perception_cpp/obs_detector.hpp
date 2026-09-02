@@ -171,8 +171,10 @@ detect_circular_ring(const std::vector<Eigen::Vector3d> &points,
 
   // The tolerant ring fit can accept a cropped course frame. Require strong
   // three-sided structure AND the configured rectangular course prior before
-  // vetoing that interpretation. Weak minrect evidence and unconstrained
-  // dimensions also occur on real thick rings, so neither suffices alone.
+  // considering a veto. A near-field ring clipped by the image can satisfy
+  // both. Preserve the ring only with majority annular support that is at
+  // least as strong as the rectangle, using the SAME metric residual band.
+  // Do not compare detector qualities: their default bands are different.
   // This applies to circle-only passes too, but never creates a square pose.
   if (config.expected_opening_width_m > 0.0 &&
       config.expected_opening_height_m > 0.0) {
@@ -182,8 +184,30 @@ detect_circular_ring(const std::vector<Eigen::Vector3d> &points,
         std::max(kMinRectangularVetoScore, config.min_frame_score),
         config.max_plane_rms_m, 0.05, 12, true);
     if (structure && structure->partial &&
-        std::get<0>(frame_matches_prior(*structure, config)))
-      return std::nullopt;
+        std::get<0>(frame_matches_prior(*structure, config))) {
+      // Match estimate_square_frame's edge band and finite-point denominator.
+      const double band =
+          std::max(0.02, 0.06 * std::min(structure->width, structure->height));
+      int finite_count = 0;
+      int annulus_support = 0;
+      for (const auto &point : points) {
+        if (!point.allFinite())
+          continue;
+        ++finite_count;
+        const Eigen::Vector3d offset = point - estimate->center;
+        const Eigen::Vector3d planar =
+            offset - offset.dot(estimate->normal) * estimate->normal;
+        if (std::abs(planar.norm() - estimate->radius) <= band)
+          ++annulus_support;
+      }
+      // Beating a weak rectangle score alone is not positive ring evidence:
+      // thick straight bars can yield 42% annular vs 40% rectangular support.
+      // The exception to the structural veto needs an actual majority too.
+      if (finite_count == 0 || annulus_support <= finite_count / 2 ||
+          structure->frame_score >
+              static_cast<double>(annulus_support) / finite_count)
+        return std::nullopt;
+    }
   }
 
   return Obstacle{ObstacleKind::CircularRing,

@@ -31,6 +31,9 @@ if(BUILD_TESTING)
     ${EIGEN3_INCLUDE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/include
   )
+  target_compile_definitions(test_detector PRIVATE
+    RACING_PERCEPTION_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/test/fixtures"
+  )
   ament_add_gtest(test_gate_detection_batch test/test_gate_detection_batch.cpp)
   target_include_directories(test_gate_detection_batch PRIVATE
     ${EIGEN3_INCLUDE_DIR}
