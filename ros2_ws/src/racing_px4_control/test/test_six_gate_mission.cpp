@@ -1,9 +1,11 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 #include <stdexcept>
+#include <string>
 
 #include "racing_px4_control/mission_controller.hpp"
 
@@ -56,6 +58,8 @@ public:
     telemetry.position_valid = true;
     telemetry.preflight_checks_pass = true;
     telemetry.vio_sanity_ok = true;
+    telemetry.vio_position_variance_m2 = 0.01;
+    telemetry.vio_position_covariance_age_s = 0.0;
     telemetry.estimator_healthy = true;
     telemetry.velocity_valid = true;
     telemetry.heading_good_for_control = true;
@@ -112,15 +116,21 @@ public:
     tick();
   }
 
-  void cross_gate()
+  void begin_crossing()
   {
-    const std::size_t epoch = mission.target_epoch();
     for (int step = 0; step < 40 && mission.state() != MissionState::GateCross; ++step) {
       follow_setpoint();
       fresh_gate();
     }
     ASSERT_EQ(mission.state(), MissionState::GateCross) << mission.reason();
     crossing = output;
+  }
+
+  void cross_gate()
+  {
+    const std::size_t epoch = mission.target_epoch();
+    begin_crossing();
+    ASSERT_FALSE(::testing::Test::HasFatalFailure());
     follow_setpoint();
     telemetry.gate_guidance_valid = false;
     telemetry.gate_guidance_age_s = config.gate_guidance_timeout_s + 1.0;
@@ -162,6 +172,23 @@ public:
   MissionOutput crossing{};
   double now_s{0.0};
 };
+
+void expect_row_safety_abort(const Flight & flight, const bool tracking_error = false)
+{
+  EXPECT_EQ(flight.mission.state(), MissionState::AbortLanding);
+  EXPECT_TRUE(flight.output.request_land);
+  EXPECT_FALSE(flight.output.publish_setpoint);
+  EXPECT_EQ(flight.mission.target_epoch(), 3U);
+  const auto & reason = flight.mission.reason();
+  EXPECT_NE(reason.find("row"), std::string::npos) << reason;
+  if (tracking_error) {
+    EXPECT_NE(reason.find("tracking"), std::string::npos) << reason;
+  } else {
+    EXPECT_TRUE(
+      reason.find("covariance") != std::string::npos ||
+      reason.find("variance") != std::string::npos) << reason;
+  }
+}
 
 TEST(SixGateMission, ThirdCrossingBrakesAtItsOriginalEndpointWithoutForwardContinuation)
 {
@@ -353,7 +380,10 @@ TEST(SixGateMission, ShiftStopsAdvancingWhenTheVehicleFallsBehind)
   ASSERT_FALSE(::testing::Test::HasFatalFailure());
   flight.tick();
   const auto last_safe_target = flight.output;
-  flight.telemetry.x -= 1.0;
+  flight.follow_setpoint();
+  const double recoverable_lag =
+    (flight.config.gate_cross_tolerance_m + flight.config.row_max_tracking_error_m) / 2.0;
+  flight.telemetry.x -= recoverable_lag;
   for (int step = 0; step < 8; ++step) {
     flight.tick(0.2);
     ASSERT_EQ(flight.mission.state(), MissionState::RowShift);
@@ -404,7 +434,10 @@ TEST(SixGateMission, TurnStopsAdvancingWhenPositionOrYawTrackingFallsBehind)
   ASSERT_FALSE(::testing::Test::HasFatalFailure());
   flight.tick();
   const auto last_safe_target = flight.output;
-  flight.telemetry.x -= 1.0;
+  flight.follow_setpoint();
+  const double recoverable_lag =
+    (flight.config.gate_cross_tolerance_m + flight.config.row_max_tracking_error_m) / 2.0;
+  flight.telemetry.x -= recoverable_lag;
   flight.tick(0.8);
   EXPECT_NEAR(angle_error(flight.output.target_yaw, last_safe_target.target_yaw), 0.0, 1e-8);
   flight.follow_setpoint();
@@ -643,6 +676,275 @@ TEST(SixGateMission, EveryTransferPhaseRetainsHealthPositionAndOffboardAbortGuar
   }
 }
 
+TEST(SixGateMission, EveryTransferPhaseRejectsInvalidOrExcessiveRawVioPositionVariance)
+{
+  for (const auto phase : {
+      MissionState::RowBrake, MissionState::RowShift, MissionState::RowTurn})
+  {
+    for (const double variance_limit : {0.02, 0.04}) {
+      for (const double invalid_variance : {
+          0.0, -0.01, std::numeric_limits<double>::quiet_NaN(),
+          std::numeric_limits<double>::infinity(),
+          -std::numeric_limits<double>::infinity(), variance_limit + 0.001})
+      {
+        SCOPED_TRACE(MissionController::state_name(phase));
+        SCOPED_TRACE(variance_limit);
+        SCOPED_TRACE(invalid_variance);
+        auto config = six_gate_config();
+        config.row_max_position_variance_m2 = variance_limit;
+        Flight flight{config};
+        flight.first_row();
+        ASSERT_FALSE(::testing::Test::HasFatalFailure());
+        flight.reach_transfer_state(phase);
+        ASSERT_FALSE(::testing::Test::HasFatalFailure());
+        flight.follow_setpoint();
+        flight.telemetry.vio_position_variance_m2 = invalid_variance;
+        // The bridge's boolean health can remain true above the row limit.
+        ASSERT_TRUE(flight.telemetry.vio_sanity_ok);
+        flight.tick();
+        expect_row_safety_abort(flight);
+      }
+    }
+  }
+}
+
+TEST(SixGateMission, EveryTransferPhaseRejectsInvalidOrStaleRawVioCovarianceAge)
+{
+  for (const auto phase : {
+      MissionState::RowBrake, MissionState::RowShift, MissionState::RowTurn})
+  {
+    for (const double timeout_s : {0.2, 0.5}) {
+      for (const double invalid_age_s : {
+          -0.01, std::numeric_limits<double>::quiet_NaN(),
+          std::numeric_limits<double>::infinity(),
+          -std::numeric_limits<double>::infinity(), timeout_s + 0.001})
+      {
+        SCOPED_TRACE(MissionController::state_name(phase));
+        SCOPED_TRACE(timeout_s);
+        SCOPED_TRACE(invalid_age_s);
+        auto config = six_gate_config();
+        config.vio_prediction_error_timeout_s = timeout_s;
+        Flight flight{config};
+        flight.first_row();
+        ASSERT_FALSE(::testing::Test::HasFatalFailure());
+        flight.reach_transfer_state(phase);
+        ASSERT_FALSE(::testing::Test::HasFatalFailure());
+        flight.follow_setpoint();
+        flight.telemetry.vio_position_covariance_age_s = invalid_age_s;
+        flight.tick();
+        expect_row_safety_abort(flight);
+      }
+    }
+  }
+}
+
+TEST(SixGateMission, EveryTransferPhaseRejectsExcessiveThreeDimensionalTrackingError)
+{
+  const std::array<std::array<double, 3>, 4> error_directions{{
+    {{1.01, 0.0, 0.0}}, {{0.0, 1.01, 0.0}}, {{0.0, 0.0, 1.01}},
+    // No single axis exceeds the limit; their 3D norm does.
+    {{0.60, 0.60, 0.60}}
+  }};
+  for (const auto phase : {
+      MissionState::RowBrake, MissionState::RowShift, MissionState::RowTurn})
+  {
+    for (const double tracking_limit : {0.20, 0.35}) {
+      for (const auto & direction : error_directions) {
+        SCOPED_TRACE(MissionController::state_name(phase));
+        SCOPED_TRACE(tracking_limit);
+        SCOPED_TRACE(::testing::PrintToString(direction));
+        auto config = six_gate_config();
+        config.row_max_tracking_error_m = tracking_limit;
+        Flight flight{config};
+        flight.first_row();
+        ASSERT_FALSE(::testing::Test::HasFatalFailure());
+        flight.reach_transfer_state(phase);
+        ASSERT_FALSE(::testing::Test::HasFatalFailure());
+        flight.follow_setpoint();
+        flight.telemetry.x += direction[0] * tracking_limit;
+        flight.telemetry.y += direction[1] * tracking_limit;
+        flight.telemetry.z += direction[2] * tracking_limit;
+        ASSERT_TRUE(flight.mission.within_flight_boundary(flight.telemetry));
+        flight.tick();
+        expect_row_safety_abort(flight, true);
+        // Loss of tracking must not keep commanding the frozen old target.
+        flight.tick();
+        EXPECT_TRUE(flight.output.request_land);
+        EXPECT_FALSE(flight.output.publish_setpoint);
+      }
+    }
+  }
+}
+
+TEST(SixGateMission, EveryTransferPhaseAcceptsTheConfiguredSafetyLimits)
+{
+  for (const auto phase : {
+      MissionState::RowBrake, MissionState::RowShift, MissionState::RowTurn})
+  {
+    SCOPED_TRACE(MissionController::state_name(phase));
+    auto config = six_gate_config();
+    config.row_max_position_variance_m2 = 0.02;
+    config.row_max_tracking_error_m = 0.25;
+    Flight flight{config};
+    flight.first_row();
+    ASSERT_FALSE(::testing::Test::HasFatalFailure());
+    flight.reach_transfer_state(phase);
+    ASSERT_FALSE(::testing::Test::HasFatalFailure());
+    flight.follow_setpoint();
+    flight.telemetry.vio_position_variance_m2 = config.row_max_position_variance_m2;
+    flight.telemetry.vio_position_covariance_age_s = config.vio_prediction_error_timeout_s;
+    // This binary-exact offset is outside the settle tolerance, but not unsafe.
+    flight.telemetry.x += config.row_max_tracking_error_m;
+    flight.tick();
+    EXPECT_EQ(flight.mission.state(), phase);
+    EXPECT_FALSE(flight.output.request_land);
+    EXPECT_TRUE(flight.output.publish_setpoint);
+  }
+}
+
+TEST(SixGateMission, ThirdCrossingChecksRowSafetyBeforePublishingItsFirstBrakeTarget)
+{
+  const char * faults[] = {"missing variance", "excessive variance", "stale covariance", "overshoot"};
+  for (int fault = 0; fault < 4; ++fault) {
+    SCOPED_TRACE(faults[fault]);
+    Flight flight{six_gate_config()};
+    flight.start();
+    ASSERT_FALSE(::testing::Test::HasFatalFailure());
+    for (int gate = 0; gate < 2; ++gate) {
+      flight.cross_gate();
+      ASSERT_FALSE(::testing::Test::HasFatalFailure());
+    }
+    flight.begin_crossing();
+    ASSERT_FALSE(::testing::Test::HasFatalFailure());
+    ASSERT_EQ(flight.mission.target_epoch(), 2U);
+    flight.follow_setpoint();
+    flight.telemetry.gate_guidance_valid = false;
+    flight.telemetry.gate_guidance_age_s = flight.config.gate_guidance_timeout_s + 1.0;
+    switch (fault) {
+      case 0:
+        flight.telemetry.vio_position_variance_m2 = Telemetry{}.vio_position_variance_m2;
+        break;
+      case 1:
+        flight.telemetry.vio_position_variance_m2 =
+          flight.config.row_max_position_variance_m2 + 0.001;
+        break;
+      case 2:
+        flight.telemetry.vio_position_covariance_age_s =
+          flight.config.vio_prediction_error_timeout_s + 0.001;
+        break;
+      case 3:
+        // Crossing accepts forward overshoot, but braking at the old endpoint
+        // must not pull the aircraft back across an excessive tracking error.
+        flight.telemetry.x += flight.config.row_max_tracking_error_m + 0.01;
+        break;
+    }
+    flight.tick();
+    expect_row_safety_abort(flight, fault == 3);
+  }
+}
+
+TEST(SixGateMission, MissingDefaultCovarianceDoesNotAuthorizeTheRowTransfer)
+{
+  const Telemetry missing{};
+  EXPECT_TRUE(std::isnan(missing.vio_position_variance_m2));
+  EXPECT_TRUE(std::isinf(missing.vio_position_covariance_age_s));
+  Flight flight{six_gate_config()};
+  flight.telemetry.vio_position_variance_m2 = missing.vio_position_variance_m2;
+  flight.telemetry.vio_position_covariance_age_s = missing.vio_position_covariance_age_s;
+  flight.first_row();
+  ASSERT_FALSE(::testing::Test::HasFatalFailure());
+  expect_row_safety_abort(flight);
+}
+
+TEST(SixGateMission, HealthyThreeGateMissionDoesNotRequireRawVioCovariance)
+{
+  auto config = six_gate_config();
+  config.enable_three_plus_three = false;
+  config.gate_count = 3;
+  Flight flight{config};
+  flight.telemetry.vio_position_variance_m2 = Telemetry{}.vio_position_variance_m2;
+  flight.telemetry.vio_position_covariance_age_s = Telemetry{}.vio_position_covariance_age_s;
+  flight.first_row();
+  ASSERT_FALSE(::testing::Test::HasFatalFailure());
+  EXPECT_EQ(flight.mission.state(), MissionState::SoftDescent);
+  EXPECT_EQ(flight.mission.target_epoch(), 3U);
+  EXPECT_FALSE(flight.output.request_land);
+  EXPECT_TRUE(flight.output.publish_setpoint);
+}
+
+TEST(SixGateMission, Recorded20260903VarianceRiseAbortsBeforeContinuingTheRowTransfer)
+{
+  // gate_alignment_20260903_123643_754181: raw maximum position variance
+  // at row + 0.0, + 0.5, + 1.0 and + 1.25 s, while vio_sanity_ok stayed true.
+  struct Sample {double row_elapsed_s; double variance_m2;};
+  const std::array<Sample, 4> samples{{
+    {0.0, 0.01708}, {0.5, 0.02162}, {1.0, 0.03175}, {1.25, 0.04312}
+  }};
+  Flight flight{six_gate_config()};
+  flight.telemetry.vio_position_variance_m2 = samples.front().variance_m2;
+  flight.first_row();
+  ASSERT_FALSE(::testing::Test::HasFatalFailure());
+  ASSERT_EQ(flight.mission.state(), MissionState::RowBrake);
+  ASSERT_TRUE(flight.output.publish_setpoint);
+  for (std::size_t sample = 1; sample < samples.size(); ++sample) {
+    SCOPED_TRACE(samples[sample].row_elapsed_s);
+    // Normalize the recorded episode to the fixture frame and isolate the
+    // covariance fault from tracking: the aircraft follows each public target.
+    flight.follow_setpoint();
+    ASSERT_LE(
+      std::hypot(flight.telemetry.x - flight.output.target_x,
+        flight.telemetry.y - flight.output.target_y, flight.telemetry.z - flight.output.target_z),
+      flight.config.row_max_tracking_error_m);
+    flight.telemetry.vio_position_variance_m2 = samples[sample].variance_m2;
+    flight.telemetry.vio_position_covariance_age_s = 0.0;
+    ASSERT_TRUE(flight.telemetry.vio_sanity_ok);
+    flight.tick(samples[sample].row_elapsed_s - samples[sample - 1].row_elapsed_s);
+    if (sample + 1 < samples.size()) {
+      EXPECT_NE(flight.mission.state(), MissionState::AbortLanding);
+      EXPECT_TRUE(flight.output.publish_setpoint);
+      EXPECT_FALSE(flight.output.request_land);
+    } else {
+      expect_row_safety_abort(flight);
+    }
+  }
+}
+
+TEST(SixGateMission, OperatorLandingCannotBypassTransferCovarianceOrTrackingSafety)
+{
+  const char * faults[] = {"excessive variance", "stale covariance", "excessive tracking error"};
+  for (const auto phase : {
+      MissionState::RowBrake, MissionState::RowShift, MissionState::RowTurn})
+  {
+    for (int fault = 0; fault < 3; ++fault) {
+      SCOPED_TRACE(MissionController::state_name(phase));
+      SCOPED_TRACE(faults[fault]);
+      Flight flight{six_gate_config()};
+      flight.first_row();
+      ASSERT_FALSE(::testing::Test::HasFatalFailure());
+      flight.reach_transfer_state(phase);
+      ASSERT_FALSE(::testing::Test::HasFatalFailure());
+      flight.follow_setpoint();
+      switch (fault) {
+        case 0:
+          flight.telemetry.vio_position_variance_m2 =
+            flight.config.row_max_position_variance_m2 + 0.001;
+          break;
+        case 1:
+          flight.telemetry.vio_position_covariance_age_s =
+            flight.config.vio_prediction_error_timeout_s + 0.001;
+          break;
+        case 2:
+          flight.telemetry.x += flight.config.row_max_tracking_error_m + 0.01;
+          break;
+      }
+      // The operator entry point is called directly, without an update tick
+      // giving the normal transition guard a chance to catch the fault first.
+      flight.output = flight.mission.request_operator_land(flight.now_s, flight.telemetry);
+      expect_row_safety_abort(flight, fault == 2);
+    }
+  }
+}
+
 TEST(SixGateMission, OperatorLandingInterruptsEveryTransferPhaseWithExistingSoftDescent)
 {
   for (const auto phase : {
@@ -731,6 +1033,7 @@ TEST(SixGateMission, RejectsNonfiniteAndNonpositiveTransferSafetyParameters)
   double MissionConfig::* positive_fields[] = {
     &MissionConfig::row_shift_right_m, &MissionConfig::row_shift_speed_m_s,
     &MissionConfig::row_turn_yaw_rate_rad_s, &MissionConfig::gate_cross_tolerance_m,
+    &MissionConfig::row_max_position_variance_m2, &MissionConfig::row_max_tracking_error_m,
     &MissionConfig::preflight_max_speed_m_s, &MissionConfig::phase_timeout_s};
   for (const auto field : positive_fields) {
     for (const double invalid : {

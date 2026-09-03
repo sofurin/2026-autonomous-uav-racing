@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <limits>
 #include <optional>
 #include <string>
 #include <vector>
@@ -170,6 +171,9 @@ struct MissionConfig
   double row_shift_right_m{2.1};
   double row_shift_speed_m_s{0.30};
   double row_turn_yaw_rate_rad_s{0.35};
+  // Additional transfer-only limits; do not relax the VIO bridge's hard gate.
+  double row_max_position_variance_m2{0.04};
+  double row_max_tracking_error_m{0.35};
   bool enable_gate_normal_path{true};
   double gate_normal_timeout_s{0.5};
   double max_gate_heading_step_rad{0.35};
@@ -227,6 +231,11 @@ struct Telemetry
   bool dead_reckoning{true};
   double vio_prediction_error_ratio{0.0};
   double vio_prediction_error_age_s{0.0};
+  // Max of the three strictly positive raw VIO position covariance diagonals.
+  // Age is measured from the source stamp, not merely the callback receipt.
+  // Missing/uninitialized data must not authorize a row transfer.
+  double vio_position_variance_m2{std::numeric_limits<double>::quiet_NaN()};
+  double vio_position_covariance_age_s{std::numeric_limits<double>::infinity()};
   double position_age_s{0.0};
   double x{0.0};
   double y{0.0};
@@ -316,6 +325,7 @@ private:
   void update_gate_search_vertical_target(const Telemetry & telemetry);
   void update_search_heading(double now_s, const Telemetry & telemetry);
   bool row_target_is_tracked(const Telemetry & telemetry) const;
+  const char * row_transfer_fault(const Telemetry & telemetry) const;
   bool row_is_settled(const Telemetry & telemetry, double now_s);
   bool row_shift_within_boundary() const;
   void finish_row_turn(const Telemetry & telemetry, double now_s);

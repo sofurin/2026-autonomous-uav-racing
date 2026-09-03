@@ -1,4 +1,5 @@
 #include <geometry_msgs/msg/vector3_stamped.hpp>
+#include <nav_msgs/msg/odometry.hpp>
 #include <px4_msgs/msg/estimator_status_flags.hpp>
 #include <px4_msgs/msg/manual_control_setpoint.hpp>
 #include <px4_msgs/msg/offboard_control_mode.hpp>
@@ -123,6 +124,8 @@ public:
     config.row_shift_right_m = declare_parameter("row_shift_right_m", 2.1);
     config.row_shift_speed_m_s = declare_parameter("row_shift_speed_m_s", 0.30);
     config.row_turn_yaw_rate_rad_s = declare_parameter("row_turn_yaw_rate_rad_s", 0.35);
+    config.row_max_position_variance_m2 = declare_parameter("row_max_position_variance_m2", 0.04);
+    config.row_max_tracking_error_m = declare_parameter("row_max_tracking_error_m", 0.35);
     config.enable_gate_normal_path = declare_parameter("enable_gate_normal_path", true);
     config.gate_normal_timeout_s = declare_parameter("gate_normal_timeout_s", 0.5);
     config.max_gate_heading_step_rad = declare_parameter(
@@ -306,6 +309,25 @@ public:
         last_vio_prediction_error_rx_ = now();
         vio_prediction_error_received_ = true;
       });
+    if (config.enable_three_plus_three) {
+      const auto row_vio_odometry_topic = declare_parameter(
+        "row_vio_odometry_topic", std::string{"/ov_msckf/odomimu"});
+      row_vio_odometry_sub_ = create_subscription<nav_msgs::msg::Odometry>(
+        row_vio_odometry_topic, rclcpp::QoS(1).best_effort(),
+        [this](const nav_msgs::msg::Odometry::SharedPtr msg) {
+          if (msg->header.stamp.sec < 0 || msg->header.stamp.nanosec >= 1000000000U) {
+            telemetry_.vio_position_variance_m2 = std::numeric_limits<double>::quiet_NaN();
+            return;
+          }
+          const auto & cov = msg->pose.covariance;
+          const bool valid = std::isfinite(cov[0]) && cov[0] > 0.0 &&
+            std::isfinite(cov[7]) && cov[7] > 0.0 &&
+            std::isfinite(cov[14]) && cov[14] > 0.0;
+          telemetry_.vio_position_variance_m2 = valid ?
+            std::max({cov[0], cov[7], cov[14]}) : std::numeric_limits<double>::quiet_NaN();
+          last_row_vio_stamp_ = rclcpp::Time(msg->header.stamp, get_clock()->get_clock_type());
+        });
+    }
     land_detected_sub_ = create_subscription<px4_msgs::msg::VehicleLandDetected>(
       land_detected_topic, input_qos,
       [this](const px4_msgs::msg::VehicleLandDetected::SharedPtr msg) {
@@ -488,6 +510,8 @@ private:
     telemetry_.vio_prediction_error_age_s = vio_prediction_error_received_ ?
       (now() - last_vio_prediction_error_rx_).seconds() :
       std::numeric_limits<double>::infinity();
+    telemetry_.vio_position_covariance_age_s = last_row_vio_stamp_.nanoseconds() > 0 ?
+      (now() - last_row_vio_stamp_).seconds() : std::numeric_limits<double>::infinity();
     telemetry_.gate_normal_age_s = gate_normal_received_ ?
       (now() - last_gate_normal_rx_).seconds() :
       std::numeric_limits<double>::infinity();
@@ -699,6 +723,7 @@ private:
   rclcpp::Time last_estimator_status_rx_{0, 0, RCL_ROS_TIME};
   rclcpp::Time last_vio_sanity_rx_{0, 0, RCL_ROS_TIME};
   rclcpp::Time last_vio_prediction_error_rx_{0, 0, RCL_ROS_TIME};
+  rclcpp::Time last_row_vio_stamp_{0, 0, RCL_ROS_TIME};
   rclcpp::Time last_gate_normal_rx_{0, 0, RCL_ROS_TIME};
   rclcpp::Time last_gate_guidance_rx_{0, 0, RCL_ROS_TIME};
 
@@ -706,6 +731,7 @@ private:
   rclcpp::Subscription<px4_msgs::msg::VehicleStatus>::SharedPtr vehicle_status_sub_;
   rclcpp::Subscription<px4_msgs::msg::EstimatorStatusFlags>::SharedPtr estimator_status_sub_;
   rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr vio_sanity_sub_;
+  rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr row_vio_odometry_sub_;
   rclcpp::Subscription<std_msgs::msg::Float64>::SharedPtr
     vio_prediction_error_ratio_sub_;
   rclcpp::Subscription<px4_msgs::msg::VehicleLandDetected>::SharedPtr land_detected_sub_;

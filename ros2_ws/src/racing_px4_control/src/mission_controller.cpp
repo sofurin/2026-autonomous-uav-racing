@@ -226,6 +226,7 @@ MissionController::MissionController(MissionConfig config)
       throw std::invalid_argument("3+3 requires six gates, alignment, crossing and locked yaw");
     }
     for (const double value : {config_.row_shift_right_m, config_.row_shift_speed_m_s,
+      config_.row_max_position_variance_m2, config_.row_max_tracking_error_m,
       config_.row_turn_yaw_rate_rad_s, config_.gate_cross_tolerance_m,
       config_.preflight_max_speed_m_s, config_.phase_timeout_s})
     {
@@ -575,6 +576,9 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
     case MissionState::RowBrake:
     case MissionState::RowShift:
     case MissionState::RowTurn: {
+      if (const auto fault = row_transfer_fault(telemetry)) {
+        return fail(now_s, telemetry, fault);
+      }
       if (!std::isfinite(telemetry.heading) || !std::isfinite(now_s)) {
         return fail(now_s, telemetry, "row transition heading is invalid");
       }
@@ -1163,6 +1167,14 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
     begin_gate_trajectory(telemetry, now_s);
   }
   auto output = output_for_state();
+  // Also gate the first RowBrake output on the GateCross completion tick.
+  if (state_ == MissionState::RowBrake || state_ == MissionState::RowShift ||
+    state_ == MissionState::RowTurn)
+  {
+    if (const auto fault = row_transfer_fault(telemetry)) {
+      return fail(now_s, telemetry, fault);
+    }
+  }
   if (state_ == MissionState::Takeoff && takeoff_trajectory_active_) {
     apply_takeoff_trajectory(now_s, telemetry, output);
   } else if (state_ == MissionState::GateCross && gate_trajectory_active_) {
@@ -1208,6 +1220,13 @@ MissionOutput MissionController::request_operator_land(
 
   if (!position_is_fresh(telemetry) || !std::isfinite(telemetry.heading)) {
     return fail(now_s, telemetry, "operator landing requested without valid local position");
+  }
+  if (state_ == MissionState::RowBrake || state_ == MissionState::RowShift ||
+    state_ == MissionState::RowTurn)
+  {
+    if (const auto fault = row_transfer_fault(telemetry)) {
+      return fail(now_s, telemetry, fault);
+    }
   }
 
   soft_descent_x_ = telemetry.x;
@@ -1979,6 +1998,27 @@ void MissionController::update_search_heading(
   }
   search_heading_ = wrapped_angle(
     search_center_heading_ + amplitude * std::sin(progress_rad / amplitude));
+}
+
+const char * MissionController::row_transfer_fault(const Telemetry & telemetry) const
+{
+  if (!std::isfinite(telemetry.vio_position_variance_m2) ||
+    telemetry.vio_position_variance_m2 <= 0.0 ||
+    telemetry.vio_position_variance_m2 > config_.row_max_position_variance_m2 ||
+    !std::isfinite(telemetry.vio_position_covariance_age_s) ||
+    telemetry.vio_position_covariance_age_s < 0.0 ||
+    telemetry.vio_position_covariance_age_s > config_.vio_prediction_error_timeout_s)
+  {
+    return "row transfer VIO covariance invalid, stale or above limit";
+  }
+  // Freezing progress still commands the old point. Bound that correction,
+  // rather than waiting for the much longer generic phase timeout.
+  const double error = std::hypot(telemetry.x - gate_search_hold_x_,
+    telemetry.y - gate_search_hold_y_, telemetry.z - gate_search_hold_z_);
+  if (!std::isfinite(error) || error > config_.row_max_tracking_error_m) {
+    return "row transfer tracking error exceeded limit";
+  }
+  return nullptr;
 }
 
 bool MissionController::row_target_is_tracked(const Telemetry & telemetry) const
