@@ -3,6 +3,7 @@ from pathlib import Path
 import importlib.util
 import subprocess
 from unittest.mock import patch
+import pytest
 
 from launch import LaunchContext
 from launch.actions import (
@@ -56,7 +57,8 @@ def test_six_gate_parameters_default_off_and_forward_overrides():
     assert values["allow_arming_command"] is False
 
 
-def test_standby_entry_keeps_old_flight_profile_and_never_calls_start(tmp_path):
+@pytest.mark.parametrize("check_only", [False, True])
+def test_standby_entry_keeps_old_flight_profile_and_never_calls_start(tmp_path, check_only):
     # A fake ros2 captures argv: this test must not launch any real node.
     fake = tmp_path / "ros2"
     fake.write_text(
@@ -69,12 +71,17 @@ def test_standby_entry_keeps_old_flight_profile_and_never_calls_start(tmp_path):
     import os
     result = subprocess.run(
         ["bash", str(ROOT / "scripts/launch_legacy_six_gate_standby.sh"),
-         "row_shift_right_m:=2.3", "start_rolling_minco_shadow:=true"],
+         "row_shift_right_m:=2.3", "start_rolling_minco_shadow:=true"] +
+        (["--check-only"] if check_only else []),
         env={**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}"},
         capture_output=True, text=True, check=True, timeout=5,
     )
     arguments = result.stdout.splitlines()
     assert arguments[:3] == ["launch", "racing_bringup", "gate_alignment.launch.py"]
+    if check_only:
+        assert arguments.pop() == "--show-args"
+    else:
+        assert "--show-args" not in arguments
     params = dict(parse_launch_arguments(arguments[3:]))
     assert params["enable_three_plus_three"] == "true"
     assert params["gate_count"] == "6"
