@@ -43,6 +43,8 @@ if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
   ament_add_gtest(test_mission_controller test/test_mission_controller.cpp)
   target_link_libraries(test_mission_controller mission_controller)
+  ament_add_gtest(test_six_gate_mission test/test_six_gate_mission.cpp)
+  target_link_libraries(test_six_gate_mission mission_controller)
 endif()
 
 ament_package()

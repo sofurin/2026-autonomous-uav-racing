@@ -80,6 +80,9 @@ enum class MissionState
   Complete,
   AbortLanding,
   Aborted,
+  RowBrake,
+  RowShift,
+  RowTurn,
 };
 
 struct ArenaVertex
@@ -162,6 +165,11 @@ struct MissionConfig
   bool enable_per_gate_heading{false};
   // Keep the camera heading fixed without disabling gate-normal geometry.
   bool hold_takeoff_yaw{false};
+  // Optional 3+3 course: right shift and reverse the locked heading after gate 3.
+  bool enable_three_plus_three{false};
+  double row_shift_right_m{2.1};
+  double row_shift_speed_m_s{0.30};
+  double row_turn_yaw_rate_rad_s{0.35};
   bool enable_gate_normal_path{true};
   double gate_normal_timeout_s{0.5};
   double max_gate_heading_step_rad{0.35};
@@ -299,14 +307,18 @@ private:
   void update_gate_cross_visual_target(const Telemetry & telemetry);
   void update_gate_approach_visual_target(const Telemetry & telemetry, double dt_s);
   void update_active_gate_heading(
-    const Telemetry & telemetry, double maximum_yaw_delta_rad);
+    const Telemetry & telemetry, double maximum_yaw_delta_rad, double now_s);
   double vio_search_rate_scale(const Telemetry & telemetry) const;
-  bool gate_normal_is_fresh(const Telemetry & telemetry) const;
+  bool gate_normal_is_fresh(const Telemetry & telemetry, double now_s) const;
   bool gate_vertical_error_within_search_band(const Telemetry & telemetry) const;
   void update_gate_search_horizontal_target(
     const Telemetry & telemetry, double dt_s);
   void update_gate_search_vertical_target(const Telemetry & telemetry);
   void update_search_heading(double now_s, const Telemetry & telemetry);
+  bool row_target_is_tracked(const Telemetry & telemetry) const;
+  bool row_is_settled(const Telemetry & telemetry, double now_s);
+  bool row_shift_within_boundary() const;
+  void finish_row_turn(const Telemetry & telemetry, double now_s);
   bool flight_boundary_exceeded(const Telemetry & telemetry) const;
   bool target_within_flight_boundary(double x, double y, double z) const;
   double landing_target_x() const;
@@ -343,6 +355,15 @@ private:
   double home_y_{0.0};
   double home_z_{0.0};
   double home_heading_{0.0};
+  // Unlike home_heading_, this may reverse once for the optional second row.
+  double gate_reference_heading_{0.0};
+  double row_start_x_{0.0};
+  double row_start_y_{0.0};
+  double row_progress_m_{0.0};
+  double row_turn_progress_rad_{0.0};
+  double row_updated_s_{0.0};
+  double row_settled_since_s_{-1.0};
+  double gate_guidance_not_before_s_{-1.0};
   double active_gate_heading_{0.0};
   bool active_gate_normal_valid_{false};
   double active_gate_direction_x_{1.0};
