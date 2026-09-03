@@ -252,6 +252,11 @@ MissionController::MissionController(MissionConfig config)
     if (!std::isfinite(config_.inter_gate_settle_s) || config_.inter_gate_settle_s < 0.0) {
       throw std::invalid_argument("3+3 settle duration must be finite and nonnegative");
     }
+    if (!std::isfinite(config_.row_gate_extra_clearance_m) ||
+      config_.row_gate_extra_clearance_m < 0.0)
+    {
+      throw std::invalid_argument("3+3 extra gate clearance must be finite and nonnegative");
+    }
   }
   if (!std::isfinite(config_.post_gate_forward_acquire_s) ||
     config_.post_gate_forward_acquire_s < 0.0)
@@ -624,7 +629,7 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
       row_updated_s_ = now_s;
       if (state_ == MissionState::RowBrake) {
         if (row_is_settled(telemetry, now_s)) {
-          transition(MissionState::RowShift, now_s);
+          transition(MissionState::RowTurn, now_s);
         }
       } else if (state_ == MissionState::RowShift) {
         // Allow bounded lag only along the rightward path. Forward/height
@@ -642,11 +647,12 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
           row_progress_m_ = std::min(config_.row_shift_right_m,
             row_progress_m_ + config_.row_shift_speed_m_s * advance_s *
             vio_search_rate_scale(telemetry));
-          gate_search_hold_x_ = row_start_x_ - std::sin(home_heading_) * row_progress_m_;
-          gate_search_hold_y_ = row_start_y_ + std::cos(home_heading_) * row_progress_m_;
+          // Right relative to the completed half-turn, not takeoff-body right.
+          gate_search_hold_x_ = row_start_x_ + std::sin(home_heading_) * row_progress_m_;
+          gate_search_hold_y_ = row_start_y_ - std::cos(home_heading_) * row_progress_m_;
         }
         if (row_progress_m_ >= config_.row_shift_right_m && row_is_settled(telemetry, now_s)) {
-          transition(MissionState::RowTurn, now_s);
+          finish_row_transfer(telemetry, now_s);
         }
       } else {
         const double half_turn = std::acos(-1.0);
@@ -657,7 +663,7 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
           search_heading_ = wrapped_angle(home_heading_ + row_turn_progress_rad_);
         }
         if (row_turn_progress_rad_ >= half_turn && row_is_settled(telemetry, now_s)) {
-          finish_row_turn(telemetry, now_s);
+          transition(MissionState::RowShift, now_s);
         }
       }
       break;
@@ -895,7 +901,7 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
                 transition(MissionState::GateApproach, now_s);
                 break;
               }
-              const double clearance = std::max(0.0, config_.gate_cross_clearance_m);
+              const double clearance = effective_gate_cross_clearance();
               const double maximum = std::max(0.0, config_.gate_cross_max_distance_m);
               const double cross_distance = telemetry.gate_forward_distance_m + clearance;
               if (!std::isfinite(cross_distance) || cross_distance > maximum) {
@@ -1068,7 +1074,7 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
           dz * active_gate_direction_z_ :
           dx * std::cos(active_gate_heading_) + dy * std::sin(active_gate_heading_);
         const double gate_plane_progress = std::max(
-          0.0, gate_cross_distance_m_ - std::max(0.0, config_.gate_cross_clearance_m));
+          0.0, gate_cross_distance_m_ - effective_gate_cross_clearance());
       // A continuous trajectory captures P_post when it starts.  Keep the
       // completion target identical to that frozen endpoint; otherwise a
       // newly visible next gate can move gate_cross_target_ while the vehicle
@@ -1673,7 +1679,7 @@ void MissionController::update_gate_cross_visual_target(const Telemetry & teleme
   if (active_gate_normal_valid_) {
     GateWorldCenter center{};
     if (guidance_world_center(telemetry, center)) {
-      const double clearance = std::max(0.0, config_.gate_cross_clearance_m);
+      const double clearance = effective_gate_cross_clearance();
       const double previous_x = gate_cross_target_x_;
       const double previous_y = gate_cross_target_y_;
       const double previous_z = gate_cross_target_z_;
@@ -2187,8 +2193,8 @@ bool MissionController::row_is_settled(const Telemetry & telemetry, const double
 
 bool MissionController::row_shift_within_boundary() const
 {
-  const double end_x = row_start_x_ - std::sin(home_heading_) * config_.row_shift_right_m;
-  const double end_y = row_start_y_ + std::cos(home_heading_) * config_.row_shift_right_m;
+  const double end_x = row_start_x_ + std::sin(home_heading_) * config_.row_shift_right_m;
+  const double end_y = row_start_y_ - std::cos(home_heading_) * config_.row_shift_right_m;
   if (!target_within_flight_boundary(row_start_x_, row_start_y_, gate_search_hold_z_) ||
     !target_within_flight_boundary(end_x, end_y, gate_search_hold_z_))
   {
@@ -2200,7 +2206,9 @@ bool MissionController::row_shift_within_boundary() const
   const double dy = row_start_y_ - home_y_;
   const double forward = dx * std::cos(home_heading_) + dy * std::sin(home_heading_);
   const double right = -dx * std::sin(home_heading_) + dy * std::cos(home_heading_);
-  const double end_right = right + config_.row_shift_right_m;
+  const double end_right = right - config_.row_shift_right_m;
+  const double min_right = std::min(right, end_right);
+  const double max_right = std::max(right, end_right);
   constexpr double epsilon = 1e-9;
   const auto & polygon = config_.arena_polygon;
   for (std::size_t i = 0; i < polygon.size(); ++i) {
@@ -2209,8 +2217,8 @@ bool MissionController::row_shift_within_boundary() const
     const double df = b.forward_m - a.forward_m;
     if (std::abs(df) <= epsilon) {
       if (std::abs(forward - a.forward_m) <= epsilon &&
-        std::max(a.right_m, b.right_m) >= right - epsilon &&
-        std::min(a.right_m, b.right_m) <= end_right + epsilon)
+        std::max(a.right_m, b.right_m) >= min_right - epsilon &&
+        std::min(a.right_m, b.right_m) <= max_right + epsilon)
       {
         return false;
       }
@@ -2218,7 +2226,7 @@ bool MissionController::row_shift_within_boundary() const
       const double t = (forward - a.forward_m) / df;
       const double crossing_right = a.right_m + t * (b.right_m - a.right_m);
       if (t >= -epsilon && t <= 1.0 + epsilon &&
-        crossing_right >= right - epsilon && crossing_right <= end_right + epsilon)
+        crossing_right >= min_right - epsilon && crossing_right <= max_right + epsilon)
       {
         return false;
       }
@@ -2227,7 +2235,14 @@ bool MissionController::row_shift_within_boundary() const
   return true;
 }
 
-void MissionController::finish_row_turn(const Telemetry & telemetry, const double now_s)
+double MissionController::effective_gate_cross_clearance() const
+{
+  return std::max(0.0, config_.gate_cross_clearance_m) +
+         (config_.enable_three_plus_three && completed_gate_count_ == 2U ?
+         config_.row_gate_extra_clearance_m : 0.0);
+}
+
+void MissionController::finish_row_transfer(const Telemetry & telemetry, const double now_s)
 {
   gate_reference_heading_ = wrapped_angle(home_heading_ + std::acos(-1.0));
   active_gate_heading_ = gate_reference_heading_;

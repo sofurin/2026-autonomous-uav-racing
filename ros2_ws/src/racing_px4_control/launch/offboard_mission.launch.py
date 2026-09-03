@@ -74,11 +74,12 @@ def generate_launch_description():
             DeclareLaunchArgument("hold_takeoff_yaw", default_value="false"),
             DeclareLaunchArgument("enable_three_plus_three", default_value="false"),
             DeclareLaunchArgument("row_shift_right_m", default_value="2.1"),
-            DeclareLaunchArgument("row_shift_speed_m_s", default_value="0.30"),
-            DeclareLaunchArgument("row_turn_yaw_rate_rad_s", default_value="0.35"),
+            DeclareLaunchArgument("row_shift_speed_m_s", default_value="0.40"),
+            DeclareLaunchArgument("row_turn_yaw_rate_rad_s", default_value="0.30"),
+            DeclareLaunchArgument("row_gate_extra_clearance_m", default_value="0.30"),
             DeclareLaunchArgument("row_max_position_variance_m2", default_value="0.04"),
             DeclareLaunchArgument("row_max_tracking_error_m", default_value="0.35"),
-            DeclareLaunchArgument("row_cross_max_speed_m_s", default_value="0.45"),
+            DeclareLaunchArgument("row_cross_max_speed_m_s", default_value="0.60"),
             DeclareLaunchArgument("row_cross_max_acceleration_m_s2", default_value="0.60"),
             DeclareLaunchArgument("row_vio_odometry_topic", default_value="/ov_msckf/odomimu"),
             DeclareLaunchArgument(
@@ -235,6 +236,7 @@ def generate_launch_description():
                             "enable_three_plus_three"
                         ),
                         "row_shift_right_m": LaunchConfiguration("row_shift_right_m"),
+                        "row_gate_extra_clearance_m": LaunchConfiguration("row_gate_extra_clearance_m"),
                         "row_shift_speed_m_s": LaunchConfiguration("row_shift_speed_m_s"),
                         "row_turn_yaw_rate_rad_s": LaunchConfiguration(
                             "row_turn_yaw_rate_rad_s"

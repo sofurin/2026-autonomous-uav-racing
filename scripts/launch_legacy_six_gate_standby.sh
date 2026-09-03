@@ -6,8 +6,9 @@ set -euo pipefail
 # Reject an old overlay that would silently ignore the 3+3 parameter and fly
 # six gates in a straight line. --show-args does not execute launch processes.
 controller_arguments="$(ros2 launch racing_px4_control offboard_mission.launch.py --show-args)"
-if [[ "$controller_arguments" != *enable_three_plus_three* ]]; then
-  printf 'Load the verified six-gate controller overlay before starting.\n' >&2
+if [[ "$controller_arguments" != *enable_three_plus_three* ||
+      "$controller_arguments" != *row_gate_extra_clearance_m* ]]; then
+  printf 'Load the verified turn-first six-gate controller overlay before starting.\n' >&2
   exit 2
 fi
 launch_arguments=()
