@@ -35,10 +35,11 @@ double wrapped_angle(const double angle)
 // POSITION-only tracking needs some lag; keep a soft lead budget separate
 // from the much tighter final-position settle tolerance.
 double row_tracking_advance_s(
-  const double error, const double hard_limit, const double max_speed, const double dt_s)
+  const double error, const double hard_limit, const double max_speed, const double dt_s,
+  const bool aligned_crossing_lag = false)
 {
-  const double full_rate_error = 0.25 * hard_limit;
-  const double hold_error = 0.75 * hard_limit;
+  const double full_rate_error = (aligned_crossing_lag ? 0.50 : 0.25) * hard_limit;
+  const double hold_error = (aligned_crossing_lag ? 0.90 : 0.75) * hard_limit;
   const double scale = std::clamp(
     (hold_error - error) / (hold_error - full_rate_error), 0.0, 1.0);
   // The triangle inequality bounds new error by old error + path travel.
@@ -2185,8 +2186,24 @@ MissionOutput MissionController::row_cross_output(
   const double error = std::hypot(telemetry.x - previous[0],
     telemetry.y - previous[1], telemetry.z - previous[2]);
   const double dt_s = std::clamp(now_s - row_cross_updated_s_, 0.0, 0.2);
+  // Recorded flight: 0.23 m of normal POSITION-only lag slowed the clock to
+  // ~15%. Permit more along-path lead only while lateral/height and yaw are
+  // aligned. Retain the old policy for cross-track error or overshoot, plus
+  // the hard checks on BOTH the old and new reference and the lead budget.
+  const double path_x = gate_cross_target_x_ - gate_cross_start_x_;
+  const double path_y = gate_cross_target_y_ - gate_cross_start_y_;
+  const double path_z = gate_cross_target_z_ - gate_cross_start_z_;
+  const double length = std::hypot(path_x, path_y, path_z);
+  const double along_lag = length > 1e-9 ?
+    ((previous[0] - telemetry.x) * path_x + (previous[1] - telemetry.y) * path_y +
+    (previous[2] - telemetry.z) * path_z) / length : -1.0;
+  const double cross_error = std::sqrt(std::max(0.0, error * error - along_lag * along_lag));
+  const bool aligned_lag = length > 1e-9 && along_lag >= 0.0 &&
+    cross_error <= config_.gate_cross_tolerance_m &&
+    std::isfinite(telemetry.heading) &&
+    std::abs(wrapped_angle(telemetry.heading - active_gate_heading_)) <= 0.10;
   const double advance_s = row_tracking_advance_s(
-    error, config_.row_max_tracking_error_m, config_.row_cross_max_speed_m_s, dt_s);
+    error, config_.row_max_tracking_error_m, config_.row_cross_max_speed_m_s, dt_s, aligned_lag);
   row_cross_elapsed_s_ = std::min(row_cross_trajectory_->duration(),
     row_cross_elapsed_s_ + advance_s);
   row_cross_updated_s_ = now_s;

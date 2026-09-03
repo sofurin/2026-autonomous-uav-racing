@@ -464,6 +464,30 @@ TEST(SixGateMission, ThirdCrossingAndFullTransferCompleteWithLaggingPositionAndY
   EXPECT_NEAR(angle_error(flight.output.target_yaw, start.heading + kPi), 0.0, 1e-8);
 }
 
+TEST(SixGateMission, ThirdCrossingAcceptsRecordedAlongTrackLagButNotCrossTrackLag)
+{
+  for (bool cross_track : {false, true}) {
+    Flight flight{six_gate_config()};
+    flight.start();
+    for (int gate = 0; gate < 2; ++gate) {flight.cross_gate();}
+    flight.begin_crossing();
+    ASSERT_FALSE(::testing::Test::HasFatalFailure());
+    for (int i = 0; i < 5; ++i) {flight.follow_setpoint(); flight.tick();}
+    flight.follow_setpoint();
+    if (cross_track) {flight.telemetry.y -= 0.23;}
+    else {flight.telemetry.x -= 0.23;}
+    flight.telemetry.z += 0.05;
+    flight.tick();
+    ASSERT_EQ(flight.mission.state(), MissionState::GateCross);
+    EXPECT_EQ(flight.mission.target_epoch(), 2U);
+    if (cross_track) {EXPECT_LT(flight.output.continuous_trajectory_speed_scale, 0.3);}
+    else {EXPECT_GT(flight.output.continuous_trajectory_speed_scale, 0.45);}
+    EXPECT_LE(std::hypot(flight.output.target_x - flight.telemetry.x,
+      flight.output.target_y - flight.telemetry.y, flight.output.target_z - flight.telemetry.z),
+      flight.config.row_max_tracking_error_m);
+  }
+}
+
 TEST(SixGateMission, ThirdCrossingStationaryFollowerHoldsWithoutCountingOrAdvancingPastLimit)
 {
   auto config = six_gate_config();
