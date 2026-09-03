@@ -344,4 +344,25 @@ private:
   bool locked_ = false;
 };
 
+inline std::vector<Obstacle> target_tracking_obstacles(
+    const std::vector<Obstacle> &detections,
+    const std::vector<Obstacle> &ring_continuations,
+    const ObsTargetLock &target_lock) {
+  auto tracking = detections;
+  if (target_lock.locked_kind() != ObstacleKind::CircularRing)
+    return tracking;
+  // Only current-frame, independently detected same-cluster ring hypotheses
+  // may continue an already-confirmed circle identity. In particular, a
+  // timeout's fallback to a new spatial target is NOT continuation. Do not
+  // change target kind, thresholds, tracker confirmation, or mission epoch.
+  for (const auto &ring : ring_continuations) {
+    if (ring.kind != ObstacleKind::CircularRing || ring.partial)
+      continue;
+    const auto selection = target_lock.select_target({ring});
+    if (selection && !selection->restart_confirmation)
+      tracking.push_back(ring);
+  }
+  return tracking;
+}
+
 } // namespace racing_perception_cpp

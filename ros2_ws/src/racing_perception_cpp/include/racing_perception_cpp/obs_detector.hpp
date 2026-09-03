@@ -239,8 +239,16 @@ inline const std::vector<ObstacleDetector> &detector_registry() {
   return registry;
 }
 
+// The primary result remains one physical obstacle per cluster. If a full
+// square hides a ring that independently passed the original ring detector,
+// retain that exact observation ONLY for continuation of an existing circle
+// identity. It is not a second batch candidate or evidence for new acquisition.
 inline std::optional<Obstacle>
-arbitrate_cluster_hypotheses(const std::vector<Obstacle> &hypotheses) {
+arbitrate_cluster_hypotheses(
+    const std::vector<Obstacle> &hypotheses,
+    std::optional<Obstacle> *ring_continuation = nullptr) {
+  if (ring_continuation)
+    ring_continuation->reset();
   if (hypotheses.empty())
     return std::nullopt;
 
@@ -248,13 +256,15 @@ arbitrate_cluster_hypotheses(const std::vector<Obstacle> &hypotheses) {
       hypotheses.begin(), hypotheses.end(), [](const Obstacle &obstacle) {
         return obstacle.kind == ObstacleKind::SquareFrame && !obstacle.partial;
       });
-  if (full_square != hypotheses.end())
-    return *full_square;
-
   const auto ring = std::find_if(
       hypotheses.begin(), hypotheses.end(), [](const Obstacle &obstacle) {
         return obstacle.kind == ObstacleKind::CircularRing;
       });
+  if (full_square != hypotheses.end()) {
+    if (ring_continuation && ring != hypotheses.end())
+      *ring_continuation = *ring;
+    return *full_square;
+  }
   const auto partial_square = std::find_if(
       hypotheses.begin(), hypotheses.end(), [](const Obstacle &obstacle) {
         return obstacle.kind == ObstacleKind::SquareFrame && obstacle.partial;
@@ -311,7 +321,10 @@ inline std::vector<Obstacle> detect_obstacles(
     const CameraIntrinsics &intrinsics, const DetectorConfig &config = {},
     std::initializer_list<ObstacleKind> enabled_kinds = {
         ObstacleKind::SquareFrame, ObstacleKind::CircularRing},
-    DetectorTiming *timing = nullptr) {
+    DetectorTiming *timing = nullptr,
+    std::vector<Obstacle> *ring_continuations = nullptr) {
+  if (ring_continuations)
+    ring_continuations->clear();
   using Clock = std::chrono::steady_clock;
   const auto point_cloud_started = Clock::now();
   // 1. Depth → point cloud
@@ -368,8 +381,12 @@ inline std::vector<Obstacle> detect_obstacles(
       if (obstacle)
         hypotheses.push_back(*obstacle);
     }
-    if (auto obstacle = arbitrate_cluster_hypotheses(hypotheses))
+    std::optional<Obstacle> ring_continuation;
+    if (auto obstacle = arbitrate_cluster_hypotheses(
+            hypotheses, ring_continuations ? &ring_continuation : nullptr))
       obstacles.push_back(*obstacle);
+    if (ring_continuation)
+      ring_continuations->push_back(*ring_continuation);
   }
 
   return suppress_cross_shape_aliases(

@@ -361,6 +361,7 @@ private:
       }
 
       detections_.clear();
+      std::vector<Obstacle> ring_continuations;
       const bool run_lookahead =
           processed_frames_ % static_cast<size_t>(lookahead_detection_divisor_) ==
           0;
@@ -375,22 +376,22 @@ private:
                                 depth_image_, *intrinsics_, detector_cfg_,
                                 {ObstacleKind::SquareFrame,
                                  ObstacleKind::CircularRing},
-                                &frame_timing)
+                                &frame_timing, &ring_continuations)
                           : detect_obstacles(depth_image_, *intrinsics_,
                                              detector_cfg_,
                                              {ObstacleKind::SquareFrame},
-                                             &frame_timing);
+                                             &frame_timing, &ring_continuations);
       } else if (square_locked) {
         detections_ = pass_plan.use_full_frame
                           ? detect_obstacles(
                                 depth_image_, *intrinsics_, detector_cfg_,
                                 {ObstacleKind::SquareFrame,
                                  ObstacleKind::CircularRing},
-                                &frame_timing)
+                                &frame_timing, &ring_continuations)
                           : detect_obstacles(proc_depth, proc_intrinsics,
                                              proc_cfg,
                                              {ObstacleKind::SquareFrame},
-                                             &frame_timing);
+                                             &frame_timing, &ring_continuations);
       } else if (enable_circle_detection_) {
         detections_ =
             (pass_plan.evaluated_shape_mask &
@@ -399,11 +400,11 @@ private:
                                 depth_image_, *intrinsics_, detector_cfg_,
                                 {ObstacleKind::SquareFrame,
                                  ObstacleKind::CircularRing},
-                                &frame_timing)
+                                &frame_timing, &ring_continuations)
                           : detect_obstacles(depth_image_, *intrinsics_,
                                              detector_cfg_,
                                              {ObstacleKind::CircularRing},
-                                             &frame_timing);
+                                             &frame_timing, &ring_continuations);
       }
 
       pass_metadata.source_frame_index = source_frame_index;
@@ -431,7 +432,11 @@ private:
             frame_timing.point_count, static_cast<size_t>(proc_depth.rows()),
             static_cast<size_t>(proc_depth.cols()), proc_cfg.pixel_stride);
       }
-      obstacles_ = detections_;
+      // Keep the one-obstacle-per-cluster batch unchanged. The legacy target
+      // can retain its original shape only from a fresh same-cluster fit;
+      // expected-shape filtering and all existing tracking checks still apply.
+      obstacles_ = target_tracking_obstacles(detections_, ring_continuations,
+                                             target_lock_);
       obstacles_.erase(std::remove_if(obstacles_.begin(), obstacles_.end(),
                                       [this](const Obstacle &obstacle) {
                                         return !gate_matches_expected_shape(

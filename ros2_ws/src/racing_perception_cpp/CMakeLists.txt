@@ -26,7 +26,8 @@ install(DIRECTORY include/ DESTINATION include)
 
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
-  ament_add_gtest(test_detector test/test_detector.cpp test/test_partial_continuation.cpp)
+  ament_add_gtest(test_detector test/test_detector.cpp
+    test/test_partial_continuation.cpp test/test_ring_continuation.cpp)
   target_include_directories(test_detector PRIVATE
     ${EIGEN3_INCLUDE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/include

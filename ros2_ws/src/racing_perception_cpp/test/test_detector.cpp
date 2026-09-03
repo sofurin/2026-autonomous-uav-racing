@@ -703,6 +703,57 @@ TEST(ObsDetector, FullSquareHypothesisWinsOverPartialSquareHypothesis) {
   EXPECT_NEAR(selected->quality, 0.20, 1e-9);
 }
 
+TEST(ObsDetector, SameClusterArbitrationRetainsExactRingOnlyForContinuation) {
+  Obstacle square;
+  square.kind = ObstacleKind::SquareFrame;
+  square.center = Eigen::Vector3d(.186811, -.014539, 1.14873);
+  square.quality = .79119;
+  square.width = 1.59588;
+  square.height = .933568;
+  Obstacle ring;
+  ring.kind = ObstacleKind::CircularRing;
+  ring.center = Eigen::Vector3d(.191358, -.070348, 1.149869);
+  ring.quality = .402746;
+  ring.radius = .733467;
+  ring.normal = Eigen::Vector3d(.01, .02, .99975).normalized();
+  ring.plane_rms = .018;
+  ring.cluster_size = 1234;
+  std::optional<Obstacle> continuation;
+  const auto selected = arbitrate_cluster_hypotheses({square, ring}, &continuation);
+  ASSERT_TRUE(selected);
+  EXPECT_EQ(selected->kind, ObstacleKind::SquareFrame);
+  ASSERT_TRUE(continuation);
+  EXPECT_EQ(continuation->kind, ObstacleKind::CircularRing);
+  EXPECT_TRUE(continuation->center.isApprox(ring.center));
+  EXPECT_TRUE(continuation->normal.isApprox(ring.normal));
+  EXPECT_DOUBLE_EQ(continuation->quality, ring.quality);
+  EXPECT_DOUBLE_EQ(continuation->radius, ring.radius);
+  EXPECT_DOUBLE_EQ(continuation->plane_rms, ring.plane_rms);
+  EXPECT_EQ(continuation->cluster_size, ring.cluster_size);
+
+  // An observation from a previous cluster/frame must never be reused.
+  ASSERT_TRUE(arbitrate_cluster_hypotheses({square}, &continuation));
+  EXPECT_FALSE(continuation);
+  continuation = ring;
+  EXPECT_FALSE(arbitrate_cluster_hypotheses({}, &continuation));
+  EXPECT_FALSE(continuation);
+  square.partial = true;
+  ASSERT_TRUE(arbitrate_cluster_hypotheses({square, ring}, &continuation));
+  EXPECT_FALSE(continuation);  // The ordinary ring remains the batch winner.
+}
+
+TEST(ObsDetector, EmptyDepthClearsPreviousFrameRingContinuations) {
+  std::vector<Obstacle> continuations(1);
+  Eigen::Matrix<uint16_t, Eigen::Dynamic, Eigen::Dynamic> depth(32, 32);
+  depth.setZero();
+  const auto detections = detect_obstacles(
+      depth, CameraIntrinsics{100., 100., 16., 16.}, DetectorConfig{},
+      {ObstacleKind::SquareFrame, ObstacleKind::CircularRing}, nullptr,
+      &continuations);
+  EXPECT_TRUE(detections.empty());
+  EXPECT_TRUE(continuations.empty());
+}
+
 TEST(ObsDetector, StrictRingWinsOverPartialSquareOnTheSameCluster) {
   Obstacle partial_square;
   partial_square.kind = ObstacleKind::SquareFrame;
