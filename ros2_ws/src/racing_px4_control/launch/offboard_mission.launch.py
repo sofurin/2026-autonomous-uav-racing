@@ -72,6 +72,10 @@ def generate_launch_description():
             ),
             DeclareLaunchArgument("enable_per_gate_heading", default_value="false"),
             DeclareLaunchArgument("hold_takeoff_yaw", default_value="false"),
+            DeclareLaunchArgument("enable_three_plus_three", default_value="false"),
+            DeclareLaunchArgument("row_shift_right_m", default_value="2.1"),
+            DeclareLaunchArgument("row_shift_speed_m_s", default_value="0.30"),
+            DeclareLaunchArgument("row_turn_yaw_rate_rad_s", default_value="0.35"),
             DeclareLaunchArgument(
                 "max_gate_heading_step_rad", default_value="0.35"
             ),
@@ -222,6 +226,14 @@ def generate_launch_description():
                             "enable_per_gate_heading"
                         ),
                         "hold_takeoff_yaw": LaunchConfiguration("hold_takeoff_yaw"),
+                        "enable_three_plus_three": LaunchConfiguration(
+                            "enable_three_plus_three"
+                        ),
+                        "row_shift_right_m": LaunchConfiguration("row_shift_right_m"),
+                        "row_shift_speed_m_s": LaunchConfiguration("row_shift_speed_m_s"),
+                        "row_turn_yaw_rate_rad_s": LaunchConfiguration(
+                            "row_turn_yaw_rate_rad_s"
+                        ),
                         "max_gate_heading_step_rad": LaunchConfiguration(
                             "max_gate_heading_step_rad"
                         ),

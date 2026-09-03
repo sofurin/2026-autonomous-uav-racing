@@ -119,6 +119,10 @@ public:
     config.gate_guidance_timeout_s = declare_parameter("gate_guidance_timeout_s", 0.5);
     config.enable_per_gate_heading = declare_parameter("enable_per_gate_heading", false);
     config.hold_takeoff_yaw = declare_parameter("hold_takeoff_yaw", false);
+    config.enable_three_plus_three = declare_parameter("enable_three_plus_three", false);
+    config.row_shift_right_m = declare_parameter("row_shift_right_m", 2.1);
+    config.row_shift_speed_m_s = declare_parameter("row_shift_speed_m_s", 0.30);
+    config.row_turn_yaw_rate_rad_s = declare_parameter("row_turn_yaw_rate_rad_s", 0.35);
     config.enable_gate_normal_path = declare_parameter("enable_gate_normal_path", true);
     config.gate_normal_timeout_s = declare_parameter("gate_normal_timeout_s", 0.5);
     config.max_gate_heading_step_rad = declare_parameter(
