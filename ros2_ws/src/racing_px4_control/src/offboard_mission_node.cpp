@@ -123,11 +123,11 @@ public:
     config.enable_three_plus_three = declare_parameter("enable_three_plus_three", false);
     config.row_shift_right_m = declare_parameter("row_shift_right_m", 2.1);
     config.row_shift_speed_m_s = declare_parameter("row_shift_speed_m_s", 0.40);
-    config.row_turn_yaw_rate_rad_s = declare_parameter("row_turn_yaw_rate_rad_s", 0.30);
+    config.row_turn_yaw_rate_rad_s = declare_parameter("row_turn_yaw_rate_rad_s", 0.40);
     config.row_gate_extra_clearance_m = declare_parameter("row_gate_extra_clearance_m", 0.30);
     config.row_max_position_variance_m2 = declare_parameter("row_max_position_variance_m2", 0.04);
     config.row_max_tracking_error_m = declare_parameter("row_max_tracking_error_m", 0.35);
-    config.row_cross_max_speed_m_s = declare_parameter("row_cross_max_speed_m_s", 0.60);
+    config.row_cross_max_speed_m_s = declare_parameter("row_cross_max_speed_m_s", 0.75);
     config.row_cross_max_acceleration_m_s2 = declare_parameter(
       "row_cross_max_acceleration_m_s2", 0.60);
     config.enable_gate_normal_path = declare_parameter("enable_gate_normal_path", true);
