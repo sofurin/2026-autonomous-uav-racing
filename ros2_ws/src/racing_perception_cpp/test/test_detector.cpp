@@ -1037,6 +1037,80 @@ TEST(ObsDetector, CoursePriorKeepsRecordedThirdRingWithClippedNoisyDepth) {
   EXPECT_TRUE(is_guidance_eligible(*selected, 0.30));
 }
 
+TEST(ObsDetector, RecordedCompleteFirstFrameHasUsableFourSideGeometry) {
+  // Synchronized IR shows all four bars, but extreme corner/support depth
+  // pushes the old bounding edge away from the actual upper crossbar.
+  const auto points = load_recorded_depth_cluster("first_gate_20260903_1353_t3p31.txt");
+  ASSERT_EQ(points.size(), 2215U);
+  const auto square = detect_square_frame(points, rectangular_course_prior());
+  ASSERT_TRUE(square.has_value());
+  EXPECT_FALSE(square->partial);
+  EXPECT_TRUE(is_guidance_eligible(*square, 0.30));
+  // Independent broad aperture bounds from the IR opening and calibrated
+  // depth; do not accept the supporting legs as a shifted aperture.
+  EXPECT_NEAR(square->center.x(), 0.0, 0.10);
+  EXPECT_NEAR(square->center.y(), 0.04, 0.10);
+  EXPECT_NEAR(square->center.z(), 1.04, 0.05);
+}
+
+TEST(ObsDetector, CornerExtensionsCannotTurnSolidPanelIntoAnAperture) {
+  std::vector<Eigen::Vector3d> points;
+  for (int ix = 0; ix <= 100; ++ix)
+    for (int iy = 0; iy <= 65; ++iy)
+      points.emplace_back(-1.0 + ix * .02, -.65 + iy * .02, 2.0);
+  for (int ix = 0; ix <= 4; ++ix)
+    for (int iy = 0; iy <= 15; ++iy) {
+      points.emplace_back(1.0 - ix * .02, .65 + iy * .02, 2.0);
+      points.emplace_back(-1.0 + ix * .02, .65 + iy * .02, 2.0);
+    }
+  const auto square = detect_square_frame(points, rectangular_course_prior());
+  if (square) {
+    EXPECT_TRUE(square->partial);
+    EXPECT_FALSE(is_guidance_eligible(*square, 0.30));
+  }
+}
+
+TEST(ObsDetector, RecoveredThickFrameReportsOuterDimensionsNotBarSpacing) {
+  std::vector<Eigen::Vector3d> points;
+  for (int ix = 0; ix <= 100; ++ix)
+    for (int iy = 0; iy <= 65; ++iy) {
+      const double x = -1.0 + ix * .02, y = -.65 + iy * .02;
+      if (std::abs(x) > .65 || std::abs(y) > .37)
+        points.emplace_back(x, y, 2.0);
+    }
+  for (int ix = 0; ix <= 4; ++ix)
+    for (int iy = 0; iy <= 10; ++iy) {
+      points.emplace_back(1.0 - ix * .02, .65 + iy * .02, 2.0);
+      points.emplace_back(-1.0 + ix * .02, .65 + iy * .02, 2.0);
+    }
+  const auto square = detect_square_frame(points, rectangular_course_prior());
+  ASSERT_TRUE(square.has_value());
+  ASSERT_FALSE(square->partial);
+  EXPECT_NEAR(square->width, 2.0, 0.08);
+  EXPECT_NEAR(square->height, 1.3, 0.08);
+  EXPECT_NEAR(square->center.norm(), 2.0, 0.01);
+}
+
+TEST(ObsDetector, RecoveredOuterDimensionsKeepOriginalAspectLimit) {
+  std::vector<Eigen::Vector3d> points;
+  for (int ix = 0; ix <= 120; ++ix)
+    for (int iy = 0; iy <= 55; ++iy) {
+      const double x = -1.2 + ix * .02, y = -.55 + iy * .02;
+      if (std::abs(x) > .60 || std::abs(y) > .35)
+        points.emplace_back(x, y, 2.0);
+    }
+  for (int ix = 0; ix <= 4; ++ix)
+    for (int iy = 0; iy <= 15; ++iy) {
+      points.emplace_back(1.2 - ix * .02, .55 + iy * .02, 2.0);
+      points.emplace_back(-1.2 + ix * .02, .55 + iy * .02, 2.0);
+    }
+  const auto square = detect_square_frame(points, rectangular_course_prior());
+  if (square) {
+    EXPECT_TRUE(square->partial);
+    EXPECT_FALSE(is_guidance_eligible(*square, 0.30));
+  }
+}
+
 TEST(ObsDetector, RecordedFirstSquareCannotPublishTraversableRingOrFullFrame) {
   const auto config = rectangular_course_prior();
   const std::pair<const char *, std::size_t> frames[] = {

@@ -180,7 +180,7 @@ estimate_square_frame(const std::vector<Eigen::Vector3d> &points,
     return std::nullopt;
 
   // --- Frame score (how many points lie on the boundary) ---------------
-  const double edge_band = std::max(0.02, 0.06 * std::min(width, height));
+  double edge_band = std::max(0.02, 0.06 * std::min(width, height));
   int edge_count = 0;
   // Three sides (for example a bottom crossbar and its support legs) also
   // produce a high aggregate frame score. A *full* aperture needs independent
@@ -199,31 +199,98 @@ estimate_square_frame(const std::vector<Eigen::Vector3d> &points,
   std::vector<double> edge_x, edge_y; // boundary points centred on x_mid/y_mid
   edge_x.reserve(N);
   edge_y.reserve(N);
-  for (int i = 0; i < N; ++i) {
-    const double dx = std::abs(std::abs(local_x[i] - x_mid) - width / 2.0);
-    const double dy = std::abs(std::abs(local_y[i] - y_mid) - height / 2.0);
-    if (dx <= edge_band)
-      record_side(local_x[i] < x_mid ? 0 : 1,
-                  (local_y[i] - y_mid) / height + 0.5);
-    if (dy <= edge_band)
-      record_side(local_y[i] < y_mid ? 2 : 3,
-                  (local_x[i] - x_mid) / width + 0.5);
-    if (std::min(dx, dy) <= edge_band) {
-      ++edge_count;
-      edge_x.push_back(local_x[i] - x_mid);
-      edge_y.push_back(local_y[i] - y_mid);
+  const auto measure_boundary = [&]() {
+    edge_count = 0;
+    side_bins = {};
+    edge_x.clear();
+    edge_y.clear();
+    edge_band = std::max(0.02, 0.06 * std::min(width, height));
+    for (int i = 0; i < N; ++i) {
+      const double dx = std::abs(std::abs(local_x[i] - x_mid) - width / 2.0);
+      const double dy = std::abs(std::abs(local_y[i] - y_mid) - height / 2.0);
+      if (dx <= edge_band)
+        record_side(local_x[i] < x_mid ? 0 : 1,
+                    (local_y[i] - y_mid) / height + 0.5);
+      if (dy <= edge_band)
+        record_side(local_y[i] < y_mid ? 2 : 3,
+                    (local_x[i] - x_mid) / width + 0.5);
+      if (std::min(dx, dy) <= edge_band) {
+        ++edge_count;
+        edge_x.push_back(local_x[i] - x_mid);
+        edge_y.push_back(local_y[i] - y_mid);
+      }
+    }
+    int supported = 0;
+    for (const auto &side : side_bins) {
+      const int supported_bins = static_cast<int>(std::count_if(
+        side.begin(), side.end(), [](int count) { return count >= 2; }));
+      if (supported_bins >= 3)
+        ++supported;
+    }
+    return supported;
+  };
+  int supported_sides = measure_boundary();
+  double measured_outer_width = width, measured_outer_height = height;
+  if (supported_sides < 4 && !allow_three_sided_structure) {
+    // Extremal corners and support legs can move the enclosing rectangle
+    // beyond a real crossbar. Estimate the four bar locations from their
+    // interior spans instead; never infer a missing bar from its neighbours.
+    std::array<std::vector<double>, 4> bars;
+    for (int i = 0; i < N; ++i) {
+      const double x = local_x[i] - x_mid, y = local_y[i] - y_mid;
+      if (std::abs(y) < height / 3.0 && std::abs(x) > width / 4.0)
+        bars[x < 0.0 ? 0 : 1].push_back(local_x[i]);
+      if (std::abs(x) < width / 3.0 && std::abs(y) > height / 4.0)
+        bars[y < 0.0 ? 2 : 3].push_back(local_y[i]);
+    }
+    if (std::all_of(bars.begin(), bars.end(),
+                    [](const auto &bar) { return bar.size() >= 6; })) {
+      std::array<double, 4> edge{}, outer_edge{};
+      for (size_t side = 0; side < bars.size(); ++side) {
+        auto &bar = bars[side];
+        const auto middle = bar.begin() + bar.size() / 2;
+        std::nth_element(bar.begin(), middle, bar.end());
+        edge[side] = *middle;
+        const auto outer = bar.begin() + std::min(
+            bar.size() - 1, static_cast<size_t>(bar.size() * (side % 2 == 0 ? .05 : .95)));
+        std::nth_element(bar.begin(), outer, bar.end());
+        outer_edge[side] = *outer;
+      }
+      const double measured_width = edge[1] - edge[0];
+      const double measured_height = edge[3] - edge[2];
+      if (measured_width >= min_size && measured_height >= min_size &&
+          measured_width >= measured_height && measured_width <= max_size &&
+          measured_height <= max_size && measured_width / measured_height <= 2.0) {
+        width = measured_width;
+        height = measured_height;
+        x_mid = (edge[0] + edge[1]) / 2.0;
+        y_mid = (edge[2] + edge[3]) / 2.0;
+        // Side strips alone also fit a solid panel. A measured aperture must
+        // have a sparse interior in this same planar cluster. This is a
+        // geometry rejection, not a certificate that the flight path is free.
+        int interior_points = 0;
+        for (int i = 0; i < N; ++i)
+          if (std::abs(local_x[i] - x_mid) < width / 4.0 &&
+              std::abs(local_y[i] - y_mid) < height / 4.0)
+            ++interior_points;
+        if (interior_points > 0.05 * N)
+          return std::nullopt;
+        supported_sides = measure_boundary();
+        // The batch contract reports outer frame extents, not the separation
+        // between the median support lines used for four-side validation.
+        measured_outer_width = outer_edge[1] - outer_edge[0];
+        measured_outer_height = outer_edge[3] - outer_edge[2];
+        if (measured_outer_width < width || measured_outer_height < height ||
+            measured_outer_width < measured_outer_height ||
+            measured_outer_width / measured_outer_height > 2.0 ||
+            measured_outer_width > max_size || measured_outer_height > max_size)
+          return std::nullopt;
+      }
     }
   }
   const double frame_score = static_cast<double>(edge_count) / N;
   if (frame_score < min_frame_score)
     return std::nullopt;
-  int supported_sides = 0;
-  for (const auto &side : side_bins) {
-    const int supported_bins = static_cast<int>(std::count_if(
-        side.begin(), side.end(), [](int count) { return count >= 2; }));
-    if (supported_bins >= 3)
-      ++supported_sides;
-  }
   if (supported_sides < (allow_three_sided_structure ? 3 : 4))
     return std::nullopt;
 
@@ -272,8 +339,8 @@ estimate_square_frame(const std::vector<Eigen::Vector3d> &points,
   if (frame_normal.z() > 0.0)
     frame_normal = -frame_normal;
 
-  SquareFrameEstimate estimate{center, frame_normal, width,
-                               height, plane_rms,    frame_score};
+  SquareFrameEstimate estimate{center, frame_normal, measured_outer_width,
+                               measured_outer_height, plane_rms, frame_score};
   estimate.axis_x = best_axis_x;
   // Opt-in partials provide shape evidence only. Their bounding-box midpoint
   // is not a reconstructed aperture center and must not authorize guidance.
