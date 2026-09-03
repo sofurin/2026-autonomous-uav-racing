@@ -170,12 +170,12 @@ struct MissionConfig
   bool enable_three_plus_three{false};
   double row_shift_right_m{2.1};
   double row_shift_speed_m_s{0.40};
-  double row_turn_yaw_rate_rad_s{0.40};
+  double row_turn_yaw_rate_rad_s{0.50};
   double row_gate_extra_clearance_m{0.30};
   // Additional transfer-only limits; do not relax the VIO bridge's hard gate.
   double row_max_position_variance_m2{0.04};
   double row_max_tracking_error_m{0.35};
-  double row_cross_max_speed_m_s{0.75};
+  double row_cross_max_speed_m_s{0.90};
   double row_cross_max_acceleration_m_s2{0.60};
   bool enable_gate_normal_path{true};
   double gate_normal_timeout_s{0.5};

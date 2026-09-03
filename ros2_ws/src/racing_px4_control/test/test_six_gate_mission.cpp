@@ -257,7 +257,7 @@ TEST(SixGateMission, ThirdCrossingPositionProfileStartsAtMeasuredPositionWithout
 {
   auto config = six_gate_config();
   config.enable_continuous_gate_trajectory = false;
-  EXPECT_DOUBLE_EQ(config.row_cross_max_speed_m_s, 0.75);
+  EXPECT_DOUBLE_EQ(config.row_cross_max_speed_m_s, 0.90);
   EXPECT_DOUBLE_EQ(config.row_cross_max_acceleration_m_s2, 0.60);
   Flight flight{config, 1.1};
   flight.start();
