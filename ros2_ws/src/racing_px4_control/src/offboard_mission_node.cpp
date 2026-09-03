@@ -124,6 +124,12 @@ public:
     config.row_shift_right_m = declare_parameter("row_shift_right_m", 2.1);
     config.row_shift_speed_m_s = declare_parameter("row_shift_speed_m_s", 0.40);
     config.row_turn_yaw_rate_rad_s = declare_parameter("row_turn_yaw_rate_rad_s", 0.50);
+    config.enable_compact_u_turn = declare_parameter("enable_compact_u_turn", false);
+    config.row_u_turn_standoff_m = declare_parameter("row_u_turn_standoff_m", 1.2);
+    config.row_u_turn_bulge_m = declare_parameter("row_u_turn_bulge_m", 0.45);
+    config.row_u_turn_max_forward_m = declare_parameter("row_u_turn_max_forward_m", 1.6);
+    config.row_u_turn_speed_m_s = declare_parameter("row_u_turn_speed_m_s", 0.65);
+    config.row_u_turn_acceleration_m_s2 = declare_parameter("row_u_turn_acceleration_m_s2", 0.60);
     config.row_gate_extra_clearance_m = declare_parameter("row_gate_extra_clearance_m", 0.30);
     config.row_max_position_variance_m2 = declare_parameter("row_max_position_variance_m2", 0.04);
     config.row_max_tracking_error_m = declare_parameter("row_max_tracking_error_m", 0.35);

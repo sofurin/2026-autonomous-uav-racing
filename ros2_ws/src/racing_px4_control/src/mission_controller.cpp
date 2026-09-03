@@ -232,6 +232,19 @@ std::vector<ArenaVertex> parse_arena_polygon(const std::string & coordinates)
 MissionController::MissionController(MissionConfig config)
 : config_(std::move(config))
 {
+  if (config_.enable_compact_u_turn) {
+    if (!config_.enable_three_plus_three) {
+      throw std::invalid_argument("compact U-turn requires the 3+3 mission");
+    }
+    for (double value : {config_.row_u_turn_standoff_m, config_.row_u_turn_bulge_m,
+      config_.row_u_turn_max_forward_m, config_.row_u_turn_speed_m_s,
+      config_.row_u_turn_acceleration_m_s2})
+    {
+      if (!std::isfinite(value) || value <= 0.0) {
+        throw std::invalid_argument("compact U-turn geometry and rates must be positive");
+      }
+    }
+  }
   if (config_.enable_three_plus_three) {
     if (config_.gate_count != 6U || effective_gate_count() != 6U ||
       !config_.enable_gate_alignment || !config_.enable_gate_crossing ||
@@ -392,6 +405,9 @@ bool MissionController::start(const double now_s)
   gate_guidance_not_before_s_ = -1.0;
   row_progress_m_ = 0.0;
   row_turn_progress_rad_ = 0.0;
+  row_turn_elapsed_s_ = 0.0;
+  row_u_turn_.reset();
+  row_u_turn_start_forward_m_ = 0.0;
   row_settled_since_s_ = -1.0;
   row_cross_trajectory_.reset();
   row_cross_elapsed_s_ = 0.0;
@@ -631,6 +647,27 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
         if (row_is_settled(telemetry, now_s)) {
           transition(MissionState::RowTurn, now_s);
         }
+      } else if (state_ == MissionState::RowTurn && row_u_turn_) {
+        const double error = std::hypot(telemetry.x - gate_search_hold_x_,
+          telemetry.y - gate_search_hold_y_, telemetry.z - gate_search_hold_z_);
+        if (std::abs(wrapped_angle(telemetry.heading - search_heading_)) <= 0.10) {
+          row_turn_elapsed_s_ = std::min(row_u_turn_->duration(), row_turn_elapsed_s_ +
+            row_tracking_advance_s(error, config_.row_max_tracking_error_m,
+            config_.row_u_turn_speed_m_s, dt_s) * vio_search_rate_scale(telemetry));
+        }
+        const auto point = row_u_turn_->sample(row_turn_elapsed_s_);
+        const double forward = point.forward - row_u_turn_start_forward_m_;
+        gate_search_hold_x_ = row_start_x_ + forward * std::cos(home_heading_) -
+          point.right * std::sin(home_heading_);
+        gate_search_hold_y_ = row_start_y_ + forward * std::sin(home_heading_) +
+          point.right * std::cos(home_heading_);
+        search_heading_ = wrapped_angle(home_heading_ + point.yaw);
+        if (const auto fault = row_transfer_fault(telemetry)) {
+          return fail(now_s, telemetry, fault);
+        }
+        if (row_turn_elapsed_s_ >= row_u_turn_->duration() && row_is_settled(telemetry, now_s)) {
+          finish_row_transfer(telemetry, now_s);
+        }
       } else if (state_ == MissionState::RowShift) {
         // Allow bounded lag only along the rightward path. Forward/height
         // misalignment and yaw still stop translation; final settle is unchanged.
@@ -657,9 +694,24 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
       } else {
         const double half_turn = std::acos(-1.0);
         if (row_target_is_tracked(telemetry)) {
-          row_turn_progress_rad_ = std::min(half_turn,
-            row_turn_progress_rad_ + config_.row_turn_yaw_rate_rad_s * dt_s *
-            vio_search_rate_scale(telemetry));
+          // Cosine velocity ramps: continuous yaw rate and acceleration at
+          // start/stop. Keep the existing tracking/VIO pause and position hold.
+          const double rate = config_.row_turn_yaw_rate_rad_s;
+          const double ramp_s = std::min(1.0, half_turn / rate);
+          const double duration_s = half_turn / rate + ramp_s;
+          row_turn_elapsed_s_ = std::min(duration_s,
+            row_turn_elapsed_s_ + dt_s * vio_search_rate_scale(telemetry));
+          const auto ramp_angle = [rate, ramp_s, half_turn](const double t) {
+              return 0.5 * rate * (t - ramp_s / half_turn *
+                std::sin(half_turn * t / ramp_s));
+            };
+          if (row_turn_elapsed_s_ < ramp_s) {
+            row_turn_progress_rad_ = ramp_angle(row_turn_elapsed_s_);
+          } else if (row_turn_elapsed_s_ <= duration_s - ramp_s) {
+            row_turn_progress_rad_ = rate * (row_turn_elapsed_s_ - 0.5 * ramp_s);
+          } else {
+            row_turn_progress_rad_ = half_turn - ramp_angle(duration_s - row_turn_elapsed_s_);
+          }
           search_heading_ = wrapped_angle(home_heading_ + row_turn_progress_rad_);
         }
         if (row_turn_progress_rad_ >= half_turn && row_is_settled(telemetry, now_s)) {
@@ -1107,7 +1159,11 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
           row_turn_progress_rad_ = 0.0;
           search_heading_ = gate_reference_heading_;
           gate_trajectory_active_ = false;
-          if (!row_shift_within_boundary()) {
+          row_u_turn_.reset();
+          if (config_.enable_compact_u_turn && !prepare_compact_u_turn()) {
+            return fail(now_s, telemetry, "compact U-turn geometry, forward limit or boundary invalid");
+          }
+          if (!config_.enable_compact_u_turn && !row_shift_within_boundary()) {
             return fail(now_s, telemetry, "row shift leaves configured flight boundary");
           }
           transition(MissionState::RowBrake, now_s);
@@ -2191,6 +2247,65 @@ bool MissionController::row_is_settled(const Telemetry & telemetry, const double
   return now_s - row_settled_since_s_ >= config_.inter_gate_settle_s;
 }
 
+bool MissionController::prepare_compact_u_turn()
+{
+  row_u_turn_start_forward_m_ = (row_start_x_ - active_gate_center_.x_m) *
+    std::cos(home_heading_) + (row_start_y_ - active_gate_center_.y_m) * std::sin(home_heading_);
+  if (!std::isfinite(row_u_turn_start_forward_m_) || row_u_turn_start_forward_m_ <= 0.0 ||
+    config_.row_u_turn_standoff_m < config_.gate_cross_clearance_m)
+  {
+    return false;
+  }
+  try {
+    row_u_turn_.emplace(row_u_turn_start_forward_m_, config_.row_u_turn_standoff_m,
+      config_.row_shift_right_m, config_.row_u_turn_bulge_m,
+      config_.row_u_turn_speed_m_s, config_.row_u_turn_acceleration_m_s2,
+      config_.row_turn_yaw_rate_rad_s);
+  } catch (const std::invalid_argument &) {
+    return false;
+  }
+  if (row_u_turn_->duration() + config_.inter_gate_settle_s >= config_.phase_timeout_s ||
+    row_u_turn_->max_forward() > config_.row_u_turn_max_forward_m)
+  {
+    return false;
+  }
+  // Enclose the WHOLE curve in a home-frame rectangle. Checking its corners
+  // suffices for the radial boundary; additionally exclude polygon edges
+  // intersecting this rectangle, including concave notches between corners.
+  const double start_forward = (row_start_x_ - home_x_) * std::cos(home_heading_) +
+    (row_start_y_ - home_y_) * std::sin(home_heading_);
+  const double start_right = -(row_start_x_ - home_x_) * std::sin(home_heading_) +
+    (row_start_y_ - home_y_) * std::cos(home_heading_);
+  const double fmin = start_forward - row_u_turn_start_forward_m_ +
+    std::min(row_u_turn_start_forward_m_, config_.row_u_turn_standoff_m);
+  const double fmax = start_forward - row_u_turn_start_forward_m_ + row_u_turn_->max_forward();
+  const double rmin = start_right - config_.row_shift_right_m;
+  const double rmax = start_right;
+  for (double f : {fmin, fmax}) {
+    for (double r : {rmin, rmax}) {
+      if (!target_within_flight_boundary(home_x_ + f * std::cos(home_heading_) -
+        r * std::sin(home_heading_), home_y_ + f * std::sin(home_heading_) +
+        r * std::cos(home_heading_), gate_search_hold_z_)) {return false;}
+    }
+  }
+  for (std::size_t i = 0; i < config_.arena_polygon.size(); ++i) {
+    const auto & a = config_.arena_polygon[i];
+    const auto & b = config_.arena_polygon[(i + 1) % config_.arena_polygon.size()];
+    double lo = 0.0, hi = 1.0;
+    const auto clip = [&lo, &hi](double origin, double delta, double min, double max) {
+        if (std::abs(delta) < 1e-12) {return origin >= min && origin <= max;}
+        double enter = (min - origin) / delta, leave = (max - origin) / delta;
+        if (enter > leave) {std::swap(enter, leave);}
+        lo = std::max(lo, enter);
+        hi = std::min(hi, leave);
+        return lo <= hi;
+      };
+    if (clip(a.forward_m, b.forward_m - a.forward_m, fmin, fmax) &&
+      clip(a.right_m, b.right_m - a.right_m, rmin, rmax)) {return false;}
+  }
+  return true;
+}
+
 bool MissionController::row_shift_within_boundary() const
 {
   const double end_x = row_start_x_ + std::sin(home_heading_) * config_.row_shift_right_m;
@@ -2683,6 +2798,9 @@ void MissionController::capture_home(const Telemetry & telemetry)
 
 void MissionController::transition(const MissionState next, const double now_s)
 {
+  if (next == MissionState::RowTurn) {
+    row_turn_elapsed_s_ = 0.0;
+  }
   if (next == MissionState::RowBrake || next == MissionState::RowShift ||
     next == MissionState::RowTurn)
   {

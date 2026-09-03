@@ -8,6 +8,7 @@
 #include <string>
 
 #include "racing_px4_control/mission_controller.hpp"
+#include "racing_px4_control/compact_u_turn.hpp"
 
 namespace
 {
@@ -784,6 +785,179 @@ TEST(SixGateMission, ShiftAndTurnSetpointsAreRateLimitedEvenAfterDelayedUpdates)
   }
   EXPECT_TRUE(saw_turn);
   EXPECT_EQ(flight.mission.state(), MissionState::GateSearchHold);
+}
+
+TEST(SixGateMission, FasterTurnRampsAtBothEndsAndKeepsRateBound)
+{
+  auto config = six_gate_config();
+  config.row_turn_yaw_rate_rad_s = 0.8;
+  Flight flight{config, 3.10};
+  flight.first_row();
+  flight.reach_transfer_state(MissionState::RowTurn);
+  ASSERT_FALSE(::testing::Test::HasFatalFailure());
+  double previous_rate = 0.0;
+  double peak_rate = 0.0;
+  double elapsed = 0.0;
+  while (flight.mission.state() == MissionState::RowTurn && elapsed < 8.0) {
+    const double before = flight.output.target_yaw;
+    flight.follow_setpoint();
+    flight.tick(0.02);
+    const double rate = angle_error(flight.output.target_yaw, before) / 0.02;
+    EXPECT_GE(rate, -1e-9);
+    EXPECT_LE(rate, 0.8 + 1e-9);
+    EXPECT_LE(std::abs(rate - previous_rate), 0.8 * kPi / 2.0 * 0.02 + 1e-6);
+    peak_rate = std::max(peak_rate, rate);
+    previous_rate = rate;
+    elapsed += 0.02;
+  }
+  EXPECT_EQ(flight.mission.state(), MissionState::RowShift);
+  EXPECT_GT(peak_rate, 0.79);
+  EXPECT_LT(elapsed, 5.5);
+  EXPECT_NEAR(angle_error(flight.output.target_yaw, 3.10 + kPi), 0.0, 1e-8);
+}
+
+TEST(CompactUTurn, ModerateProfileHasBoundedMotionAndCorrectEndpoints)
+{
+  racing_px4_control::CompactUTurn curve{0.8, 1.2, 2.5, 0.45, 0.65, 0.6, 0.6};
+  auto previous = curve.sample(0.0);
+  EXPECT_DOUBLE_EQ(previous.forward, 0.8);
+  EXPECT_DOUBLE_EQ(previous.right, 0.0);
+  const double dt = curve.duration() / 10000.0;
+  double vx = 0.0, vy = 0.0;
+  for (int i = 1; i <= 10000; ++i) {
+    const auto point = curve.sample(i * dt);
+    const double next_vx = (point.forward - previous.forward) / dt;
+    const double next_vy = (point.right - previous.right) / dt;
+    EXPECT_LE(std::hypot(next_vx, next_vy), 0.65 + 1e-6);
+    EXPECT_LE(std::hypot(next_vx - vx, next_vy - vy) / dt, 0.6 + 1e-4);
+    EXPECT_LE(std::abs(point.yaw - previous.yaw) / dt, 0.6 + 1e-6);
+    EXPECT_LE(point.forward, curve.max_forward() + 1e-9);
+    EXPECT_GE(point.forward, 0.8 - 1e-9);
+    EXPECT_LE(point.right, previous.right + 1e-9);
+    previous = point;
+    vx = next_vx;
+    vy = next_vy;
+  }
+  EXPECT_NEAR(previous.forward, 1.2, 1e-9);
+  EXPECT_NEAR(previous.right, -2.5, 1e-9);
+  EXPECT_NEAR(previous.yaw, -kPi, 1e-9);
+  EXPECT_LT(std::hypot(vx, vy), 0.001);
+  EXPECT_LT(curve.max_forward(), 1.6);
+  EXPECT_LT(curve.duration(), 15.0);
+}
+
+TEST(SixGateMission, CompactUTurnEndsAtFourthGateStandoffWithoutSeparateShift)
+{
+  auto config = six_gate_config();
+  config.enable_compact_u_turn = true;
+  config.row_shift_right_m = 2.5;
+  config.row_turn_yaw_rate_rad_s = 0.6;
+  Flight flight{config, 0.7};
+  flight.first_row();
+  ASSERT_FALSE(::testing::Test::HasFatalFailure());
+  const auto start = flight.output;
+  flight.reach_transfer_state(MissionState::RowTurn);
+  ASSERT_FALSE(::testing::Test::HasFatalFailure());
+  bool moved_while_turning = false;
+  for (int i = 0; i < 1500 && flight.mission.state() == MissionState::RowTurn; ++i) {
+    flight.follow_setpoint();
+    flight.tick(0.02);
+    EXPECT_FALSE(flight.output.publish_kinematic_feedforward);
+    EXPECT_EQ(flight.mission.target_epoch(), 3U);
+    if (std::hypot(flight.output.target_x - start.target_x,
+      flight.output.target_y - start.target_y) > 0.2) {moved_while_turning = true;}
+  }
+  EXPECT_TRUE(moved_while_turning);
+  ASSERT_EQ(flight.mission.state(), MissionState::GateSearchHold) << flight.mission.reason();
+  const double dx = flight.output.target_x - start.target_x;
+  const double dy = flight.output.target_y - start.target_y;
+  EXPECT_NEAR(-dx * std::sin(0.7) + dy * std::cos(0.7), -2.5, 1e-6);
+  EXPECT_NEAR(dx * std::cos(0.7) + dy * std::sin(0.7),
+    config.row_u_turn_standoff_m - config.gate_cross_clearance_m -
+    config.row_gate_extra_clearance_m, 1e-6);
+  EXPECT_NEAR(angle_error(flight.output.target_yaw, 0.7 - kPi), 0.0, 1e-6);
+}
+
+TEST(SixGateMission, CompactUTurnPausesForYawLagAndKeepsVioAbort)
+{
+  auto config = six_gate_config();
+  config.enable_compact_u_turn = true;
+  config.row_shift_right_m = 2.5;
+  Flight flight{config};
+  flight.first_row();
+  flight.reach_transfer_state(MissionState::RowTurn);
+  ASSERT_FALSE(::testing::Test::HasFatalFailure());
+  for (int i = 0; i < 50; ++i) {flight.follow_setpoint(); flight.tick();}
+  flight.follow_setpoint();
+  flight.telemetry.heading += 0.2;
+  const auto held = flight.output;
+  flight.tick(0.8);
+  EXPECT_EQ(flight.mission.state(), MissionState::RowTurn);
+  EXPECT_DOUBLE_EQ(flight.output.target_x, held.target_x);
+  EXPECT_DOUBLE_EQ(flight.output.target_y, held.target_y);
+  EXPECT_DOUBLE_EQ(flight.output.target_yaw, held.target_yaw);
+  flight.follow_setpoint();
+  flight.tick();
+  EXPECT_GT(std::hypot(flight.output.target_x - held.target_x,
+    flight.output.target_y - held.target_y), 0.0);
+  flight.telemetry.vio_position_covariance_age_s = 2.0;
+  flight.tick();
+  expect_row_safety_abort(flight);
+}
+
+TEST(SixGateMission, CompactUTurnRejectsForwardLimitAndConcaveBoundaryNotch)
+{
+  auto config = six_gate_config();
+  config.enable_compact_u_turn = true;
+  config.row_shift_right_m = 2.5;
+  Flight reference{config};
+  reference.first_row();
+  ASSERT_FALSE(::testing::Test::HasFatalFailure());
+  const double notch = reference.output.target_x + 0.1;
+  config.arena_polygon = {{-20, -20}, {20, -20}, {20, -1.4},
+    {notch, -1.4}, {notch, -1.1}, {20, -1.1}, {20, 20}, {-20, 20}};
+  Flight boundary{config};
+  boundary.first_row();
+  ASSERT_FALSE(::testing::Test::HasFatalFailure());
+  EXPECT_EQ(boundary.mission.state(), MissionState::AbortLanding);
+  EXPECT_NE(boundary.mission.reason().find("compact U-turn"), std::string::npos);
+  config.arena_polygon.clear();
+  config.row_u_turn_max_forward_m = 1.3;
+  Flight limited{config};
+  limited.first_row();
+  ASSERT_FALSE(::testing::Test::HasFatalFailure());
+  EXPECT_EQ(limited.mission.state(), MissionState::AbortLanding);
+}
+
+TEST(SixGateMission, CompactUTurnContinuesToSixGates)
+{
+  auto config = six_gate_config();
+  config.enable_compact_u_turn = true;
+  config.row_shift_right_m = 2.5;
+  Flight flight{config};
+  flight.first_row();
+  flight.reach_transfer_state(MissionState::GateSearchHold);
+  ASSERT_FALSE(::testing::Test::HasFatalFailure());
+  for (int i = 0; i < 3; ++i) {
+    flight.cross_gate();
+    ASSERT_FALSE(::testing::Test::HasFatalFailure());
+  }
+  EXPECT_EQ(flight.mission.target_epoch(), 6U);
+  EXPECT_EQ(flight.mission.state(), MissionState::SoftDescent);
+}
+
+TEST(CompactUTurn, RejectsInvalidLimits)
+{
+  for (double bad : {0.0, -1.0, std::numeric_limits<double>::infinity(),
+    std::numeric_limits<double>::quiet_NaN()})
+  {
+    EXPECT_THROW((racing_px4_control::CompactUTurn{0.8, 1.2, 2.5, 0.45, bad, 0.6, 0.6}),
+      std::invalid_argument);
+    auto config = six_gate_config();
+    config.enable_compact_u_turn = true;
+    config.row_u_turn_standoff_m = bad;
+    EXPECT_THROW(MissionController{config}, std::invalid_argument);
+  }
 }
 
 TEST(SixGateMission, ShiftStopsAdvancingWhenTheVehicleFallsBehind)

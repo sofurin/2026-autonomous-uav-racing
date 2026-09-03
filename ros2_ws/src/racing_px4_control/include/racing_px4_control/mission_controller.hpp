@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "racing_planning/quintic_segment.hpp"
+#include "racing_px4_control/compact_u_turn.hpp"
 
 namespace racing_px4_control
 {
@@ -169,6 +170,12 @@ struct MissionConfig
   // Optional 3+3 course: right shift and reverse the locked heading after gate 3.
   bool enable_three_plus_three{false};
   double row_shift_right_m{2.1};
+  bool enable_compact_u_turn{false};
+  double row_u_turn_standoff_m{1.2};
+  double row_u_turn_bulge_m{0.45};
+  double row_u_turn_max_forward_m{1.6};
+  double row_u_turn_speed_m_s{0.65};
+  double row_u_turn_acceleration_m_s2{0.60};
   double row_shift_speed_m_s{0.40};
   double row_turn_yaw_rate_rad_s{0.50};
   double row_gate_extra_clearance_m{0.30};
@@ -334,6 +341,7 @@ private:
   MissionOutput row_cross_output(double now_s, const Telemetry & telemetry, MissionOutput output);
   bool row_is_settled(const Telemetry & telemetry, double now_s);
   bool row_shift_within_boundary() const;
+  bool prepare_compact_u_turn();
   void finish_row_transfer(const Telemetry & telemetry, double now_s);
   double effective_gate_cross_clearance() const;
   bool flight_boundary_exceeded(const Telemetry & telemetry) const;
@@ -378,6 +386,9 @@ private:
   double row_start_y_{0.0};
   double row_progress_m_{0.0};
   double row_turn_progress_rad_{0.0};
+  double row_turn_elapsed_s_{0.0};
+  std::optional<CompactUTurn> row_u_turn_{};
+  double row_u_turn_start_forward_m_{0.0};
   double row_updated_s_{0.0};
   double row_settled_since_s_{-1.0};
   std::optional<racing_planning::QuinticSegment> row_cross_trajectory_{};
