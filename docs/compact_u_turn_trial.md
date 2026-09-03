@@ -4,8 +4,10 @@
 
 Opt-in replacement for the third-to-fourth gate transfer only. Gates 3/4 are
 approximately coplanar, parallel, 2.5 m apart laterally, and traversed in opposite
-directions. Row 2 is on takeoff-body LEFT (the user's right after turning around),
-matching the existing six-gate transfer convention. Confirm this side on site.
+directions. Correction after the flight on September 4: row 2 is on takeoff-body
+RIGHT, as explicitly confirmed by the user. The U-turn translation, yaw progression
+and boundary envelope are mirrored together. This differs from the historical
+separate turn/shift convention; that disabled-mode behavior is not changed here.
 The fourth-gate location is a layout prior, NOT a visual detection or obstacle map.
 Altitude stays at the third-gate exit height; legacy acquisition handles gate 4.
 Perception, gate ordering, and gates 1/2/4/5/6 crossing logic are unchanged.
@@ -13,7 +15,7 @@ Perception, gate ordering, and gates 1/2/4/5/6 crossing logic are unchanged.
 ## Trial settings
 
 - `enable_compact_u_turn=true`; otherwise retain turn/shift transfer.
-- `row_shift_right_m=2.5` (right relative to the reversed heading).
+- `row_shift_right_m=2.5` (takeoff-body right for compact U-turn mode).
 - `row_u_turn_standoff_m=1.2`: finish 1.2 m beyond the shared gate plane,
   pointing back toward gate 4. Not an independently measured gate-4 standoff.
 - `row_u_turn_bulge_m=0.45`; `row_u_turn_max_forward_m=1.6`.

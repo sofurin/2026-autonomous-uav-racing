@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Load the newly built control overlay first. No mission start or arming here.
+# Gate 4 is on takeoff-body RIGHT; use the direction-corrected build, not cb8cedc.
 set -euo pipefail
 arguments="$(ros2 launch racing_px4_control offboard_mission.launch.py --show-args)"
 if [[ "$arguments" != *enable_compact_u_turn* ]]; then

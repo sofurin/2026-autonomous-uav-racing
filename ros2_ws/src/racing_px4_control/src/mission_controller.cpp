@@ -2279,8 +2279,8 @@ bool MissionController::prepare_compact_u_turn()
   const double fmin = start_forward - row_u_turn_start_forward_m_ +
     std::min(row_u_turn_start_forward_m_, config_.row_u_turn_standoff_m);
   const double fmax = start_forward - row_u_turn_start_forward_m_ + row_u_turn_->max_forward();
-  const double rmin = start_right - config_.row_shift_right_m;
-  const double rmax = start_right;
+  const double rmin = start_right;
+  const double rmax = start_right + config_.row_shift_right_m;
   for (double f : {fmin, fmax}) {
     for (double r : {rmin, rmax}) {
       if (!target_within_flight_boundary(home_x_ + f * std::cos(home_heading_) -

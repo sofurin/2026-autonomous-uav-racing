@@ -833,14 +833,15 @@ TEST(CompactUTurn, ModerateProfileHasBoundedMotionAndCorrectEndpoints)
     EXPECT_LE(std::abs(point.yaw - previous.yaw) / dt, 0.6 + 1e-6);
     EXPECT_LE(point.forward, curve.max_forward() + 1e-9);
     EXPECT_GE(point.forward, 0.8 - 1e-9);
-    EXPECT_LE(point.right, previous.right + 1e-9);
+    EXPECT_GE(point.right, previous.right - 1e-9);
+    EXPECT_GE(point.yaw, previous.yaw - 1e-9);
     previous = point;
     vx = next_vx;
     vy = next_vy;
   }
   EXPECT_NEAR(previous.forward, 1.2, 1e-9);
-  EXPECT_NEAR(previous.right, -2.5, 1e-9);
-  EXPECT_NEAR(previous.yaw, -kPi, 1e-9);
+  EXPECT_NEAR(previous.right, 2.5, 1e-9);
+  EXPECT_NEAR(previous.yaw, kPi, 1e-9);
   EXPECT_LT(std::hypot(vx, vy), 0.001);
   EXPECT_LT(curve.max_forward(), 1.6);
   EXPECT_LT(curve.duration(), 15.0);
@@ -871,7 +872,7 @@ TEST(SixGateMission, CompactUTurnEndsAtFourthGateStandoffWithoutSeparateShift)
   ASSERT_EQ(flight.mission.state(), MissionState::GateSearchHold) << flight.mission.reason();
   const double dx = flight.output.target_x - start.target_x;
   const double dy = flight.output.target_y - start.target_y;
-  EXPECT_NEAR(-dx * std::sin(0.7) + dy * std::cos(0.7), -2.5, 1e-6);
+  EXPECT_NEAR(-dx * std::sin(0.7) + dy * std::cos(0.7), 2.5, 1e-6);
   EXPECT_NEAR(dx * std::cos(0.7) + dy * std::sin(0.7),
     config.row_u_turn_standoff_m - config.gate_cross_clearance_m -
     config.row_gate_extra_clearance_m, 1e-6);
@@ -914,8 +915,8 @@ TEST(SixGateMission, CompactUTurnRejectsForwardLimitAndConcaveBoundaryNotch)
   reference.first_row();
   ASSERT_FALSE(::testing::Test::HasFatalFailure());
   const double notch = reference.output.target_x + 0.1;
-  config.arena_polygon = {{-20, -20}, {20, -20}, {20, -1.4},
-    {notch, -1.4}, {notch, -1.1}, {20, -1.1}, {20, 20}, {-20, 20}};
+  config.arena_polygon = {{-20, -20}, {20, -20}, {20, 1.1},
+    {notch, 1.1}, {notch, 1.4}, {20, 1.4}, {20, 20}, {-20, 20}};
   Flight boundary{config};
   boundary.first_row();
   ASSERT_FALSE(::testing::Test::HasFatalFailure());

@@ -7,7 +7,7 @@
 namespace racing_px4_control
 {
 // Course-local coordinates: forward along row 1; right along takeoff-body
-// right. Row 2 lies on the negative-right side (right after the half-turn).
+// right. Row 2 lies on takeoff-body RIGHT, independent of the later half-turn.
 // This is a layout-prior POSITION reference, not an obstacle-free certificate.
 class CompactUTurn
 {
@@ -42,7 +42,7 @@ public:
     const double s = u * u * u * (10.0 + u * (-15.0 + 6.0 * u));
     const double theta = pi() * s;
     return {start_ + (finish_ - start_) * (1.0 - std::cos(theta)) / 2.0 +
-      bulge_ * std::sin(theta), -width_ * (1.0 - std::cos(theta)) / 2.0, -theta};
+      bulge_ * std::sin(theta), width_ * (1.0 - std::cos(theta)) / 2.0, theta};
   }
 
   double duration() const {return duration_;}
