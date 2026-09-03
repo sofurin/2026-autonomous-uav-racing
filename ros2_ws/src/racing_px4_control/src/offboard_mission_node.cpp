@@ -126,6 +126,9 @@ public:
     config.row_turn_yaw_rate_rad_s = declare_parameter("row_turn_yaw_rate_rad_s", 0.35);
     config.row_max_position_variance_m2 = declare_parameter("row_max_position_variance_m2", 0.04);
     config.row_max_tracking_error_m = declare_parameter("row_max_tracking_error_m", 0.35);
+    config.row_cross_max_speed_m_s = declare_parameter("row_cross_max_speed_m_s", 0.45);
+    config.row_cross_max_acceleration_m_s2 = declare_parameter(
+      "row_cross_max_acceleration_m_s2", 0.60);
     config.enable_gate_normal_path = declare_parameter("enable_gate_normal_path", true);
     config.gate_normal_timeout_s = declare_parameter("gate_normal_timeout_s", 0.5);
     config.max_gate_heading_step_rad = declare_parameter(

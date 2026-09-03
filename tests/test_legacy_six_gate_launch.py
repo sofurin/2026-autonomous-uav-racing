@@ -45,12 +45,15 @@ def test_six_gate_parameters_default_off_and_forward_overrides():
     assert defaults["row_max_position_variance_m2"] == 0.04
     assert defaults["row_max_tracking_error_m"] == 0.35
     assert defaults["row_vio_odometry_topic"] == "/ov_msckf/odomimu"
+    assert defaults["row_cross_max_speed_m_s"] == 0.45
+    assert defaults["row_cross_max_acceleration_m_s2"] == 0.60
     values = controller_parameters({
         "enable_three_plus_three": "true", "gate_count": "6",
         "hold_takeoff_yaw": "true", "row_shift_right_m": "2.3",
         "row_shift_speed_m_s": "0.25", "row_turn_yaw_rate_rad_s": "0.30",
         "row_max_position_variance_m2": "0.03", "row_max_tracking_error_m": "0.30",
         "row_vio_odometry_topic": "/test/odom",
+        "row_cross_max_speed_m_s": "0.50", "row_cross_max_acceleration_m_s2": "0.70",
     })
     assert values["enable_three_plus_three"] is True
     assert values["gate_count"] == 6
@@ -61,6 +64,8 @@ def test_six_gate_parameters_default_off_and_forward_overrides():
     assert values["row_max_position_variance_m2"] == 0.03
     assert values["row_max_tracking_error_m"] == 0.30
     assert values["row_vio_odometry_topic"] == "/test/odom"
+    assert values["row_cross_max_speed_m_s"] == 0.50
+    assert values["row_cross_max_acceleration_m_s2"] == 0.70
     assert values["auto_start"] is False
     assert values["allow_arming_command"] is False
 

@@ -227,6 +227,7 @@ MissionController::MissionController(MissionConfig config)
     }
     for (const double value : {config_.row_shift_right_m, config_.row_shift_speed_m_s,
       config_.row_max_position_variance_m2, config_.row_max_tracking_error_m,
+      config_.row_cross_max_speed_m_s, config_.row_cross_max_acceleration_m_s2,
       config_.row_turn_yaw_rate_rad_s, config_.gate_cross_tolerance_m,
       config_.preflight_max_speed_m_s, config_.phase_timeout_s})
     {
@@ -373,6 +374,8 @@ bool MissionController::start(const double now_s)
   row_progress_m_ = 0.0;
   row_turn_progress_rad_ = 0.0;
   row_settled_since_s_ = -1.0;
+  row_cross_trajectory_.reset();
+  row_cross_elapsed_s_ = 0.0;
   last_accepted_gate_guidance_s_ = -1.0;
   active_gate_lock_valid_ = false;
   gate_acquire_started_ = false;
@@ -1025,7 +1028,7 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
       // completion target identical to that frozen endpoint; otherwise a
       // newly visible next gate can move gate_cross_target_ while the vehicle
       // is still following the old trajectory and GateCross never completes.
-      if (!gate_trajectory_active_ &&
+      if (!gate_trajectory_active_ && !row_cross_trajectory_ &&
         gate_guidance_is_fresh(telemetry, now_s) &&
         telemetry.gate_forward_distance_m >
         std::max(0.0, config_.gate_cross_visual_servo_min_distance_m) &&
@@ -1034,7 +1037,9 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
         update_gate_cross_visual_target(telemetry);
       }
       }
-      if (gate_cross_reached(telemetry)) {
+      if (gate_cross_reached(telemetry) && (!row_crossing() ||
+        (row_cross_trajectory_ && row_cross_elapsed_s_ >= row_cross_trajectory_->duration())))
+      {
         completed_gate_centers_.push_back(active_gate_center_);
         ++completed_gate_count_;
         target_memory_ = GateTargetMemory{};
@@ -1046,6 +1051,7 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
           gate_search_hold_z_ = gate_cross_target_z_;
           row_start_x_ = gate_search_hold_x_;
           row_start_y_ = gate_search_hold_y_;
+          row_cross_trajectory_.reset();
           row_progress_m_ = 0.0;
           row_turn_progress_rad_ = 0.0;
           search_heading_ = gate_reference_heading_;
@@ -1163,10 +1169,13 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
   {
     begin_takeoff_trajectory(telemetry, now_s);
   }
-  if (state_ == MissionState::GateCross && gate_trajectory_can_start(telemetry)) {
+  if (state_ == MissionState::GateCross && !row_crossing() && gate_trajectory_can_start(telemetry)) {
     begin_gate_trajectory(telemetry, now_s);
   }
   auto output = output_for_state();
+  if (row_crossing()) {
+    return row_cross_output(now_s, telemetry, output);
+  }
   // Also gate the first RowBrake output on the GateCross completion tick.
   if (state_ == MissionState::RowBrake || state_ == MissionState::RowShift ||
     state_ == MissionState::RowTurn)
@@ -1197,6 +1206,14 @@ MissionOutput MissionController::request_operator_land(
   const double now_s, const Telemetry & telemetry)
 {
   if (!telemetry.armed || telemetry.landed) {
+    // A pending RC request can race with status/land-detection callbacks.
+    // In particular, the generic GateCross output is the distant endpoint,
+    // not the gradual third-gate reference: never publish it on this bypass.
+    if (row_crossing() || state_ == MissionState::RowBrake ||
+      state_ == MissionState::RowShift || state_ == MissionState::RowTurn)
+    {
+      return MissionOutput{};
+    }
     return output_for_state();
   }
 
@@ -1220,6 +1237,12 @@ MissionOutput MissionController::request_operator_land(
 
   if (!position_is_fresh(telemetry) || !std::isfinite(telemetry.heading)) {
     return fail(now_s, telemetry, "operator landing requested without valid local position");
+  }
+  if (row_crossing() && row_cross_trajectory_) {
+    const auto reference = row_cross_trajectory_->sample(row_cross_elapsed_s_).position;
+    if (const auto fault = row_reference_fault(telemetry, reference[0], reference[1], reference[2])) {
+      return fail(now_s, telemetry, fault);
+    }
   }
   if (state_ == MissionState::RowBrake || state_ == MissionState::RowShift ||
     state_ == MissionState::RowTurn)
@@ -2002,6 +2025,66 @@ void MissionController::update_search_heading(
 
 const char * MissionController::row_transfer_fault(const Telemetry & telemetry) const
 {
+  return row_reference_fault(telemetry, gate_search_hold_x_, gate_search_hold_y_, gate_search_hold_z_);
+}
+
+bool MissionController::row_crossing() const
+{
+  return config_.enable_three_plus_three && completed_gate_count_ == 2U &&
+         state_ == MissionState::GateCross;
+}
+
+MissionOutput MissionController::row_cross_output(
+  const double now_s, const Telemetry & telemetry, MissionOutput output)
+{
+  if (!std::isfinite(now_s)) {
+    return fail(now_s, telemetry, "row crossing time is invalid");
+  }
+  if (!row_cross_trajectory_) {
+    racing_planning::TrajectoryState start{}, finish{};
+    start.position = {telemetry.x, telemetry.y, telemetry.z};
+    finish.position = {gate_cross_target_x_, gate_cross_target_y_, gate_cross_target_z_};
+    const double distance = std::hypot(finish.position[0] - start.position[0],
+      finish.position[1] - start.position[1], finish.position[2] - start.position[2]);
+    // A rest-to-rest quintic follows the existing straight segment exactly.
+    // Its analytic peak speed/acceleration are 1.875 D/T and (10/sqrt(3)) D/T^2.
+    // This shapes POSITION only; it does not assume the vehicle is at rest or
+    // change the legacy PX4 control mode by enabling kinematic feedforward.
+    const double duration = std::max({0.5,
+      1.875 * distance / config_.row_cross_max_speed_m_s,
+      std::sqrt((10.0 / std::sqrt(3.0)) * distance / config_.row_cross_max_acceleration_m_s2)});
+    if (!std::isfinite(duration) || duration >= config_.phase_timeout_s) {
+      return fail(now_s, telemetry, "row crossing profile exceeds phase timeout");
+    }
+    row_cross_trajectory_.emplace(start, finish, duration);
+    row_cross_elapsed_s_ = 0.0;
+    row_cross_updated_s_ = now_s;
+  }
+  const auto previous = row_cross_trajectory_->sample(row_cross_elapsed_s_).position;
+  if (const auto fault = row_reference_fault(telemetry, previous[0], previous[1], previous[2])) {
+    return fail(now_s, telemetry, fault);
+  }
+  row_cross_elapsed_s_ = std::min(row_cross_trajectory_->duration(),
+    row_cross_elapsed_s_ + std::clamp(now_s - row_cross_updated_s_, 0.0, 0.2));
+  row_cross_updated_s_ = now_s;
+  const auto position = row_cross_trajectory_->sample(row_cross_elapsed_s_).position;
+  if (const auto fault = row_reference_fault(telemetry, position[0], position[1], position[2])) {
+    return fail(now_s, telemetry, fault);
+  }
+  if (!target_within_flight_boundary(position[0], position[1], position[2])) {
+    return fail(now_s, telemetry, "row crossing reference outside flight boundary");
+  }
+  output.target_x = position[0];
+  output.target_y = position[1];
+  output.target_z = position[2];
+  output.continuous_trajectory_active = true;
+  output.continuous_trajectory_speed_scale = 1.0;
+  return output;
+}
+
+const char * MissionController::row_reference_fault(
+  const Telemetry & telemetry, const double x, const double y, const double z) const
+{
   if (!std::isfinite(telemetry.vio_position_variance_m2) ||
     telemetry.vio_position_variance_m2 <= 0.0 ||
     telemetry.vio_position_variance_m2 > config_.row_max_position_variance_m2 ||
@@ -2013,8 +2096,7 @@ const char * MissionController::row_transfer_fault(const Telemetry & telemetry) 
   }
   // Freezing progress still commands the old point. Bound that correction,
   // rather than waiting for the much longer generic phase timeout.
-  const double error = std::hypot(telemetry.x - gate_search_hold_x_,
-    telemetry.y - gate_search_hold_y_, telemetry.z - gate_search_hold_z_);
+  const double error = std::hypot(telemetry.x - x, telemetry.y - y, telemetry.z - z);
   if (!std::isfinite(error) || error > config_.row_max_tracking_error_m) {
     return "row transfer tracking error exceeded limit";
   }

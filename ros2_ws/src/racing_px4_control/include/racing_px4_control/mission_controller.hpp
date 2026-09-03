@@ -174,6 +174,8 @@ struct MissionConfig
   // Additional transfer-only limits; do not relax the VIO bridge's hard gate.
   double row_max_position_variance_m2{0.04};
   double row_max_tracking_error_m{0.35};
+  double row_cross_max_speed_m_s{0.45};
+  double row_cross_max_acceleration_m_s2{0.60};
   bool enable_gate_normal_path{true};
   double gate_normal_timeout_s{0.5};
   double max_gate_heading_step_rad{0.35};
@@ -326,6 +328,9 @@ private:
   void update_search_heading(double now_s, const Telemetry & telemetry);
   bool row_target_is_tracked(const Telemetry & telemetry) const;
   const char * row_transfer_fault(const Telemetry & telemetry) const;
+  const char * row_reference_fault(const Telemetry & telemetry, double x, double y, double z) const;
+  bool row_crossing() const;
+  MissionOutput row_cross_output(double now_s, const Telemetry & telemetry, MissionOutput output);
   bool row_is_settled(const Telemetry & telemetry, double now_s);
   bool row_shift_within_boundary() const;
   void finish_row_turn(const Telemetry & telemetry, double now_s);
@@ -373,6 +378,9 @@ private:
   double row_turn_progress_rad_{0.0};
   double row_updated_s_{0.0};
   double row_settled_since_s_{-1.0};
+  std::optional<racing_planning::QuinticSegment> row_cross_trajectory_{};
+  double row_cross_elapsed_s_{0.0};
+  double row_cross_updated_s_{0.0};
   double gate_guidance_not_before_s_{-1.0};
   double active_gate_heading_{0.0};
   bool active_gate_normal_valid_{false};

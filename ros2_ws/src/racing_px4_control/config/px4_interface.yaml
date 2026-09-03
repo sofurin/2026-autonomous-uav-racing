@@ -68,6 +68,8 @@ offboard_mission:
     row_turn_yaw_rate_rad_s: 0.35
     row_max_position_variance_m2: 0.04
     row_max_tracking_error_m: 0.35
+    row_cross_max_speed_m_s: 0.45
+    row_cross_max_acceleration_m_s2: 0.60
     row_vio_odometry_topic: /ov_msckf/odomimu
     max_gate_heading_step_rad: 0.35
     alignment_gain: 0.7

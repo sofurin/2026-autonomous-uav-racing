@@ -78,6 +78,8 @@ def generate_launch_description():
             DeclareLaunchArgument("row_turn_yaw_rate_rad_s", default_value="0.35"),
             DeclareLaunchArgument("row_max_position_variance_m2", default_value="0.04"),
             DeclareLaunchArgument("row_max_tracking_error_m", default_value="0.35"),
+            DeclareLaunchArgument("row_cross_max_speed_m_s", default_value="0.45"),
+            DeclareLaunchArgument("row_cross_max_acceleration_m_s2", default_value="0.60"),
             DeclareLaunchArgument("row_vio_odometry_topic", default_value="/ov_msckf/odomimu"),
             DeclareLaunchArgument(
                 "max_gate_heading_step_rad", default_value="0.35"
@@ -241,6 +243,10 @@ def generate_launch_description():
                             "row_max_position_variance_m2"
                         ),
                         "row_max_tracking_error_m": LaunchConfiguration("row_max_tracking_error_m"),
+                        "row_cross_max_speed_m_s": LaunchConfiguration("row_cross_max_speed_m_s"),
+                        "row_cross_max_acceleration_m_s2": LaunchConfiguration(
+                            "row_cross_max_acceleration_m_s2"
+                        ),
                         "row_vio_odometry_topic": LaunchConfiguration("row_vio_odometry_topic"),
                         "max_gate_heading_step_rad": LaunchConfiguration(
                             "max_gate_heading_step_rad"
