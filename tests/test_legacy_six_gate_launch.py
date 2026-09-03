@@ -135,6 +135,9 @@ def test_parameters_survive_bringup_and_hardware_include_context(monkeypatch):
         "enable_three_plus_three": "true", "gate_count": "6",
         "hold_takeoff_yaw": "true", "row_shift_right_m": "2.2",
         "gate_search_full_rotation": "false",
+        "row_max_position_variance_m2": "0.03", "row_max_tracking_error_m": "0.30",
+        "row_cross_max_speed_m_s": "0.50", "row_cross_max_acceleration_m_s2": "0.70",
+        "row_vio_odometry_topic": "/test/nested_odom",
     })
     for filename, child_name in [
         ("gate_alignment.launch.py", "hardware.launch.py"),
@@ -175,6 +178,11 @@ def test_parameters_survive_bringup_and_hardware_include_context(monkeypatch):
     assert params["enable_three_plus_three"] is True
     assert params["gate_count"] == 6
     assert params["row_shift_right_m"] == 2.2
+    assert params["row_max_position_variance_m2"] == 0.03
+    assert params["row_max_tracking_error_m"] == 0.30
+    assert params["row_cross_max_speed_m_s"] == 0.50
+    assert params["row_cross_max_acceleration_m_s2"] == 0.70
+    assert params["row_vio_odometry_topic"] == "/test/nested_odom"
     assert params["hold_takeoff_yaw"] is True
     assert params["enable_gate_crossing"] is True
     assert params["enable_gate_alignment"] is True

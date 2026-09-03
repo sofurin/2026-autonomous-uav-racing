@@ -103,3 +103,14 @@ docker exec ros2_humble_main bash /root/docker_ws/run/launch_legacy_six_241d908_
 这会比原第三门位置阶跃慢，可能延长低纹理墙占满视野的时间，因此“指令更平滑”不等于 VIO 一定更好。保留上述提前退出保护；下一次试飞必须比较第三门末端实测速度、方差、实际停点和相机画面，不以正常计数当作穿越/转场安全证明。低纹理环境仍需独立定位改进或实际净空、可见纹理条件改善，不能单靠放宽方差阈值继续飞。
 
 减速增量先以三个黑盒测试得到 2 fail / 1 pass，再实现。内部复核的两处遗漏均另写失败测试后修复：推进参考前先查上一拍追踪偏差，避免新参考掩盖超限；人工降落请求与 landed/armed 回调交错时，不允许提前返回原远端终点。最终本地 C++ **121＋34＝155 项通过**、无 disabled；19 项启动/VIO Python 契约通过。包含非零 yaw、减速完整性、虚拟时间限幅、保护优先级、重启新原点、原三门兼容。构建成功，尚无该版本真机飞行证据。
+
+### 候选 802c6ac 已在 NUC 构建（未启动）
+
+- NUC 当前 IP `10.149.59.126`，SSH 与源码上传成功。
+- 独立目录 `/root/docker_ws/candidate_worktrees/control-six-brake-802c6ac`，只部署控制器包及六门启动脚本，不覆盖视觉、VIO、影子目录。
+- NUC 容器内构建约 64 秒，C++ 121＋34 项全部通过，0 failed / 0 disabled。
+- 控制器二进制 SHA256：`10ba2651b7f790038808ad0c3ee9b383ec9b86f9305509ac99996366cbd83bb2`。
+- 新入口 `/root/docker_ws/run/launch_legacy_six_brake_802c6ac_standby.sh`，校验二进制和各 overlay 包前缀，固定上述候选参数；自身 SHA256：`916197e91cc06212cc38c7448f0c9469dd10b4d350d328cecc93bc9ab4d846c0`。
+- 仅运行该入口的 `--check-only`，退出码 0；检查前后容器都只有 bash、ROS CLI daemon 等基础进程，无相机、VIO、控制器、影子或录包进程。没有调用任务开始、解锁或起飞。
+- 原三门入口 SHA256 仍为 `43b3b89c70b0031c1dc45ddf5e593df62a830a8f35ab05b26f52727ac16f7142`；原 241d908 六门入口仍为 `aa617cf410ec2b44d27a660c7aa1db9320b275ea34e7beeaf73ec110a6324173`。旧二进制目录保留用于比较和回退，不自动切回有已知后退问题的版本。
+- 本地新增从 gate_alignment → hardware → offboard 的五个新参数继承求值检查，19 项 Python 契约仍全部通过。CLI/求值检查不等于节点运行时参数事件或飞行验证；下一包需再核实实际参数和轨迹效果。
