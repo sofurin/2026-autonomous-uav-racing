@@ -542,6 +542,265 @@ TEST(MissionController, GateSearchTransitionsToAlignmentAtConfirmedGate)
   EXPECT_NEAR(held.target_z, -0.65, 1e-6);
 }
 
+TEST(MissionController, FirstGateTakeoffHoldsSafeAltitudeWhileConfirmingGuidance)
+{
+  MissionConfig config{};
+  config.allow_mission_start = true;
+  config.enable_gate_alignment = true;
+  config.gate_search_hold_mode = true;
+  config.preflight_stable_s = 0.0;
+  config.warmup_duration_s = 0.0;
+  config.takeoff_altitude_m = 1.5;
+  config.gate_search_min_altitude_m = 1.0;
+  config.gate_acquire_hold_s = 0.4;
+  config.gate_acquire_evidence_window_s = 0.6;
+  config.gate_acquire_min_observations = 4;
+  MissionController mission{config};
+  auto telemetry = valid_telemetry();
+
+  advance_gate_search_to_takeoff(mission, telemetry);
+  telemetry.gate_guidance_valid = true;
+  telemetry.gate_guidance_age_s = 0.0;
+  telemetry.gate_forward_distance_m = 1.5;
+  telemetry.z = -0.99;
+  const auto below_minimum = mission.update(0.35, telemetry);
+  EXPECT_EQ(mission.state(), MissionState::Takeoff);
+  EXPECT_NEAR(below_minimum.target_z, -1.5, 1e-6);
+
+  telemetry.z = -1.06;
+  const auto candidate = mission.update(0.4, telemetry);
+  EXPECT_EQ(mission.state(), MissionState::Takeoff);
+  EXPECT_TRUE(candidate.publish_setpoint);
+  EXPECT_NEAR(candidate.target_z, -1.06, 1e-6);
+  EXPECT_NEAR(candidate.target_x, 0.0, 1e-6);
+  EXPECT_NEAR(candidate.target_y, 0.0, 1e-6);
+  EXPECT_NEAR(candidate.target_yaw, 0.0, 1e-6);
+
+  mission.update(0.5, telemetry);
+  mission.update(0.6, telemetry);
+  // Four observations over the recorded 0.398 s window still do not satisfy
+  // the existing 0.4 s confirmation hold, but must not command a climb away.
+  const auto still_confirming = mission.update(0.798, telemetry);
+  EXPECT_EQ(mission.state(), MissionState::Takeoff);
+  EXPECT_NEAR(still_confirming.target_z, -1.06, 1e-6);
+
+  mission.update(0.81, telemetry);
+  EXPECT_EQ(mission.state(), MissionState::GateAlign);
+}
+
+TEST(MissionController, FirstGateTakeoffResumesClimbAfterCandidateLoss)
+{
+  MissionConfig config{};
+  config.allow_mission_start = true;
+  config.enable_gate_alignment = true;
+  config.gate_search_hold_mode = true;
+  config.preflight_stable_s = 0.0;
+  config.warmup_duration_s = 0.0;
+  config.takeoff_altitude_m = 1.5;
+  config.gate_search_min_altitude_m = 1.0;
+  config.gate_acquire_hold_s = 0.4;
+  config.gate_acquire_dropout_grace_s = 0.15;
+  config.gate_acquire_evidence_window_s = 0.6;
+  config.gate_acquire_min_observations = 4;
+  MissionController mission{config};
+  auto telemetry = valid_telemetry();
+
+  advance_gate_search_to_takeoff(mission, telemetry);
+  telemetry.z = -1.06;
+  telemetry.gate_guidance_valid = true;
+  telemetry.gate_guidance_age_s = 0.0;
+  telemetry.gate_forward_distance_m = 1.5;
+  mission.update(0.4, telemetry);
+  mission.update(0.5, telemetry);
+
+  telemetry.gate_guidance_valid = false;
+  telemetry.gate_guidance_age_s = 0.08;
+  const auto brief_dropout = mission.update(0.58, telemetry);
+  EXPECT_EQ(mission.state(), MissionState::Takeoff);
+  EXPECT_NEAR(brief_dropout.target_z, -1.06, 1e-6);
+
+  telemetry.gate_guidance_age_s = 0.30;
+  const auto lost = mission.update(0.8, telemetry);
+  EXPECT_EQ(mission.state(), MissionState::Takeoff);
+  EXPECT_NEAR(lost.target_z, -1.5, 1e-6);
+  EXPECT_NEAR(lost.target_x, 0.0, 1e-6);
+  EXPECT_NEAR(lost.target_y, 0.0, 1e-6);
+  EXPECT_NEAR(lost.target_yaw, 0.0, 1e-6);
+
+  telemetry.gate_guidance_valid = true;
+  telemetry.gate_guidance_age_s = 0.0;
+  mission.update(0.9, telemetry);
+  const auto reacquiring = mission.update(1.2, telemetry);
+  EXPECT_EQ(mission.state(), MissionState::Takeoff);
+  EXPECT_NEAR(reacquiring.target_z, -1.06, 1e-6);
+
+  // The full hold has elapsed, but only three new observations exist.
+  mission.update(1.31, telemetry);
+  EXPECT_EQ(mission.state(), MissionState::Takeoff);
+  mission.update(1.32, telemetry);
+  EXPECT_EQ(mission.state(), MissionState::GateAlign);
+}
+
+TEST(MissionController, FirstGateTakeoffRejectsInvalidWrongShapeAndStaleGuidance)
+{
+  MissionConfig config{};
+  config.allow_mission_start = true;
+  config.enable_gate_alignment = true;
+  config.gate_search_hold_mode = true;
+  config.preflight_stable_s = 0.0;
+  config.warmup_duration_s = 0.0;
+  config.takeoff_altitude_m = 1.5;
+  config.gate_search_min_altitude_m = 1.0;
+  config.gate_acquire_hold_s = 0.4;
+  config.task_sequence = {GateShape::Rectangle};
+  MissionController mission{config};
+  auto telemetry = valid_telemetry();
+
+  advance_gate_search_to_takeoff(mission, telemetry);
+  telemetry.z = -1.06;
+  telemetry.gate_shape = GateShape::Rectangle;
+  telemetry.gate_forward_distance_m = 1.5;
+  telemetry.gate_guidance_valid = false;
+  telemetry.gate_guidance_age_s = 0.0;
+  const auto invalid = mission.update(0.4, telemetry);
+  EXPECT_EQ(mission.state(), MissionState::Takeoff);
+  EXPECT_NEAR(invalid.target_z, -1.5, 1e-6);
+
+  telemetry.gate_guidance_valid = true;
+  telemetry.gate_shape = GateShape::Circle;
+  const auto wrong_shape = mission.update(0.5, telemetry);
+  EXPECT_EQ(mission.state(), MissionState::Takeoff);
+  EXPECT_NEAR(wrong_shape.target_z, -1.5, 1e-6);
+
+  telemetry.gate_shape = GateShape::Rectangle;
+  telemetry.gate_guidance_age_s = config.gate_guidance_timeout_s + 0.01;
+  const auto stale = mission.update(0.6, telemetry);
+  EXPECT_EQ(mission.state(), MissionState::Takeoff);
+  EXPECT_NEAR(stale.target_z, -1.5, 1e-6);
+}
+
+TEST(MissionController, FirstGateTakeoffCandidateHoldCannotExtendPhaseTimeout)
+{
+  MissionConfig config{};
+  config.allow_mission_start = true;
+  config.enable_gate_alignment = true;
+  config.gate_search_hold_mode = true;
+  config.preflight_stable_s = 0.0;
+  config.warmup_duration_s = 0.0;
+  config.takeoff_altitude_m = 1.5;
+  config.gate_search_min_altitude_m = 1.0;
+  config.phase_timeout_s = 1.0;
+  config.gate_acquire_hold_s = 0.4;
+  config.gate_acquire_evidence_window_s = 0.1;
+  config.gate_acquire_min_observations = 4;
+  MissionController mission{config};
+  auto telemetry = valid_telemetry();
+
+  advance_gate_search_to_takeoff(mission, telemetry);
+  telemetry.z = -1.06;
+  telemetry.gate_guidance_valid = true;
+  telemetry.gate_guidance_age_s = 0.0;
+  telemetry.gate_forward_distance_m = 1.5;
+  // Fresh but sparse evidence never reaches the original observation count.
+  // It must not continually restart the Takeoff phase's absolute timeout.
+  for (const double now_s : {0.4, 0.6, 0.8, 1.0, 1.2}) {
+    const auto held = mission.update(now_s, telemetry);
+    EXPECT_EQ(mission.state(), MissionState::Takeoff);
+    EXPECT_NEAR(held.target_z, -1.06, 1e-6);
+  }
+
+  const auto timed_out = mission.update(1.31, telemetry);
+  EXPECT_EQ(mission.state(), MissionState::AbortLanding);
+  EXPECT_TRUE(timed_out.request_land);
+  EXPECT_EQ(mission.reason(), "mission phase timed out");
+}
+
+TEST(MissionController, FirstGateTakeoffHoldPausesAndRestartsContinuousTrajectory)
+{
+  MissionConfig config{};
+  config.allow_mission_start = true;
+  config.enable_gate_alignment = true;
+  config.gate_search_hold_mode = true;
+  config.enable_continuous_gate_trajectory = true;
+  config.use_landing_target = true;
+  config.landing_forward_offset_m = 0.5;
+  config.landing_right_offset_m = 0.25;
+  config.preflight_stable_s = 0.0;
+  config.warmup_duration_s = 0.0;
+  config.takeoff_altitude_m = 1.5;
+  config.gate_search_min_altitude_m = 1.0;
+  config.gate_acquire_hold_s = 0.4;
+  config.gate_acquire_dropout_grace_s = 0.15;
+  MissionController mission{config};
+  auto telemetry = valid_telemetry();
+
+  advance_gate_search_to_takeoff(mission, telemetry);
+  telemetry.z = -1.06;
+  telemetry.gate_guidance_valid = true;
+  telemetry.gate_guidance_age_s = 0.0;
+  telemetry.gate_forward_distance_m = 1.5;
+  const auto held = mission.update(0.4, telemetry);
+  EXPECT_EQ(mission.state(), MissionState::Takeoff);
+  EXPECT_NEAR(held.target_z, -1.06, 1e-6);
+  EXPECT_NEAR(held.target_x, 0.0, 1e-6);
+  EXPECT_NEAR(held.target_y, 0.0, 1e-6);
+  EXPECT_NEAR(held.target_velocity[2], 0.0, 1e-6);
+  EXPECT_NEAR(held.target_acceleration[2], 0.0, 1e-6);
+
+  telemetry.gate_guidance_valid = false;
+  telemetry.gate_guidance_age_s = 0.08;
+  const auto brief_dropout = mission.update(0.48, telemetry);
+  EXPECT_EQ(mission.state(), MissionState::Takeoff);
+  EXPECT_NEAR(brief_dropout.target_z, -1.06, 1e-6);
+
+  // Resume from the measured pose after the hold, not the old takeoff curve.
+  telemetry.z = -1.08;
+  telemetry.gate_guidance_age_s = 0.3;
+  const auto resumed = mission.update(0.7, telemetry);
+  EXPECT_EQ(mission.state(), MissionState::Takeoff);
+  EXPECT_TRUE(resumed.publish_kinematic_feedforward);
+  EXPECT_NEAR(resumed.target_z, -1.08, 1e-6);
+
+  telemetry.gate_guidance_age_s = 0.5;
+  const auto climbing = mission.update(0.9, telemetry);
+  EXPECT_EQ(mission.state(), MissionState::Takeoff);
+  EXPECT_LT(climbing.target_z, -1.08);
+  EXPECT_GT(climbing.target_z, -1.5);
+  EXPECT_LT(climbing.target_velocity[2], 0.0);
+}
+
+TEST(MissionController, FirstGateTakeoffKeepsCandidateHoldNearClimbCap)
+{
+  MissionConfig config{};
+  config.allow_mission_start = true;
+  config.enable_gate_alignment = true;
+  config.gate_search_hold_mode = true;
+  config.preflight_stable_s = 0.0;
+  config.warmup_duration_s = 0.0;
+  config.takeoff_altitude_m = 1.5;
+  config.gate_search_min_altitude_m = 1.0;
+  config.gate_acquire_hold_s = 0.4;
+  config.gate_acquire_dropout_grace_s = 0.15;
+  MissionController mission{config};
+  auto telemetry = valid_telemetry();
+  advance_gate_search_to_takeoff(mission, telemetry);
+  telemetry.z = -1.44;
+  telemetry.gate_guidance_valid = true;
+  telemetry.gate_guidance_age_s = 0.0;
+  telemetry.gate_forward_distance_m = 1.5;
+  EXPECT_NEAR(mission.update(0.4, telemetry).target_z, -1.44, 1e-6);
+  telemetry.z = -1.46;
+  telemetry.gate_guidance_valid = false;
+  telemetry.gate_guidance_age_s = 0.08;
+  const auto held = mission.update(0.48, telemetry);
+  EXPECT_EQ(mission.state(), MissionState::Takeoff);
+  EXPECT_NEAR(held.target_z, -1.44, 1e-6);
+  telemetry.gate_guidance_age_s = 0.3;
+  const auto resumed = mission.update(0.7, telemetry);
+  EXPECT_EQ(mission.state(), MissionState::GateSearchHold);
+  EXPECT_NEAR(resumed.target_z, -1.5, 1e-6);
+}
+
 TEST(MissionController, GateSearchHoldsAtConfiguredCapWithoutDetection)
 {
   MissionConfig config{};

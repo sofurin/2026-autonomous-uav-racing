@@ -434,6 +434,8 @@ private:
   double gate_cross_start_z_{0.0};
   double gate_cross_distance_m_{0.0};
   bool takeoff_trajectory_active_{false};
+  bool takeoff_gate_hold_active_{false};
+  double takeoff_gate_hold_z_{0.0};
   double takeoff_trajectory_elapsed_s_{0.0};
   double takeoff_trajectory_last_update_s_{0.0};
   std::optional<racing_planning::QuinticSegment> takeoff_trajectory_{};

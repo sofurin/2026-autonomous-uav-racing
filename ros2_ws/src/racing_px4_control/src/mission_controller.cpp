@@ -391,6 +391,7 @@ bool MissionController::start(const double now_s)
   gate_cross_distance_m_ = 0.0;
   takeoff_trajectory_active_ = false;
   takeoff_trajectory_.reset();
+  takeoff_gate_hold_active_ = false;
   gate_trajectory_active_ = false;
   gate_entry_trajectory_.reset();
   gate_exit_trajectory_.reset();
@@ -508,6 +509,11 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
           gate_acquisition_guidance_fresh_ = false;
         }
         const bool vertical_ready = gate_vertical_error_within_search_band(telemetry);
+        const bool preserve_candidate_view = !telemetry.landed &&
+          altitude >= config_.gate_search_min_altitude_m &&
+          altitude <= config_.max_altitude_m && gate_acquire_started_ &&
+          target_memory_.candidate_valid &&
+          (gate_acquisition_guidance_fresh_ ? vertical_ready : takeoff_gate_hold_active_);
         if (!telemetry.landed && acquisition_confirmed && vertical_ready) {
           begin_gate_alignment(telemetry, now_s);
         } else if (!telemetry.landed && gate_acquisition_guidance_fresh_ &&
@@ -524,13 +530,28 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
           update_gate_search_vertical_target(telemetry);
           search_last_update_s_ = now_s;
           transition(MissionState::GateSearchHold, now_s);
-        } else if (search_cap_reached) {
+        } else if (search_cap_reached &&
+          !(takeoff_gate_hold_active_ && preserve_candidate_view))
+        {
           gate_search_hold_x_ = home_x_;
           gate_search_hold_y_ = home_y_;
           gate_search_hold_z_ = home_z_ - search_altitude;
           search_is_reacquisition_ = false;
           transition(MissionState::GateSearchHold, now_s);
         }
+        // Keep a credible first view in frame while the unchanged acquisition
+        // evidence matures. A brief dropout retains this target only while
+        // gate_acquisition_confirmed() retains its candidate. The existing
+        // Takeoff phase timeout bounds even continuously drifting candidates.
+        const bool hold_candidate = state_ == MissionState::Takeoff && preserve_candidate_view;
+        if (hold_candidate && !takeoff_gate_hold_active_) {
+          takeoff_gate_hold_z_ = telemetry.z;
+          // Do not let the smooth takeoff reference override the hold or
+          // later resume a stale polynomial. Release rebuilds from telemetry.
+          takeoff_trajectory_active_ = false;
+          takeoff_trajectory_.reset();
+        }
+        takeoff_gate_hold_active_ = hold_candidate;
       } else if (target_reached(
           telemetry, home_x_, home_y_, home_z_ - config_.takeoff_altitude_m))
       {
@@ -1164,7 +1185,11 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
       break;
   }
 
-  if (state_ == MissionState::Takeoff && config_.enable_continuous_gate_trajectory &&
+  if (state_ != MissionState::Takeoff) {
+    takeoff_gate_hold_active_ = false;
+  }
+  if (state_ == MissionState::Takeoff && !takeoff_gate_hold_active_ &&
+    config_.enable_continuous_gate_trajectory &&
     !takeoff_trajectory_active_)
   {
     begin_takeoff_trajectory(telemetry, now_s);
@@ -1184,7 +1209,11 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
       return fail(now_s, telemetry, fault);
     }
   }
-  if (state_ == MissionState::Takeoff && takeoff_trajectory_active_) {
+  if (state_ == MissionState::Takeoff && takeoff_gate_hold_active_) {
+    output.target_x = home_x_;
+    output.target_y = home_y_;
+    output.target_z = takeoff_gate_hold_z_;
+  } else if (state_ == MissionState::Takeoff && takeoff_trajectory_active_) {
     apply_takeoff_trajectory(now_s, telemetry, output);
   } else if (state_ == MissionState::GateCross && gate_trajectory_active_) {
     apply_gate_trajectory(now_s, telemetry, output);
