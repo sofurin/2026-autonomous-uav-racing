@@ -518,6 +518,12 @@ class SquareGateDetectorNode(Node):
                         opening_diameter_m=(
                             self._expected_circle_opening_diameter_m
                         ),
+                        min_opening_diameter_m=(
+                            self._circle_config.min_gate_diameter_m
+                        ),
+                        max_opening_diameter_m=(
+                            self._circle_config.max_gate_diameter_m
+                        ),
                     ),
                     measured_width_m=detection.estimate.diameter,
                     measured_height_m=detection.estimate.diameter,
@@ -635,12 +641,15 @@ class SquareGateDetectorNode(Node):
 
         opening_size = Vector3Stamped()
         opening_size.header = pose.header
+        # Keep the legacy topic's contract: this channel is the configured
+        # nominal opening, while the measured size is published separately on
+        # /perception/square_gate/size and is used for circle clearance.
         if isinstance(observation.opening, CircularOpening):
-            opening_size.vector.x = observation.opening.diameter_m
-            opening_size.vector.y = observation.opening.diameter_m
+            opening_size.vector.x = self._expected_circle_opening_diameter_m
+            opening_size.vector.y = self._expected_circle_opening_diameter_m
         else:
-            opening_size.vector.x = observation.opening.width_m
-            opening_size.vector.y = observation.opening.height_m
+            opening_size.vector.x = self._expected_opening_width_m
+            opening_size.vector.y = self._expected_opening_height_m
         self._opening_size_publisher.publish(opening_size)
 
         confidence = Float32()

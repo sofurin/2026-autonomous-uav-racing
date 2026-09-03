@@ -287,6 +287,7 @@ private:
   void release_target() {
     target_lock_.reset();
     tracker_.reset();
+    tracked_ring_radius_m_.reset();
   }
 
   void expected_shape_callback(const std_msgs::msg::String::SharedPtr msg) {
@@ -563,18 +564,48 @@ private:
     return depth;
   }
 
-  RingPassageEnvelope ring_passage() const {
+  RingPassageEnvelope ring_passage(
+      const std::optional<double> &measured_radius_m = std::nullopt) const {
+    const double nominal_radius_m =
+        0.5 * expected_circle_opening_diameter_m_;
+    const double opening_radius_m = measured_radius_m
+                                        ? effective_ring_opening_radius(
+                                              nominal_radius_m,
+                                              *measured_radius_m,
+                                              detector_cfg_.min_ring_radius_m,
+                                              detector_cfg_.max_ring_radius_m)
+                                        : nominal_radius_m;
     return RingPassageEnvelope{
-        0.5 * expected_circle_opening_diameter_m_,
+        opening_radius_m,
         0.5 * std::hypot(passage_.airframe_width_m, passage_.airframe_height_m),
         ring_safety_margin_m_};
   }
 
+  void update_tracked_ring_radius(double measured_radius_m) {
+    if (!std::isfinite(measured_radius_m) ||
+        measured_radius_m < detector_cfg_.min_ring_radius_m ||
+        measured_radius_m > detector_cfg_.max_ring_radius_m)
+      return;
+    if (!tracked_ring_radius_m_) {
+      tracked_ring_radius_m_ = measured_radius_m;
+      return;
+    }
+    // Match the center tracker smoothing so a single noisy radius fit cannot
+    // suddenly widen or shrink the control-facing passage envelope.
+    constexpr double kRingRadiusSmoothingAlpha = 0.35;
+    *tracked_ring_radius_m_ =
+        kRingRadiusSmoothingAlpha * measured_radius_m +
+        (1.0 - kRingRadiusSmoothingAlpha) * *tracked_ring_radius_m_;
+  }
+
   void publish_diagnostics(const std_msgs::msg::Header &header,
-                           const std::optional<ObstacleKind> &selected_kind) {
+                           const std::optional<ObstacleKind> &selected_kind,
+                           const std::optional<double> &ring_radius_m =
+                               std::nullopt) {
     const bool circle =
         selected_kind && *selected_kind == ObstacleKind::CircularRing;
-    const auto circle_envelope = ring_passage();
+    const auto circle_envelope = ring_passage(circle ? ring_radius_m
+                                                   : std::nullopt);
     auto geo_passable = std_msgs::msg::Bool();
     geo_passable.data =
         circle ? circle_envelope.is_passable() : passage_.is_passable();
@@ -602,8 +633,10 @@ private:
       const auto selection = target_lock_.select_target(obstacles_);
       if (selection && selection->index >= 0 &&
           selection->index < static_cast<int>(obstacles_.size())) {
-        if (selection->restart_confirmation)
+        if (selection->restart_confirmation) {
           tracker_.reset();
+          tracked_ring_radius_m_.reset();
+        }
         sel = &obstacles_[selection->index];
       }
     }
@@ -611,10 +644,8 @@ private:
         observation_validity(sel != nullptr, false, false);
     valid.data = selection_validity.valid;
 
-    publish_diagnostics(header, sel ? std::optional<ObstacleKind>(sel->kind)
-                                    : std::nullopt);
-
     if (!sel) {
+      publish_diagnostics(header, std::nullopt);
       valid_pub_->publish(valid);
       auto conf = std_msgs::msg::Float32();
       conf.data = 0.0f;
@@ -622,8 +653,10 @@ private:
       auto shape = std_msgs::msg::String();
       shape.data = "";
       shape_pub_->publish(shape);
-      if (tracker_.miss(stamp_s))
+      if (tracker_.miss(stamp_s)) {
         target_lock_.release_tracking_reference();
+        tracked_ring_radius_m_.reset();
+      }
       centered_pub_->publish(centered);
       guidance_valid_pub_->publish(gv);
       return;
@@ -633,6 +666,17 @@ private:
 
     const auto &est = *sel;
     const auto track = tracker_.update(est.center, stamp_s);
+    if (est.kind != ObstacleKind::CircularRing) {
+      tracked_ring_radius_m_.reset();
+    } else if (track.observation_accepted && track.confirmed) {
+      update_tracked_ring_radius(est.radius);
+    }
+    const std::optional<double> active_ring_radius =
+        est.kind == ObstacleKind::CircularRing && track.confirmed
+            ? tracked_ring_radius_m_
+            : std::nullopt;
+    publish_diagnostics(header, std::optional<ObstacleKind>(est.kind),
+                        active_ring_radius);
     if (!track.observation_accepted) {
       // Keep the confirmed identity without refreshing any control-facing
       // pose/normal/confidence or guidance from the rejected observation.
@@ -715,7 +759,7 @@ private:
     const auto guidance =
         est.kind == ObstacleKind::CircularRing
             ? evaluate_ring_guidance(track.center, body_cx_, body_cy_,
-                                     ring_passage())
+                                     ring_passage(active_ring_radius))
             : evaluate_guidance(track.center, body_cx_, body_cy_, passage_);
     auto gerr = geometry_msgs::msg::Vector3Stamped();
     gerr.header = pose.header;
@@ -788,6 +832,9 @@ private:
   Eigen::Matrix<uint16_t, Eigen::Dynamic, Eigen::Dynamic> depth_image_;
   std::vector<Obstacle> detections_;
   std::vector<Obstacle> obstacles_;
+  // Confirmed-ring radius used for the circular passage envelope.  It is
+  // reset with the target lifecycle and smoothed before reaching guidance.
+  std::optional<double> tracked_ring_radius_m_;
 
   // --- ROS handles -----------------------------------------------------
   rclcpp::Subscription<sensor_msgs::msg::CameraInfo>::SharedPtr

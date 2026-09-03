@@ -37,17 +37,45 @@ class CircleGateDetection:
     score: float
 
 
+def effective_circle_opening_diameter(
+    *,
+    nominal_diameter_m: float,
+    measured_diameter_m: float,
+    min_diameter_m: float | None = None,
+    max_diameter_m: float | None = None,
+) -> float:
+    """Use a fitted diameter only when it passes the detector bounds.
+
+    The nominal value remains the safe fallback for malformed or ambiguous
+    estimates, preserving the prior conservative behavior of the adapter.
+    """
+    measured_valid = np.isfinite(measured_diameter_m) and measured_diameter_m > 0.0
+    if min_diameter_m is not None:
+        measured_valid = measured_valid and measured_diameter_m >= min_diameter_m
+    if max_diameter_m is not None:
+        measured_valid = measured_valid and measured_diameter_m <= max_diameter_m
+    return float(measured_diameter_m if measured_valid else nominal_diameter_m)
+
+
 def observation_from_circle_detection(
     detection: CircleGateDetection,
     *,
     opening_diameter_m: float,
+    min_opening_diameter_m: float | None = None,
+    max_opening_diameter_m: float | None = None,
 ) -> GateObservation:
     """Adapt circle-detector output to the shared observation contract."""
     estimate = detection.estimate
+    effective_diameter_m = effective_circle_opening_diameter(
+        nominal_diameter_m=opening_diameter_m,
+        measured_diameter_m=float(estimate.diameter),
+        min_diameter_m=min_opening_diameter_m,
+        max_diameter_m=max_opening_diameter_m,
+    )
     return GateObservation(
         center_xyz=tuple(estimate.center.tolist()),
         normal_xyz=tuple(estimate.normal.tolist()),
-        opening=CircularOpening(diameter_m=opening_diameter_m),
+        opening=CircularOpening(diameter_m=effective_diameter_m),
         confidence=max(0.0, min(1.0, estimate.frame_score)),
     )
 

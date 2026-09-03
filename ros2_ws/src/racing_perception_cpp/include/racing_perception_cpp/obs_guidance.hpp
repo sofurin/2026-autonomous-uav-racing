@@ -53,6 +53,24 @@ inline bool is_guidance_eligible(const Obstacle &obstacle,
   return std::isfinite(confidence) && confidence >= min_confidence;
 }
 
+// Use the fitted ring radius only when it is finite and inside the same
+// detector bounds that admitted the observation.  Invalid or out-of-range
+// measurements keep the configured nominal radius, preserving the previous
+// conservative behavior for ambiguous samples.
+inline double effective_ring_opening_radius(double nominal_radius_m,
+                                            double measured_radius_m,
+                                            double min_radius_m,
+                                            double max_radius_m) {
+  const bool bounds_valid = std::isfinite(min_radius_m) &&
+                            std::isfinite(max_radius_m) &&
+                            min_radius_m > 0.0 && max_radius_m >= min_radius_m;
+  const bool measured_valid = std::isfinite(measured_radius_m) &&
+                              bounds_valid &&
+                              measured_radius_m >= min_radius_m &&
+                              measured_radius_m <= max_radius_m;
+  return measured_valid ? measured_radius_m : nominal_radius_m;
+}
+
 // Coordinate convention (D435 optical frame): +X right, +Y down, +Z forward
 // (away from the camera, i.e. the measured depth).  Guidance outputs follow it:
 //   horizontal_error_m  = lateral (X) offset of the frame center from the

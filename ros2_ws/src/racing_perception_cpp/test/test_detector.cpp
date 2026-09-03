@@ -6,7 +6,9 @@
 
 #include <gtest/gtest.h>
 
+#include <cmath>
 #include <fstream>
+#include <limits>
 #include <sstream>
 #include <stdexcept>
 
@@ -148,6 +150,35 @@ TEST(ObsDetector, GuidanceUsesAirframeClearance) {
   const auto outside =
       evaluate_guidance(Eigen::Vector3d(0.40, 0.00, 1.50), 0.0, 0.0, passage);
   EXPECT_FALSE(outside.centered);
+}
+
+TEST(ObsDetector, EffectiveRingRadiusUsesMeasuredValueWithinDetectorBounds) {
+  EXPECT_DOUBLE_EQ(
+      effective_ring_opening_radius(0.50, 0.75, 0.35, 1.00), 0.75);
+  EXPECT_DOUBLE_EQ(
+      effective_ring_opening_radius(0.50, 1.10, 0.35, 1.00), 0.50);
+  EXPECT_DOUBLE_EQ(
+      effective_ring_opening_radius(0.50, 0.20, 0.35, 1.00), 0.50);
+  EXPECT_DOUBLE_EQ(
+      effective_ring_opening_radius(0.50, std::numeric_limits<double>::quiet_NaN(),
+                                    0.35, 1.00),
+      0.50);
+}
+
+TEST(ObsDetector, MeasuredRingRadiusOnlyWidensTheConfirmedPassageEnvelope) {
+  const double airframe_radius = 0.5 * std::hypot(0.4, 0.4);
+  const auto nominal = RingPassageEnvelope{
+      effective_ring_opening_radius(0.50,
+                                    std::numeric_limits<double>::quiet_NaN(),
+                                    0.35, 1.00),
+      airframe_radius, 0.05};
+  const auto measured = RingPassageEnvelope{
+      effective_ring_opening_radius(0.50, 0.75, 0.35, 1.00),
+      airframe_radius, 0.05};
+
+  const Eigen::Vector3d off_axis(0.30, 0.0, 1.30);
+  EXPECT_FALSE(evaluate_ring_guidance(off_axis, 0.0, 0.0, nominal).centered);
+  EXPECT_TRUE(evaluate_ring_guidance(off_axis, 0.0, 0.0, measured).centered);
 }
 
 TEST(ObsDetector, LostTrackReleasesTargetLockForReacquisition) {

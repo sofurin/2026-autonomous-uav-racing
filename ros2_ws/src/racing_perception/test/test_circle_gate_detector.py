@@ -3,6 +3,7 @@ import numpy as np
 from racing_perception.circle_gate_detector import (
     CircleDetectorConfig,
     detect_circle_gates,
+    effective_circle_opening_diameter,
     observation_from_circle_detection,
 )
 from racing_perception.depth_geometry import CameraIntrinsics
@@ -48,7 +49,7 @@ def test_detects_hollow_circle_from_depth_image() -> None:
         detections[0], opening_diameter_m=1.0
     )
     assert observation.shape is GateShape.CIRCLE
-    assert observation.opening.diameter_m == 1.0
+    assert abs(observation.opening.diameter_m - 1.2) < 0.05
 
 
 def test_rejects_solid_circle_from_depth_image() -> None:
@@ -59,4 +60,25 @@ def test_rejects_solid_circle_from_depth_image() -> None:
             _synthetic_circle_depth(filled=True), intrinsics, _config()
         )
         == []
+    )
+
+
+def test_circle_diameter_adapter_keeps_nominal_fallback_for_invalid_fit() -> None:
+    assert (
+        effective_circle_opening_diameter(
+            nominal_diameter_m=1.0,
+            measured_diameter_m=1.8,
+            min_diameter_m=0.8,
+            max_diameter_m=1.6,
+        )
+        == 1.0
+    )
+    assert (
+        effective_circle_opening_diameter(
+            nominal_diameter_m=1.0,
+            measured_diameter_m=float("nan"),
+            min_diameter_m=0.8,
+            max_diameter_m=1.6,
+        )
+        == 1.0
     )
