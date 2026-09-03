@@ -318,6 +318,167 @@ TEST(SixGateMission, ThirdCrossingPositionProfileFinishesDecelerationBeforeCount
   EXPECT_EQ(flight.mission.state(), MissionState::RowBrake);
 }
 
+TEST(SixGateMission, ThirdCrossingLaggingPositionFollowerCompletesThenShiftsAndTurns)
+{
+  auto config = six_gate_config();
+  config.phase_timeout_s = 30.0;
+  config.row_max_tracking_error_m = 0.35;
+  config.row_max_position_variance_m2 = 0.04;
+  Flight flight{config, 0.6};
+  flight.start();
+  ASSERT_FALSE(::testing::Test::HasFatalFailure());
+  for (int gate = 0; gate < 2; ++gate) {
+    flight.cross_gate();
+    ASSERT_FALSE(::testing::Test::HasFatalFailure());
+  }
+  flight.begin_crossing();
+  ASSERT_FALSE(::testing::Test::HasFatalFailure());
+  const auto start = flight.telemetry;
+  const double distance = start.gate_forward_distance_m + config.gate_cross_clearance_m;
+  // Position-only follower, 0.6/s gain: at 0.35 m error it moves only 0.21 m/s,
+  // matching the observed lag. A free-running 0.45 m/s reference outruns it.
+  constexpr double dt = 0.02;
+  for (int step = 0; step < 1500 && flight.mission.state() == MissionState::GateCross;
+    ++step)
+  {
+    flight.telemetry.vx = 0.6 * (flight.output.target_x - flight.telemetry.x);
+    flight.telemetry.vy = 0.6 * (flight.output.target_y - flight.telemetry.y);
+    flight.telemetry.x += flight.telemetry.vx * dt;
+    flight.telemetry.y += flight.telemetry.vy * dt;
+    flight.telemetry.gate_guidance_valid = false;
+    flight.telemetry.gate_guidance_age_s = config.gate_guidance_timeout_s + 1.0;
+    flight.tick(dt);
+    ASSERT_NE(flight.mission.state(), MissionState::AbortLanding) << flight.mission.reason();
+    EXPECT_FALSE(flight.output.publish_kinematic_feedforward);
+    EXPECT_LE(std::hypot(
+      flight.output.target_x - flight.telemetry.x,
+      flight.output.target_y - flight.telemetry.y), config.row_max_tracking_error_m + 1e-9);
+  }
+  ASSERT_EQ(flight.mission.state(), MissionState::RowBrake) << flight.mission.reason();
+  EXPECT_EQ(flight.mission.target_epoch(), 3U);
+  const auto endpoint = flight.output;
+  EXPECT_NEAR(endpoint.target_x, start.x + distance * std::cos(start.heading), 1e-8);
+  EXPECT_NEAR(endpoint.target_y, start.y + distance * std::sin(start.heading), 1e-8);
+  // Complete the unchanged transfer with the existing ideal follower, isolating
+  // this regression to third-gate progress rather than a new transfer model.
+  flight.telemetry.vx = 0.0;
+  flight.telemetry.vy = 0.0;
+  flight.reach_transfer_state(MissionState::RowShift);
+  ASSERT_FALSE(::testing::Test::HasFatalFailure());
+  flight.reach_transfer_state(MissionState::RowTurn);
+  ASSERT_FALSE(::testing::Test::HasFatalFailure());
+  EXPECT_NEAR(flight.output.target_x,
+    endpoint.target_x - 2.1 * std::sin(start.heading), 1e-8);
+  EXPECT_NEAR(flight.output.target_y,
+    endpoint.target_y + 2.1 * std::cos(start.heading), 1e-8);
+  flight.reach_transfer_state(MissionState::GateSearchHold);
+  ASSERT_FALSE(::testing::Test::HasFatalFailure());
+  EXPECT_EQ(flight.mission.target_epoch(), 3U);
+  EXPECT_NEAR(angle_error(flight.output.target_yaw, start.heading + kPi), 0.0, 1e-8);
+}
+
+TEST(SixGateMission, ThirdCrossingAndFullTransferCompleteWithLaggingPositionAndYawFollower)
+{
+  auto config = six_gate_config();
+  config.phase_timeout_s = 30.0;
+  config.row_max_tracking_error_m = 0.35;
+  Flight flight{config, 3.0};  // The half-turn must cross the +/-pi yaw wrap.
+  flight.start();
+  ASSERT_FALSE(::testing::Test::HasFatalFailure());
+  for (int gate = 0; gate < 2; ++gate) {
+    flight.cross_gate();
+    ASSERT_FALSE(::testing::Test::HasFatalFailure());
+  }
+  flight.begin_crossing();
+  ASSERT_FALSE(::testing::Test::HasFatalFailure());
+  const auto start = flight.telemetry;
+  const double distance = start.gate_forward_distance_m + config.gate_cross_clearance_m;
+  const std::array<MissionState, 4> stages = {
+    MissionState::GateCross, MissionState::RowBrake, MissionState::RowShift, MissionState::RowTurn};
+  std::array<double, 4> duration_s{};
+  constexpr double dt = 0.02;
+  for (int step = 0; step < 6000 && flight.mission.state() != MissionState::GateSearchHold;
+    ++step)
+  {
+    const auto stage = std::find(stages.begin(), stages.end(), flight.mission.state());
+    ASSERT_NE(stage, stages.end()) << flight.mission.reason();
+    duration_s[static_cast<std::size_t>(stage - stages.begin())] += dt;
+    flight.telemetry.vx = 0.6 * (flight.output.target_x - flight.telemetry.x);
+    flight.telemetry.vy = 0.6 * (flight.output.target_y - flight.telemetry.y);
+    flight.telemetry.x += flight.telemetry.vx * dt;
+    flight.telemetry.y += flight.telemetry.vy * dt;
+    const double yaw_step = 2.0 * angle_error(flight.output.target_yaw, flight.telemetry.heading) * dt;
+    flight.telemetry.heading = angle_error(flight.telemetry.heading + yaw_step, 0.0);
+    flight.telemetry.gate_guidance_valid = false;
+    flight.telemetry.gate_guidance_age_s = config.gate_guidance_timeout_s + 1.0;
+    flight.tick(dt);
+    ASSERT_NE(flight.mission.state(), MissionState::AbortLanding)
+      << flight.mission.reason() << " durations crossing/brake/shift/turn: "
+      << duration_s[0] << "/" << duration_s[1] << "/" << duration_s[2] << "/" << duration_s[3];
+    EXPECT_LE(std::hypot(flight.output.target_x - flight.telemetry.x,
+      flight.output.target_y - flight.telemetry.y), config.row_max_tracking_error_m + 1e-9);
+  }
+  for (std::size_t stage = 0; stage < stages.size(); ++stage) {
+    EXPECT_GT(duration_s[stage], 0.0);
+    EXPECT_LE(duration_s[stage], config.phase_timeout_s);
+  }
+  RecordProperty("crossing_duration_s", std::to_string(duration_s[0]));
+  RecordProperty("brake_duration_s", std::to_string(duration_s[1]));
+  RecordProperty("shift_duration_s", std::to_string(duration_s[2]));
+  RecordProperty("turn_duration_s", std::to_string(duration_s[3]));
+  ASSERT_EQ(flight.mission.state(), MissionState::GateSearchHold) << flight.mission.reason();
+  EXPECT_EQ(flight.mission.target_epoch(), 3U);
+  EXPECT_NEAR(flight.output.target_x,
+    start.x + distance * std::cos(start.heading) - 2.1 * std::sin(start.heading), 1e-8);
+  EXPECT_NEAR(flight.output.target_y,
+    start.y + distance * std::sin(start.heading) + 2.1 * std::cos(start.heading), 1e-8);
+  EXPECT_NEAR(angle_error(flight.output.target_yaw, start.heading + kPi), 0.0, 1e-8);
+}
+
+TEST(SixGateMission, ThirdCrossingStationaryFollowerHoldsWithoutCountingOrAdvancingPastLimit)
+{
+  auto config = six_gate_config();
+  config.phase_timeout_s = 30.0;
+  config.row_max_tracking_error_m = 0.35;
+  Flight flight{config};
+  flight.start();
+  ASSERT_FALSE(::testing::Test::HasFatalFailure());
+  for (int gate = 0; gate < 2; ++gate) {
+    flight.cross_gate();
+    ASSERT_FALSE(::testing::Test::HasFatalFailure());
+  }
+  flight.begin_crossing();
+  ASSERT_FALSE(::testing::Test::HasFatalFailure());
+  // Healthy stationary telemetry is not a completed crossing. Give the vehicle
+  // eight seconds to catch up, well inside the existing phase timeout.
+  for (int step = 0; step < 400; ++step) {
+    flight.telemetry.gate_guidance_valid = false;
+    flight.telemetry.gate_guidance_age_s = config.gate_guidance_timeout_s + 1.0;
+    flight.tick(0.02);
+    ASSERT_EQ(flight.mission.state(), MissionState::GateCross) << flight.mission.reason();
+    EXPECT_EQ(flight.mission.target_epoch(), 2U);
+    EXPECT_FALSE(flight.output.request_land);
+    EXPECT_LE(std::hypot(
+      flight.output.target_x - flight.telemetry.x,
+      flight.output.target_y - flight.telemetry.y), config.row_max_tracking_error_m + 1e-9);
+  }
+  // A pause is not accumulated profile time: following again resumes with
+  // bounded increments rather than jumping to the endpoint to catch up.
+  for (int step = 0; step < 1000 && flight.mission.state() == MissionState::GateCross;
+    ++step)
+  {
+    const auto previous = flight.output;
+    flight.follow_setpoint();
+    flight.tick(0.02);
+    ASSERT_NE(flight.mission.state(), MissionState::AbortLanding) << flight.mission.reason();
+    EXPECT_LE(std::hypot(flight.output.target_x - previous.target_x,
+      flight.output.target_y - previous.target_y, flight.output.target_z - previous.target_z),
+      config.row_cross_max_speed_m_s * 0.02 + 1e-9);
+  }
+  EXPECT_EQ(flight.mission.state(), MissionState::RowBrake);
+  EXPECT_EQ(flight.mission.target_epoch(), 3U);
+}
+
 TEST(SixGateMission, ThirdCrossingPositionProfileLeavesFirstTwoAndDisabledModeUnchanged)
 {
   for (const bool enabled : {false, true}) {
@@ -617,6 +778,58 @@ TEST(SixGateMission, ShiftStopsAdvancingWhenTheVehicleFallsBehind)
   flight.follow_setpoint();
   flight.tick();
   EXPECT_GT(flight.output.target_y, last_safe_target.target_y);
+}
+
+TEST(SixGateMission, ShiftSoftLeadLimitAndCrossTrackHeightYawStillPauseUntilRecovered)
+{
+  for (int fault = 0; fault < 6; ++fault) {
+    SCOPED_TRACE(fault);
+    constexpr double heading = 1.1;
+    Flight flight{six_gate_config(), heading};
+    flight.first_row();
+    ASSERT_FALSE(::testing::Test::HasFatalFailure());
+    flight.reach_transfer_state(MissionState::RowShift);
+    ASSERT_FALSE(::testing::Test::HasFatalFailure());
+    flight.follow_setpoint();
+    const auto held = flight.output;
+    if (fault == 0 || fault == 5) {
+      const double lag = fault == 0 ? 0.80 * flight.config.row_max_tracking_error_m : 0.15;
+      flight.telemetry.x += lag * std::sin(heading);
+      flight.telemetry.y -= lag * std::cos(heading);
+    } else if (fault == 1) {
+      const double offset = flight.config.gate_cross_tolerance_m + 0.01;
+      flight.telemetry.x += offset * std::cos(heading);
+      flight.telemetry.y += offset * std::sin(heading);
+    } else if (fault == 2) {
+      flight.telemetry.z += flight.config.gate_cross_tolerance_m + 0.01;
+    } else if (fault == 3) {
+      flight.telemetry.heading += 0.11;
+    } else {
+      // Each component is below tolerance, but the combined cross-track norm is not.
+      flight.telemetry.x += 0.08 * std::cos(heading);
+      flight.telemetry.y += 0.08 * std::sin(heading);
+      flight.telemetry.z += 0.08;
+    }
+    flight.tick(0.8);
+    ASSERT_EQ(flight.mission.state(), MissionState::RowShift) << flight.mission.reason();
+    if (fault == 5) {
+      const double dx = flight.output.target_x - held.target_x;
+      const double dy = flight.output.target_y - held.target_y;
+      EXPECT_GT(-dx * std::sin(heading) + dy * std::cos(heading), 0.0);
+      EXPECT_NEAR(dx * std::cos(heading) + dy * std::sin(heading), 0.0, 1e-9);
+      EXPECT_LE(std::hypot(dx, dy), flight.config.row_shift_speed_m_s * 0.2 + 1e-9);
+      EXPECT_DOUBLE_EQ(flight.output.target_z, held.target_z);
+      continue;
+    }
+    EXPECT_DOUBLE_EQ(flight.output.target_x, held.target_x);
+    EXPECT_DOUBLE_EQ(flight.output.target_y, held.target_y);
+    EXPECT_DOUBLE_EQ(flight.output.target_z, held.target_z);
+    flight.follow_setpoint();
+    flight.tick(0.1);
+    EXPECT_GT(flight.output.target_y, held.target_y);
+    EXPECT_LE(flight.output.target_y - held.target_y,
+      flight.config.row_shift_speed_m_s * 0.1 + 1e-9);
+  }
 }
 
 TEST(SixGateMission, ShiftCannotFinishUntilFinalPositionAndSpeedRemainSettled)

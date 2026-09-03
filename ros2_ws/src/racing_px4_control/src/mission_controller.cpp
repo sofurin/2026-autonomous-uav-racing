@@ -31,6 +31,20 @@ double wrapped_angle(const double angle)
   return std::atan2(std::sin(angle), std::cos(angle));
 }
 
+// Call only after the existing finite-position/VIO/hard-error checks.
+// POSITION-only tracking needs some lag; keep a soft lead budget separate
+// from the much tighter final-position settle tolerance.
+double row_tracking_advance_s(
+  const double error, const double hard_limit, const double max_speed, const double dt_s)
+{
+  const double full_rate_error = 0.25 * hard_limit;
+  const double hold_error = 0.75 * hard_limit;
+  const double scale = std::clamp(
+    (hold_error - error) / (hold_error - full_rate_error), 0.0, 1.0);
+  // The triangle inequality bounds new error by old error + path travel.
+  return std::min(dt_s * scale, std::max(0.0, hold_error - error) / max_speed);
+}
+
 double moved_towards(
   const double current, const double target, const double maximum_delta)
 {
@@ -613,10 +627,20 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
           transition(MissionState::RowShift, now_s);
         }
       } else if (state_ == MissionState::RowShift) {
-        // Do not drag the setpoint away from a vehicle that is not tracking it.
-        if (row_target_is_tracked(telemetry)) {
+        // Allow bounded lag only along the rightward path. Forward/height
+        // misalignment and yaw still stop translation; final settle is unchanged.
+        const double dx = telemetry.x - gate_search_hold_x_;
+        const double dy = telemetry.y - gate_search_hold_y_;
+        const double dz = telemetry.z - gate_search_hold_z_;
+        const double forward_error = dx * std::cos(home_heading_) + dy * std::sin(home_heading_);
+        if (std::hypot(forward_error, dz) <= config_.gate_cross_tolerance_m &&
+          std::abs(wrapped_angle(telemetry.heading - search_heading_)) <= 0.10)
+        {
+          const double advance_s = row_tracking_advance_s(
+            std::hypot(dx, dy, dz), config_.row_max_tracking_error_m,
+            config_.row_shift_speed_m_s, dt_s);
           row_progress_m_ = std::min(config_.row_shift_right_m,
-            row_progress_m_ + config_.row_shift_speed_m_s * dt_s *
+            row_progress_m_ + config_.row_shift_speed_m_s * advance_s *
             vio_search_rate_scale(telemetry));
           gate_search_hold_x_ = row_start_x_ - std::sin(home_heading_) * row_progress_m_;
           gate_search_hold_y_ = row_start_y_ + std::cos(home_heading_) * row_progress_m_;
@@ -2093,8 +2117,16 @@ MissionOutput MissionController::row_cross_output(
   if (const auto fault = row_reference_fault(telemetry, previous[0], previous[1], previous[2])) {
     return fail(now_s, telemetry, fault);
   }
+  // This is a POSITION-only reference: PX4 needs a tracking error to move.
+  // Slow the profile clock before normal lag reaches the hard abort bound.
+  // Keep the original segment/endpoint; do not re-anchor to a drifting pose.
+  const double error = std::hypot(telemetry.x - previous[0],
+    telemetry.y - previous[1], telemetry.z - previous[2]);
+  const double dt_s = std::clamp(now_s - row_cross_updated_s_, 0.0, 0.2);
+  const double advance_s = row_tracking_advance_s(
+    error, config_.row_max_tracking_error_m, config_.row_cross_max_speed_m_s, dt_s);
   row_cross_elapsed_s_ = std::min(row_cross_trajectory_->duration(),
-    row_cross_elapsed_s_ + std::clamp(now_s - row_cross_updated_s_, 0.0, 0.2));
+    row_cross_elapsed_s_ + advance_s);
   row_cross_updated_s_ = now_s;
   const auto position = row_cross_trajectory_->sample(row_cross_elapsed_s_).position;
   if (const auto fault = row_reference_fault(telemetry, position[0], position[1], position[2])) {
@@ -2107,7 +2139,7 @@ MissionOutput MissionController::row_cross_output(
   output.target_y = position[1];
   output.target_z = position[2];
   output.continuous_trajectory_active = true;
-  output.continuous_trajectory_speed_scale = 1.0;
+  output.continuous_trajectory_speed_scale = dt_s > 0.0 ? advance_s / dt_s : 0.0;
   return output;
 }
 
