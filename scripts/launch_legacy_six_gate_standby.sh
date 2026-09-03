@@ -12,7 +12,7 @@ if [[ "$controller_arguments" != *enable_three_plus_three* ]]; then
 fi
 exec ros2 launch racing_bringup gate_alignment.launch.py \
   "$@" \
-  enable_three_plus_three:=true gate_count:=6 task_sequence:="" \
+  enable_three_plus_three:=true gate_count:=6 \
   enable_gate_crossing:=true enable_circle_detection:=true hold_takeoff_yaw:=true \
   enable_continuous_gate_trajectory:=false \
   gate_search_full_rotation:=false gate_search_yaw_amplitude_rad:=0.0 \

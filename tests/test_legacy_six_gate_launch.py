@@ -10,6 +10,7 @@ from launch.actions import (
 )
 from launch_ros.actions import Node
 from launch_ros.utilities import evaluate_parameters, normalize_parameters
+from ros2launch.api.api import parse_launch_arguments
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = ROOT / "ros2_ws/src/racing_px4_control"
@@ -39,6 +40,7 @@ def controller_parameters(overrides):
 def test_six_gate_parameters_default_off_and_forward_overrides():
     defaults = controller_parameters({})
     assert defaults["enable_three_plus_three"] is False
+    assert defaults["task_sequence"] == ""
     values = controller_parameters({
         "enable_three_plus_three": "true", "gate_count": "6",
         "hold_takeoff_yaw": "true", "row_shift_right_m": "2.3",
@@ -73,10 +75,10 @@ def test_standby_entry_keeps_old_flight_profile_and_never_calls_start(tmp_path):
     )
     arguments = result.stdout.splitlines()
     assert arguments[:3] == ["launch", "racing_bringup", "gate_alignment.launch.py"]
-    params = dict(arg.split(":=", 1) for arg in arguments[3:])
+    params = dict(parse_launch_arguments(arguments[3:]))
     assert params["enable_three_plus_three"] == "true"
     assert params["gate_count"] == "6"
-    assert params["task_sequence"] == ""
+    assert "task_sequence" not in params  # Keep the launch file's empty default.
     assert params["hold_takeoff_yaw"] == "true"
     assert params["gate_search_full_rotation"] == "false"
     assert params["gate_search_yaw_amplitude_rad"] == "0.0"
