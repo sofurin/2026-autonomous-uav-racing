@@ -20,6 +20,14 @@ The continuity check is deliberately separate from the complete-gate tracker:
 - At least three valid inputs spanning at least 0.15 s are required; source
   gaps above 0.3 s restart the count. Source and steady receive age limits are
   0.5 s, further limited by the assessment's source-age limit.
+- After confirmation, a fresh, ordered `NO_REGION` with fully cleared geometry
+  and unchanged assumptions may retain support internally. It immediately
+  publishes an empty result with count zero, including to late subscribers.
+  Recovery requires new valid geometry, its exact-time VIO transform and the
+  original anchor checks. Source gap and both age limits are measured from the
+  last valid geometry, never from an empty message. Unconfirmed evidence cannot
+  accumulate across absence. `consecutive_samples` counts valid support samples
+  and may span this bounded gap only after confirmation.
 - Geometry is compared in the world frame with the first accepted anchor,
   never with a moving average. A centre shift above 0.3 m or orientation change
   above 0.2 rad latches `IDENTITY_CHANGED`. These are diagnostic association
@@ -28,7 +36,7 @@ The continuity check is deliberately separate from the complete-gate tracker:
   inputs, expiry and missing odometry clear the public geometry; they do not
   silently erase the anchor. A genuinely new mission epoch or re-entry into
   `takeoff` resets it. Repeating an epoch does not reset it.
-- Every accepted input must have a finite convex polygon, coplanar target
+- Every accepted geometry input must have a finite convex polygon, coplanar target
   inside it, and dimensions/region consistent with its declared footprint and
   margins. This checks message self-consistency, not the truth of dimensions.
 - The node retains at most one pending image assessment and waits at most
@@ -59,7 +67,8 @@ ROS_DOMAIN_ID=182 ROS_LOCALHOST_ONLY=1 /usr/bin/python3 -s tools/verify_partial_
 
 The script repeats one recorded partial-gate image under a static synthetic VIO
 scene. It verifies both ROS producers, transformed target preservation, waiting
-and expiry, epoch reset and assumption-change latching. It is not a replay of
+and expiry, short-dropout recovery with empty late-subscriber output, repeated
+absence expiry, epoch reset and assumption-change latching. It is not a replay of
 the flight's actual trajectory and does not measure recognition accuracy or
 crossing speed. The C++ regression separately exercises moving cameras and a
 stationary world gate through real parser-sealed events.

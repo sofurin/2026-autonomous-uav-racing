@@ -31,6 +31,8 @@ struct WorldPartialPassage {
 
 struct PartialPassageContinuityResult {
   PartialPassageContinuityStatus status = PartialPassageContinuityStatus::Rejected;
+  // Valid support samples; confirmed support may span a bounded NO_REGION gap.
+  // Public count is zero during absence, even while private support survives.
   unsigned consecutive_samples = 0;
   // Present only for Consistent; path/clearance checks remain unperformed.
   std::optional<WorldPartialPassage> geometry;
@@ -46,6 +48,12 @@ public:
   void restart();
   // Clear consecutive evidence but retain the identity anchor and source order.
   void invalidate();
+  // A fresh, ordered, fully cleared NO_REGION message hides current geometry.
+  // Only already-confirmed support can survive the bounded gap from the last
+  // valid observation. Empty messages never renew that observation's lifetime.
+  PartialPassageContinuityResult observe_no_region(
+    const racing_interfaces::msg::PartialPassageAssessment & assessment,
+    double now_source_s, double now_steady_s);
   PartialPassageContinuityResult update(
     const racing_interfaces::msg::PartialPassageAssessment & assessment,
     const SealedOpenVinsEventState & state, double now_source_s, double now_steady_s);

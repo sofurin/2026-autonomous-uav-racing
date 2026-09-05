@@ -10,6 +10,13 @@ namespace {
 using Assessment = racing_interfaces::msg::PartialPassageAssessment;
 using Status = PartialPassageContinuityStatus;
 bool positive(double v) { return std::isfinite(v) && v > 0.0; }
+bool zero(const geometry_msgs::msg::Point & p) { return p.x == 0.0 && p.y == 0.0 && p.z == 0.0; }
+bool cleared_geometry(const Assessment & a) {
+  const auto & q = a.plane_pose.orientation;
+  return a.feasible_polygon.empty() && zero(a.plane_pose.position) &&
+    zero(a.target_point) && zero(a.preferred_point) &&
+    q.x == 0.0 && q.y == 0.0 && q.z == 0.0 && q.w == 0.0;
+}
 Eigen::Vector2d maximum_half_extent(const Assessment & a) {
   const double erosion = a.assumed_pose_error_m + a.assumed_tracking_error_m + a.assumed_safety_margin_m;
   return {(a.assumed_opening_width_m-a.assumed_plane_body_width_m)*0.5-erosion,
@@ -89,12 +96,31 @@ struct PartialPassageContinuity::Impl {
   uint64_t last_token = 0;
   uint32_t last_index = 0;
   double last_source = 0.0, last_steady = 0.0, span_start = 0.0, source_timeout = 0.5;
+  double last_valid_source = 0.0, last_valid_steady = 0.0;
+  uint32_t supported_samples = 0;
+  bool confirmed_support = false;
   std::optional<WorldPartialPassage> anchor;
   std::optional<Assessment> anchor_assumptions;
   bool identity_changed = false;
   PartialPassageContinuityResult result;
   PartialPassageContinuityResult reject(Status status = Status::Rejected) {
+    supported_samples = 0; confirmed_support = false;
     result = {}; result.status = status; return result;
+  }
+  bool valid_observation(const Assessment & a, double now, double steady) const {
+    const auto token = ros_event_time_token(a.header.stamp);
+    const double source = a.header.stamp.sec + a.header.stamp.nanosec*1e-9;
+    return epoch && a.target_epoch == *epoch && token != 0 && token > last_token &&
+      a.source_frame_index > last_index && !a.header.frame_id.empty() &&
+      (!anchor_assumptions || a.header.frame_id == anchor_assumptions->header.frame_id) &&
+      std::isfinite(now) && std::isfinite(steady) && steady >= 0.0 &&
+      (!last_token || steady >= last_steady) && now >= source && valid_profile(a) &&
+      now-source <= std::min(config.maximum_age_s, a.max_source_age_s);
+  }
+  void record_observation(const Assessment & a, double steady) {
+    last_token = ros_event_time_token(a.header.stamp); last_index = a.source_frame_index;
+    last_source = a.header.stamp.sec + a.header.stamp.nanosec*1e-9; last_steady = steady;
+    source_timeout = std::min(config.maximum_age_s, a.max_source_age_s);
   }
 };
 PartialPassageContinuity::PartialPassageContinuity(PartialPassageContinuityConfig c)
@@ -116,25 +142,37 @@ void PartialPassageContinuity::restart() {
 }
 void PartialPassageContinuity::invalidate() { impl_->reject(); }
 
+PartialPassageContinuityResult PartialPassageContinuity::observe_no_region(
+  const Assessment & a, double now, double steady) {
+  auto & s = *impl_;
+  if (!s.valid_observation(a, now, steady) || a.status != Assessment::STATUS_NO_REGION ||
+      !a.assessment_only || a.region_candidate_count != 0 || !cleared_geometry(a))
+    return s.reject();
+  s.record_observation(a, steady);
+  if (s.anchor_assumptions && assumptions(a) != assumptions(*s.anchor_assumptions))
+    s.identity_changed = true;
+  if (s.identity_changed) return s.reject(Status::IdentityChanged);
+  if (!s.confirmed_support || s.last_source-s.last_valid_source > s.config.maximum_gap_s ||
+      now-s.last_valid_source > s.source_timeout ||
+      steady-s.last_valid_steady > s.source_timeout) return s.reject();
+  // Retain support privately, but never expose an old polygon during absence.
+  s.result = {}; s.result.status = Status::Rejected;
+  return s.result;
+}
+
 PartialPassageContinuityResult PartialPassageContinuity::update(
   const Assessment & a, const SealedOpenVinsEventState & state, double now, double steady) {
   auto & s = *impl_;
   const auto token = ros_event_time_token(a.header.stamp);
   const double source = a.header.stamp.sec + a.header.stamp.nanosec*1e-9;
-  if (!s.epoch || a.target_epoch != *s.epoch || !state.valid() ||
-      token == 0 || token != state.exact_camera_event_time_token() ||
+  if (!s.valid_observation(a, now, steady) || !state.valid() ||
+      token != state.exact_camera_event_time_token() ||
       a.source_frame_index != state.source_frame_index() ||
-      a.header.frame_id != state.global_from_camera().target_from_source.child_frame_id ||
-      token <= s.last_token || a.source_frame_index <= s.last_index ||
-      !std::isfinite(now) || !std::isfinite(steady) || steady < 0.0 ||
-      (s.last_token && steady < s.last_steady) || now < source ||
-      !valid_profile(a) || now-source > std::min(s.config.maximum_age_s, a.max_source_age_s))
+      a.header.frame_id != state.global_from_camera().target_from_source.child_frame_id)
     return s.reject();
-  const double gap = source - s.last_source;
-  const double receive_gap = steady - s.last_steady;
-  s.last_token = token; s.last_index = a.source_frame_index;
-  s.last_source = source; s.last_steady = steady;
-  s.source_timeout = std::min(s.config.maximum_age_s, a.max_source_age_s);
+  const double gap = source - s.last_valid_source;
+  const double receive_gap = steady - s.last_valid_steady;
+  s.record_observation(a, steady);
   if (a.status != Assessment::STATUS_CONDITIONAL_REGION || !a.assessment_only ||
       a.region_candidate_count != 1 || !valid_geometry(a)) return s.reject();
   if (s.identity_changed) return s.reject(Status::IdentityChanged);
@@ -161,11 +199,15 @@ PartialPassageContinuityResult PartialPassageContinuity::update(
   } else {
     s.anchor = world; s.anchor_assumptions = a;
   }
-  if (gap > s.config.maximum_gap_s || receive_gap > s.source_timeout) s.reject();
-  if (!s.result.consecutive_samples) s.span_start = source;
-  s.result.consecutive_samples = std::min(64U, s.result.consecutive_samples+1);
-  s.result.status = s.result.consecutive_samples >= s.config.required_samples &&
-      source-s.span_start >= s.config.minimum_span_s ? Status::Consistent : Status::Waiting;
+  if (gap > s.config.maximum_gap_s || receive_gap > s.source_timeout ||
+      now-s.last_valid_source > s.source_timeout) s.reject();
+  if (!s.supported_samples) s.span_start = source;
+  s.last_valid_source = source; s.last_valid_steady = steady;
+  s.supported_samples = std::min(64U, s.supported_samples+1);
+  s.confirmed_support = s.supported_samples >= s.config.required_samples &&
+      source-s.span_start >= s.config.minimum_span_s;
+  s.result.consecutive_samples = s.supported_samples;
+  s.result.status = s.confirmed_support ? Status::Consistent : Status::Waiting;
   s.result.geometry.reset();
   if (s.result.status == Status::Consistent) s.result.geometry = std::move(world);
   return s.result;
@@ -173,8 +215,8 @@ PartialPassageContinuityResult PartialPassageContinuity::update(
 PartialPassageContinuityResult PartialPassageContinuity::poll(double now, double steady) {
   auto & s = *impl_;
   if (!s.last_token || !std::isfinite(now) || !std::isfinite(steady) || now < s.last_source ||
-      steady < s.last_steady || now-s.last_source > s.source_timeout ||
-      steady-s.last_steady > s.source_timeout) return s.reject(Status::Stale);
+      steady < s.last_steady || now-s.last_valid_source > s.source_timeout ||
+      steady-s.last_valid_steady > s.source_timeout) return s.reject(Status::Stale);
   return s.result;
 }
 }

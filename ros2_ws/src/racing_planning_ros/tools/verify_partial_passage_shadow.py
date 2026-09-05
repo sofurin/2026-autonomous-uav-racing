@@ -4,6 +4,7 @@ The recorded positive depth frame is repeated in a static synthetic scene.
 This does not replay the actual flight motion or measure physical accuracy.
 """
 import json
+import array
 import os
 from pathlib import Path
 import struct
@@ -137,7 +138,7 @@ def verify(message):
         q = message.plane_pose.orientation
         assert q.x == q.y == q.z == q.w == 0.0
 
-def send_depth(expected, with_odom=True):
+def send_depth(expected, with_odom=True, empty=False):
     tick()
     if with_odom:
         odometry()
@@ -146,7 +147,8 @@ def send_depth(expected, with_odom=True):
     image.header.stamp.sec, image.header.stamp.nanosec = divmod(ns, 10**9)
     image.header.frame_id = 'camera_depth_optical_frame'
     image.width, image.height, image.step = w, h, 2*w
-    image.encoding, image.data = '16UC1', raw[8:]
+    image.encoding = '16UC1'
+    image.data = array.array('B', bytes(2*w*h) if empty else raw[8:])
     start_index = len(results)
     depth.publish(image)
     wait(lambda: any(m.status == expected for m in results[start_index:]))
@@ -182,6 +184,30 @@ try:
     # Identity extrinsics and zero camera position in this static fixture.
     for axis in ('x', 'y', 'z'):
         assert abs(getattr(result.target_point, axis)-getattr(current.target_point, axis)) < 1e-9
+    # A confirmed target survives one bounded absence privately. Neither the
+    # current consumer nor a late subscriber may see its old geometry.
+    missing = send_depth(Shadow.STATUS_REJECTED, with_odom=False, empty=True)
+    assert missing.consecutive_samples == 0
+    assert assessments[-1].status == Assessment.STATUS_NO_REGION
+    late = []
+    late_sub = node.create_subscription(Shadow, base+'shadow', late.append,
+        QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE,
+                   durability=DurabilityPolicy.TRANSIENT_LOCAL))
+    wait(lambda: late)
+    verify(late[-1])
+    assert late[-1].status == Shadow.STATUS_REJECTED
+    node.destroy_subscription(late_sub)
+    resumed = send_depth(Shadow.STATUS_CONSISTENT)
+    assert resumed.source_frame_index > missing.source_frame_index
+    # Multiple absences do not renew the last valid observation's deadline.
+    for _ in range(4):
+        assert send_depth(Shadow.STATUS_REJECTED, with_odom=False, empty=True).consecutive_samples == 0
+    assert send_depth(Shadow.STATUS_WAITING).consecutive_samples == 1
+    # A still-unconfirmed track cannot accumulate across even one absence.
+    send_depth(Shadow.STATUS_REJECTED, with_odom=False, empty=True)
+    assert send_depth(Shadow.STATUS_WAITING).consecutive_samples == 1
+    assert send_depth(Shadow.STATUS_WAITING).consecutive_samples == 2
+    send_depth(Shadow.STATUS_CONSISTENT)
     start_index = len(results)
     wait(lambda: any(m.status == Shadow.STATUS_STALE for m in results[start_index:]))
     verify(results[-1])
@@ -231,6 +257,9 @@ try:
         transformed_target_matches=True, steady_expiry=True, epoch_reset=True,
         waits_for_exact_odometry=True, profile_change_latches=True,
         missing_odometry_steady_deadline=True,
+        confirmed_short_dropout_recovers_on_new_geometry=True,
+        no_region_requires_no_odometry=True, no_region_late_subscriber_cleared=True,
+        repeated_absence_cannot_renew_support=True, unconfirmed_absence_restarts_count=True,
         no_flight_or_existing_selection_output=True, path_clearance_checked=False)
     (out/'summary.json').write_text(json.dumps(report, indent=2))
     print(json.dumps(report, indent=2), flush=True)

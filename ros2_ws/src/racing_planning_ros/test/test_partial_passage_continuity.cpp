@@ -458,4 +458,202 @@ TEST(PartialPassageContinuityTest, ConvexPolygonCannotExceedItsOwnAssumedClearan
   expect_no_geometry(rejected);
 }
 
+Assessment no_region(double time, uint32_t index)
+{
+  auto a = assessment(time, index);
+  a.status = Assessment::STATUS_NO_REGION;
+  a.region_candidate_count = 0;
+  a.feasible_polygon.clear();
+  a.plane_pose = geometry_msgs::msg::Pose{};
+  a.plane_pose.orientation.w = 0.0;
+  a.target_point = geometry_msgs::msg::Point{};
+  a.preferred_point = geometry_msgs::msg::Point{};
+  return a;
+}
+
+void confirm(Continuity & continuity)
+{
+  continuity.set_epoch(7);
+  feed(continuity, 10.0, 1);
+  feed(continuity, 10.1, 2);
+  ASSERT_EQ(feed(continuity, 10.2, 3).status, Status::Consistent);
+}
+
+TEST(PartialPassageContinuityTest, ShortNoRegionPreservesConfirmedSupportButPublishesNoGeometry)
+{
+  for (const unsigned missing_count : {1U, 2U}) {
+    SCOPED_TRACE(missing_count);
+    Continuity continuity;
+    confirm(continuity);
+    for (unsigned i = 0; i < missing_count; ++i) {
+      const double time = 10.25 + 0.05 * i;
+      const auto miss = continuity.observe_no_region(no_region(time, 4 + i), time, time + 100);
+      EXPECT_EQ(miss.status, Status::Rejected);
+      EXPECT_EQ(miss.consecutive_samples, 0U);
+      expect_no_geometry(miss);
+      expect_no_geometry(continuity.poll(time, time + 100));
+    }
+    // The resumed output must come from this image, never cached old geometry.
+    const Eigen::Vector3d shift(0.08, 0, 0);
+    const auto resumed = feed(continuity, 10.35, 4 + missing_count, shift);
+    ASSERT_EQ(resumed.status, Status::Consistent);
+    ASSERT_TRUE(resumed.geometry.has_value());
+    EXPECT_EQ(resumed.geometry->header.stamp, stamp(10.35));
+    EXPECT_LT((resumed.geometry->center - kCenter - shift).norm(), 1e-10);
+    EXPECT_LT((resumed.geometry->target - kTarget - shift).norm(), 1e-10);
+  }
+}
+
+TEST(PartialPassageContinuityTest, NoRegionCannotCompleteUnconfirmedEvidence)
+{
+  Continuity continuity;
+  continuity.set_epoch(7);
+  feed(continuity, 10.0, 1);
+  feed(continuity, 10.1, 2);
+  continuity.observe_no_region(no_region(10.2, 3), 10.2, 110.2);
+  const auto resumed = feed(continuity, 10.3, 4);
+  EXPECT_EQ(resumed.status, Status::Waiting);
+  EXPECT_EQ(resumed.consecutive_samples, 1U);
+  expect_no_geometry(resumed);
+}
+
+TEST(PartialPassageContinuityTest, RepeatedNoRegionCannotRenewLastValidGeometryDeadline)
+{
+  Continuity continuity;
+  confirm(continuity);
+  for (unsigned i = 0; i < 4; ++i) {
+    const double time = 10.3 + 0.1 * i;
+    expect_no_geometry(continuity.observe_no_region(no_region(time, 4 + i), time, time + 100));
+  }
+  const auto resumed = feed(continuity, 10.65, 8);
+  EXPECT_EQ(resumed.status, Status::Waiting);
+  EXPECT_EQ(resumed.consecutive_samples, 1U);
+}
+
+TEST(PartialPassageContinuityTest, NoRegionCannotRenewSteadyDeadlineOrSourceTimeout)
+{
+  for (const double source_timeout : {0.5, 0.25}) {
+    SCOPED_TRACE(source_timeout);
+    Continuity continuity;
+    continuity.set_epoch(7);
+    for (unsigned i = 0; i < 3; ++i) {
+      auto a = assessment(10.0 + 0.1 * i, i + 1);
+      a.max_source_age_s = source_timeout;
+      continuity.update(a, state_for(a), 10.0 + 0.1 * i, 110.0 + 0.1 * i);
+    }
+    auto miss = no_region(10.25, 4);
+    miss.max_source_age_s = source_timeout;
+    continuity.observe_no_region(miss, 10.25, 110.21);
+    auto a = assessment(10.3, 5);
+    a.max_source_age_s = source_timeout;
+    const auto resumed = continuity.update(a, state_for(a), 10.3, 110.21 + source_timeout);
+    EXPECT_EQ(resumed.status, Status::Waiting);
+    EXPECT_EQ(resumed.consecutive_samples, 1U);
+    expect_no_geometry(resumed);
+  }
+}
+
+TEST(PartialPassageContinuityTest, FreshDelayedFramesCannotRecoverSourceExpiredSupport)
+{
+  for (const bool expires_during_miss : {true, false}) {
+    SCOPED_TRACE(expires_during_miss);
+    Continuity continuity;
+    confirm(continuity);  // Last valid source = 10.2, steady = 110.2.
+    // Both the missing frame and the next positive frame are individually
+    // younger than 0.5 s. The retained valid observation nevertheless expires
+    // in source time, either during the miss or before the positive arrives.
+    const double miss_now = expires_during_miss ? 10.79 : 10.31;
+    const auto miss = continuity.observe_no_region(no_region(10.3, 4), miss_now, 110.3);
+    expect_no_geometry(miss);
+    const auto a = assessment(10.4, 5);
+    const auto resumed = continuity.update(a, state_for(a), 10.8, 110.4);
+    EXPECT_EQ(resumed.status, Status::Waiting);
+    EXPECT_EQ(resumed.consecutive_samples, 1U);
+    expect_no_geometry(resumed);
+  }
+}
+
+TEST(PartialPassageContinuityTest, DuplicateAndOutOfOrderNoRegionClearConfirmedSupport)
+{
+  for (const auto stale : {no_region(10.3, 4), no_region(10.29, 5), no_region(10.31, 3)}) {
+    Continuity continuity;
+    confirm(continuity);
+    continuity.observe_no_region(no_region(10.3, 4), 10.3, 110.3);
+    const auto rejected = continuity.observe_no_region(stale, 10.32, 110.32);
+    expect_no_geometry(rejected);
+    EXPECT_EQ(rejected.consecutive_samples, 0U);
+    EXPECT_EQ(feed(continuity, 10.4, 6).status, Status::Waiting);
+  }
+}
+
+TEST(PartialPassageContinuityTest, AcceptedNoRegionAdvancesSourceStampAndIndexOrdering)
+{
+  for (const auto old_geometry : {assessment(10.25, 5), assessment(10.35, 4)}) {
+    Continuity continuity;
+    confirm(continuity);
+    continuity.observe_no_region(no_region(10.3, 4), 10.3, 110.3);
+    const auto rejected = continuity.update(old_geometry, state_for(old_geometry), 10.35, 110.35);
+    EXPECT_EQ(rejected.status, Status::Rejected);
+    expect_no_geometry(rejected);
+    EXPECT_EQ(feed(continuity, 10.4, 6).status, Status::Waiting);
+  }
+}
+
+TEST(PartialPassageContinuityTest, DirtyOrForeignNoRegionCannotPreserveConfirmedSupport)
+{
+  const std::vector<std::function<void(Assessment &)>> mutations = {
+    [](Assessment & a) { a.region_candidate_count = 1; },
+    [](Assessment & a) { a.feasible_polygon.push_back(geometry_msgs::msg::Point{}); },
+    [](Assessment & a) { a.plane_pose.orientation.w = 1; },
+    [](Assessment & a) { a.plane_pose.position.x = 0.01; },
+    [](Assessment & a) { a.target_point.z = 0.01; },
+    [](Assessment & a) { a.preferred_point.y = 0.01; },
+    [](Assessment & a) { a.assessment_only = false; },
+    [](Assessment & a) { a.status = Assessment::STATUS_AMBIGUOUS; },
+    [](Assessment & a) { a.target_epoch = 8; },
+    [](Assessment & a) { a.header.frame_id = "another_camera"; },
+    [](Assessment & a) { a.model_profile = "different-profile"; },
+    [](Assessment & a) { a.assumed_outer_heights_m[0] = 0.8; },
+    [](Assessment & a) { a.header.stamp = stamp(10.8); },
+    [](Assessment & a) { a.max_source_age_s = 0.001; }};
+  for (size_t i = 0; i < mutations.size(); ++i) {
+    SCOPED_TRACE(i);
+    Continuity continuity;
+    confirm(continuity);
+    auto a = no_region(10.3, 4);
+    mutations[i](a);
+    const auto rejected = continuity.observe_no_region(a, 10.31, 110.31);
+    EXPECT_NE(rejected.status, Status::Consistent);
+    EXPECT_EQ(rejected.consecutive_samples, 0U);
+    expect_no_geometry(rejected);
+    EXPECT_NE(feed(continuity, 10.4, 5).status, Status::Consistent);
+  }
+}
+
+TEST(PartialPassageContinuityTest, NoRegionRetainsFixedAnchorAndLatchedIdentityFailure)
+{
+  Continuity continuity;
+  confirm(continuity);
+  continuity.observe_no_region(no_region(10.25, 4), 10.25, 110.25);
+  EXPECT_EQ(feed(continuity, 10.3, 5, Eigen::Vector3d(0.4, 0, 0)).status, Status::IdentityChanged);
+  continuity.observe_no_region(no_region(10.35, 6), 10.35, 110.35);
+  EXPECT_EQ(feed(continuity, 10.4, 7).status, Status::IdentityChanged);
+}
+
+TEST(PartialPassageContinuityTest, HardInvalidationOrEpochChangeDiscardsSoftRecovery)
+{
+  for (const bool epoch_change : {false, true}) {
+    Continuity continuity;
+    confirm(continuity);
+    continuity.observe_no_region(no_region(10.25, 4), 10.25, 110.25);
+    if (epoch_change) { continuity.set_epoch(8); } else { continuity.invalidate(); }
+    auto a = assessment(10.3, 5);
+    if (epoch_change) { a.target_epoch = 8; }
+    const auto resumed = continuity.update(a, state_for(a), 10.3, 110.3);
+    EXPECT_EQ(resumed.status, Status::Waiting);
+    EXPECT_EQ(resumed.consecutive_samples, 1U);
+    expect_no_geometry(resumed);
+  }
+}
+
 }  // namespace

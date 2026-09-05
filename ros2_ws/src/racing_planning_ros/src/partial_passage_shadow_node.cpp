@@ -57,7 +57,8 @@ public:
           pending_receive_s_ = steady();
           source_index_ = message->source_frame_index;
           if (!enabled_) { clear(Shadow::STATUS_DISABLED); return; }
-          if (message->status != Assessment::STATUS_CONDITIONAL_REGION) {
+          if (message->status != Assessment::STATUS_CONDITIONAL_REGION &&
+              message->status != Assessment::STATUS_NO_REGION) {
             clear(message->status == Assessment::STATUS_STALE ? Shadow::STATUS_STALE : Shadow::STATUS_REJECTED);
             return;
           }
@@ -142,6 +143,12 @@ private:
     const double age = now().seconds() - stamp;
     if (!epoch_ || pending_->target_epoch != *epoch_ || stamp < source_floor_ ||
         age < 0.0 || age > timeout_) { clear(Shadow::STATUS_REJECTED); return; }
+    if (pending_->status == Assessment::STATUS_NO_REGION) {
+      const auto result = continuity_->observe_no_region(*pending_, now().seconds(), steady());
+      pending_.reset();
+      publish(static_cast<uint8_t>(result.status), &result);
+      return;
+    }
     auto state = parser_->try_make_event_state(pending_->header, pending_->source_frame_index);
     if (!state.accepted()) {
       if (state.rejection_reason == OpenVinsEventStateRejectionReason::NoOdometry ||
