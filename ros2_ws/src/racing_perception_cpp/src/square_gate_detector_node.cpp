@@ -352,10 +352,22 @@ private:
       const auto locked_kind = target_lock_.locked_kind();
       const bool square_locked =
           locked_kind == ObstacleKind::SquareFrame;
+      auto processing_roi = locked_roi_;
+      std::optional<FrameContinuationContext> frame_context;
+      if (tracker_.confirmed_at(stamp_s)) {
+        if (const auto reference = target_lock_.confirmed_square_reference()) {
+          frame_context = FrameContinuationContext{
+              *reference, *intrinsics_, static_cast<int>(msg->width),
+              static_cast<int>(msg->height)};
+          processing_roi = frame_preserving_roi(
+              locked_roi_, *reference, *intrinsics_, msg->width, msg->height);
+        }
+      }
+      const auto *frame_reference = frame_context ? &*frame_context : nullptr;
       if (target_locked && square_locked) {
         auto [cropped, cropped_ci] =
-            crop_depth_roi(depth_image_, *intrinsics_, locked_roi_[0],
-                           locked_roi_[1], locked_roi_[2], locked_roi_[3]);
+            crop_depth_roi(depth_image_, *intrinsics_, processing_roi[0],
+                           processing_roi[1], processing_roi[2], processing_roi[3]);
         proc_depth = cropped;
         proc_intrinsics = cropped_ci;
         proc_cfg = locked_cfg_;
@@ -377,22 +389,24 @@ private:
                                 depth_image_, *intrinsics_, detector_cfg_,
                                 {ObstacleKind::SquareFrame,
                                  ObstacleKind::CircularRing},
-                                &frame_timing, &ring_continuations)
+                                &frame_timing, &ring_continuations, frame_reference)
                           : detect_obstacles(depth_image_, *intrinsics_,
                                              detector_cfg_,
                                              {ObstacleKind::SquareFrame},
-                                             &frame_timing, &ring_continuations);
+                                             &frame_timing, &ring_continuations,
+                                             frame_reference);
       } else if (square_locked) {
         detections_ = pass_plan.use_full_frame
                           ? detect_obstacles(
                                 depth_image_, *intrinsics_, detector_cfg_,
                                 {ObstacleKind::SquareFrame,
                                  ObstacleKind::CircularRing},
-                                &frame_timing, &ring_continuations)
+                                &frame_timing, &ring_continuations, frame_reference)
                           : detect_obstacles(proc_depth, proc_intrinsics,
                                              proc_cfg,
                                              {ObstacleKind::SquareFrame},
-                                             &frame_timing, &ring_continuations);
+                                             &frame_timing, &ring_continuations,
+                                             frame_reference);
       } else if (enable_circle_detection_) {
         detections_ =
             (pass_plan.evaluated_shape_mask &
@@ -401,11 +415,12 @@ private:
                                 depth_image_, *intrinsics_, detector_cfg_,
                                 {ObstacleKind::SquareFrame,
                                  ObstacleKind::CircularRing},
-                                &frame_timing, &ring_continuations)
+                                &frame_timing, &ring_continuations, frame_reference)
                           : detect_obstacles(depth_image_, *intrinsics_,
                                              detector_cfg_,
                                              {ObstacleKind::CircularRing},
-                                             &frame_timing, &ring_continuations);
+                                             &frame_timing, &ring_continuations,
+                                             frame_reference);
       }
 
       pass_metadata.source_frame_index = source_frame_index;
@@ -424,17 +439,17 @@ private:
             detector_cfg_.pixel_stride);
       } else {
         pass_metadata.roi.x_offset = static_cast<uint32_t>(
-            std::floor(static_cast<double>(msg->width) * locked_roi_[0]));
+            std::floor(static_cast<double>(msg->width) * processing_roi[0]));
         pass_metadata.roi.y_offset = static_cast<uint32_t>(
-            std::floor(static_cast<double>(msg->height) * locked_roi_[2]));
+            std::floor(static_cast<double>(msg->height) * processing_roi[2]));
         pass_metadata.roi.width = static_cast<uint32_t>(proc_depth.cols());
         pass_metadata.roi.height = static_cast<uint32_t>(proc_depth.rows());
         pass_metadata.valid_depth_fraction = sampled_valid_depth_fraction(
             frame_timing.point_count, static_cast<size_t>(proc_depth.rows()),
             static_cast<size_t>(proc_depth.cols()), proc_cfg.pixel_stride);
       }
-      // Keep the one-obstacle-per-cluster batch unchanged. The legacy target
-      // can retain its original shape only from a fresh same-cluster fit;
+      // Completed clipped views remain explicitly partial in the typed batch.
+      // Legacy shape retention still requires a fresh same-cluster fit;
       // expected-shape filtering and all existing tracking checks still apply.
       obstacles_ = target_tracking_obstacles(detections_, ring_continuations,
                                              target_lock_);

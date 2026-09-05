@@ -4,6 +4,7 @@
 /// @brief Top-level obstacle-frame detector: depth → clusters → estimates.
 
 #include "racing_perception_cpp/circular_ring_geometry.hpp"
+#include "racing_perception_cpp/clipped_frame_geometry.hpp"
 #include "racing_perception_cpp/depth_geometry.hpp"
 #include "racing_perception_cpp/euclidean_clustering.hpp"
 #include "racing_perception_cpp/obs_guidance.hpp"
@@ -416,7 +417,8 @@ inline std::vector<Obstacle> detect_obstacles(
     std::initializer_list<ObstacleKind> enabled_kinds = {
         ObstacleKind::SquareFrame, ObstacleKind::CircularRing},
     DetectorTiming *timing = nullptr,
-    std::vector<Obstacle> *ring_continuations = nullptr) {
+    std::vector<Obstacle> *ring_continuations = nullptr,
+    const FrameContinuationContext *frame_continuation = nullptr) {
   if (ring_continuations)
     ring_continuations->clear();
   using Clock = std::chrono::steady_clock;
@@ -486,6 +488,26 @@ inline std::vector<Obstacle> detect_obstacles(
   if (std::find(enabled_kinds.begin(), enabled_kinds.end(),
                 ObstacleKind::SquareFrame) != enabled_kinds.end())
     recover_fragmented_square_frames(points, clusters, config, observations, timing);
+
+  if (frame_continuation) {
+    const auto continuation_started = Clock::now();
+    for (size_t i = 0; i < observations.size(); ++i) {
+      if (!observations[i] || observations[i]->kind != ObstacleKind::SquareFrame ||
+          !observations[i]->partial)
+        continue;
+      std::vector<Eigen::Vector3d> cluster_points;
+      cluster_points.reserve(clusters[i].size());
+      for (int index : clusters[i]) cluster_points.push_back(points[index]);
+      if (auto continuation = continue_clipped_square_frame(
+              cluster_points, frame_continuation->reference,
+              frame_continuation->sensor_camera, frame_continuation->sensor_width,
+              frame_continuation->sensor_height, config))
+        observations[i] = *continuation;
+    }
+    if (timing)
+      timing->square_ms += 1000.0 * std::chrono::duration<double>(
+          Clock::now() - continuation_started).count();
+  }
 
   std::vector<Obstacle> obstacles;
   for (const auto &observation : observations)

@@ -94,6 +94,12 @@ public:
     last_obs_s_.reset();
   }
 
+  bool confirmed_at(double stamp_s) const {
+    return std::isfinite(stamp_s) && last_obs_s_ &&
+           confirmations_ >= cfg_.min_confirmations &&
+           stamp_s >= *last_obs_s_ && stamp_s - *last_obs_s_ <= cfg_.timeout_s;
+  }
+
 private:
   TrackState state(bool observation_accepted) const {
     if (!center_)
@@ -128,9 +134,19 @@ public:
   bool locked() const { return locked_; }
   std::optional<ObstacleKind> locked_kind() const { return locked_kind_; }
 
+  std::optional<Obstacle> confirmed_square_reference() const {
+    if (!locked_ || locked_kind_ != ObstacleKind::SquareFrame ||
+        !full_square_reference_ || !ref_center_)
+      return std::nullopt;
+    auto reference = *full_square_reference_;
+    reference.center = *ref_center_;
+    return reference;
+  }
+
   void reset() {
     ref_center_.reset();
     locked_kind_.reset();
+    full_square_reference_.reset();
     locked_ = false;
     shape_reclassification_eligible_ = false;
   }
@@ -141,6 +157,7 @@ public:
     // consistent partial observation while an unrelated full frame can still
     // start a new provisional lifecycle through the fallback below.
     locked_ = false;
+    full_square_reference_.reset();
     shape_reclassification_eligible_ = true;
   }
 
@@ -154,6 +171,7 @@ public:
     // tracker on every frame.  locked_ remains false until confirmation.
     ref_center_ = obstacle.center;
     locked_kind_ = obstacle.kind;
+    full_square_reference_.reset();
     locked_ = false;
     shape_reclassification_eligible_ = false;
   }
@@ -300,6 +318,17 @@ public:
       shape_reclassification_eligible_ = false;
     if (confirmed)
       locked_kind_ = obstacle.kind;
+    if (confirmed && obstacle.kind == ObstacleKind::SquareFrame &&
+        !obstacle.partial && is_guidance_eligible(
+            obstacle, std::max(0.30, cfg_.min_initial_quality)) &&
+        obstacle.normal.allFinite() &&
+        obstacle.axis_x.allFinite() && std::isfinite(obstacle.width) &&
+        std::isfinite(obstacle.height) && obstacle.width > 0.0 &&
+        obstacle.height > 0.0 && obstacle.normal.norm() > 1e-6 &&
+        obstacle.axis_x.norm() > 1e-6)
+      full_square_reference_ = obstacle;
+    else if (confirmed && obstacle.kind != ObstacleKind::SquareFrame)
+      full_square_reference_.reset();
   }
 
 private:
@@ -381,6 +410,7 @@ private:
   TargetLockConfig cfg_;
   std::optional<Eigen::Vector3d> ref_center_;
   std::optional<ObstacleKind> locked_kind_;
+  std::optional<Obstacle> full_square_reference_;
   bool locked_ = false;
   bool shape_reclassification_eligible_ = false;
 };
