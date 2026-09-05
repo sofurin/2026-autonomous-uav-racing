@@ -218,9 +218,17 @@ ament_target_dependencies(
   std_msgs
 )
 
+add_library(partial_passage_continuity src/partial_passage_continuity.cpp)
+target_include_directories(partial_passage_continuity PUBLIC
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+  $<INSTALL_INTERFACE:include>)
+target_link_libraries(partial_passage_continuity openvins_event_state_parser Eigen3::Eigen)
+ament_target_dependencies(partial_passage_continuity racing_interfaces nav_msgs)
+
 install(DIRECTORY include/ DESTINATION include)
 install(
   TARGETS
+    partial_passage_continuity
     gate_observation_adapter
     gate_track_event_snapshot
     openvins_event_state_parser
@@ -259,6 +267,10 @@ ament_export_dependencies(
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
   find_package(ament_cmake_pytest REQUIRED)
+
+  ament_add_gtest(test_partial_passage_continuity test/test_partial_passage_continuity.cpp)
+  target_link_libraries(test_partial_passage_continuity partial_passage_continuity)
+  ament_target_dependencies(test_partial_passage_continuity racing_interfaces nav_msgs)
 
   ament_add_pytest_test(
     test_rolling_minco_shadow_node_contract
