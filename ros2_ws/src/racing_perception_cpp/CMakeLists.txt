@@ -28,6 +28,12 @@ ament_target_dependencies(square_gate_detector
   geometry_msgs racing_interfaces rclcpp sensor_msgs std_msgs
 )
 install(TARGETS square_gate_detector DESTINATION lib/${PROJECT_NAME})
+add_executable(partial_passage_assessment src/partial_passage_assessment_node.cpp)
+target_include_directories(partial_passage_assessment PRIVATE
+  ${EIGEN3_INCLUDE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/include)
+ament_target_dependencies(partial_passage_assessment
+  geometry_msgs racing_interfaces rclcpp sensor_msgs std_msgs)
+install(TARGETS partial_passage_assessment DESTINATION lib/${PROJECT_NAME})
 install(DIRECTORY include/ DESTINATION include)
 
 if(BUILD_TESTING)
@@ -35,7 +41,8 @@ if(BUILD_TESTING)
   ament_add_gtest(test_detector test/test_detector.cpp
     test/test_partial_continuation.cpp test/test_ring_continuation.cpp
     test/test_frame_components.cpp test/test_clipped_frame.cpp
-      test/test_modeled_frame.cpp test/test_passage_region.cpp)
+      test/test_modeled_frame.cpp test/test_passage_region.cpp
+      test/test_passage_freshness.cpp test/test_partial_passage_geometry.cpp)
   target_include_directories(test_detector PRIVATE
     ${EIGEN3_INCLUDE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/include

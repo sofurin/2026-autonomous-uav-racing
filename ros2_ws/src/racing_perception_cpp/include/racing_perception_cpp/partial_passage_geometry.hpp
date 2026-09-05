@@ -1,0 +1,88 @@
+#pragma once
+
+#include "racing_perception_cpp/obs_detector.hpp"
+#include "racing_perception_cpp/passage_region.hpp"
+
+namespace racing_perception_cpp {
+
+struct PartialPassageProfile {
+  std::string name;
+  double outer_width_m = 0.0;
+  std::vector<double> outer_heights_m;
+  double opening_width_m = 0.0, opening_height_m = 0.0;
+  double pose_error_m = -1.0;
+  PassageFootprint footprint;
+};
+
+inline void validate_partial_passage_profile(const PartialPassageProfile &profile) {
+  const auto positive = [](double x) { return std::isfinite(x) && x > 0.0; };
+  if (profile.name.empty() || !positive(profile.outer_width_m) ||
+      !positive(profile.opening_width_m) || !positive(profile.opening_height_m) ||
+      profile.opening_width_m >= profile.outer_width_m ||
+      profile.outer_heights_m.empty() || profile.outer_heights_m.size() > 8 ||
+      !std::isfinite(profile.pose_error_m) || profile.pose_error_m < 0.0 ||
+      !positive(profile.footprint.width_m) || !positive(profile.footprint.height_m) ||
+      !positive(profile.footprint.safety_margin_m) ||
+      !profile.footprint.tracking_error_m.allFinite() ||
+      (profile.footprint.tracking_error_m.array() < 0.0).any())
+    throw std::invalid_argument("explicit finite physical model, envelope and error assumptions required");
+  double previous = 0.0;
+  for (double height : profile.outer_heights_m) {
+    if (!positive(height) || height <= profile.opening_height_m || height <= previous)
+      throw std::invalid_argument("outer heights must be increasing and exceed opening height");
+    previous = height;
+  }
+}
+
+struct ConditionalPassageGeometry {
+  ModeledFrameEstimate reference;
+  std::vector<Eigen::Vector3d> polygon;
+  Eigen::Vector3d preferred{Eigen::Vector3d::Zero()};
+  Eigen::Vector3d target{Eigen::Vector3d::Zero()};
+};
+
+inline std::optional<ConditionalPassageGeometry> assess_partial_cluster(
+    const std::vector<Eigen::Vector3d> &points, const CameraIntrinsics &camera,
+    int width, int height, const DetectorConfig &config,
+    const PartialPassageProfile &profile) {
+  validate_partial_passage_profile(profile);
+  std::vector<ModeledFrameEstimate> estimates;
+  for (double model_height : profile.outer_heights_m) {
+    auto estimate = estimate_modeled_clipped_frame(
+        points, {profile.outer_width_m, model_height}, camera, width, height, config);
+    if (!estimate) return std::nullopt;
+    estimates.push_back(*estimate);
+  }
+  const auto &reference = estimates[estimates.size() / 2];
+  const Eigen::Vector3d axis_x = reference.axis_x.normalized();
+  const Eigen::Vector3d axis_y = reference.normal.cross(axis_x).normalized();
+  std::vector<PassageHypothesis> hypotheses;
+  for (const auto &estimate : estimates) {
+    const Eigen::Vector3d offset = estimate.center - reference.center;
+    if (estimate.upper_missing != reference.upper_missing ||
+        estimate.normal.dot(reference.normal) < 1.0 - 1e-8 ||
+        estimate.axis_x.dot(axis_x) < 1.0 - 1e-8 ||
+        std::abs(offset.dot(reference.normal)) > 1e-8)
+      return std::nullopt;
+    hypotheses.push_back({{offset.dot(axis_x), offset.dot(axis_y)},
+        profile.opening_width_m, profile.opening_height_m, 0.0,
+        {profile.pose_error_m, profile.pose_error_m}});
+  }
+  if (std::abs(reference.normal.z()) < 1e-8) return std::nullopt;
+  const double distance = reference.normal.dot(reference.center) / reference.normal.z();
+  if (!std::isfinite(distance) || distance <= 0.0) return std::nullopt;
+  const Eigen::Vector3d preferred(0.0, 0.0, distance);
+  const Eigen::Vector3d offset = preferred - reference.center;
+  const auto region = common_passage_region(hypotheses, profile.footprint,
+      {offset.dot(axis_x), offset.dot(axis_y)});
+  if (!region) return std::nullopt;
+  ConditionalPassageGeometry result;
+  result.reference = reference;
+  result.preferred = preferred;
+  result.target = reference.center + region->target.x() * axis_x + region->target.y() * axis_y;
+  for (const auto &vertex : region->vertices)
+    result.polygon.push_back(reference.center + vertex.x() * axis_x + vertex.y() * axis_y);
+  return result;
+}
+
+} // namespace racing_perception_cpp
