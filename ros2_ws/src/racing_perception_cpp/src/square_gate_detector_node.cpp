@@ -636,6 +636,7 @@ private:
         if (selection->restart_confirmation) {
           tracker_.reset();
           tracked_ring_radius_m_.reset();
+          target_lock_.begin_reclassification(obstacles_[selection->index]);
         }
         sel = &obstacles_[selection->index];
       }

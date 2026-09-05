@@ -132,6 +132,7 @@ public:
     ref_center_.reset();
     locked_kind_.reset();
     locked_ = false;
+    shape_reclassification_eligible_ = false;
   }
 
   void release_tracking_reference() {
@@ -140,6 +141,21 @@ public:
     // consistent partial observation while an unrelated full frame can still
     // start a new provisional lifecycle through the fallback below.
     locked_ = false;
+    shape_reclassification_eligible_ = true;
+  }
+
+  void begin_reclassification(const Obstacle &obstacle) {
+    if (!obstacle.center.allFinite())
+      throw std::invalid_argument(
+          "obstacle center must contain three finite coordinates");
+    // The caller has already applied the timeout, quality, completeness and
+    // spatial gates in select_target().  Remember this provisional kind so
+    // subsequent frames can accumulate confirmation instead of resetting the
+    // tracker on every frame.  locked_ remains false until confirmation.
+    ref_center_ = obstacle.center;
+    locked_kind_ = obstacle.kind;
+    locked_ = false;
+    shape_reclassification_eligible_ = false;
   }
 
   std::optional<int>
@@ -193,6 +209,7 @@ public:
     struct Candidate {
       double dist;
       int index;
+      bool matches_locked_kind;
     };
     std::vector<Candidate> admissible;
 
@@ -206,11 +223,23 @@ public:
       // but it may continue an already-confirmed identity when it passes the
       // same spatial and kind association gates as a full frame.
       const bool continues_confirmed_identity =
-          locked_kind_.has_value() && ref_center_.has_value();
+          locked_kind_.has_value() &&
+          obstacles[i].kind == *locked_kind_ && ref_center_.has_value();
       if (!cfg_.allow_partial_targets && obstacles[i].partial &&
           !continues_confirmed_identity)
         continue;
-      if (locked_kind_ && obstacles[i].kind != *locked_kind_)
+      const bool matches_locked_kind =
+          !locked_kind_ || obstacles[i].kind == *locked_kind_;
+      // While the track is live its shape is part of the identity.  After the
+      // track times out, however, a full observation at the retained position
+      // may be the same physical gate classified by the other detector as its
+      // visible support changes with range.
+      if (locked_ && !matches_locked_kind)
+        continue;
+      if (!locked_ && !matches_locked_kind &&
+          (!shape_reclassification_eligible_ || obstacles[i].partial ||
+           !is_target_candidate_eligible(obstacles[i],
+                                         cfg_.min_initial_quality)))
         continue;
       const Eigen::Vector3d delta = (obstacles[i].center - ref).cwiseAbs();
       if (delta.x() <= cfg_.max_horizontal_jump_m &&
@@ -219,18 +248,25 @@ public:
         const double n = std::pow(delta.x() / cfg_.max_horizontal_jump_m, 2) +
                          std::pow(delta.y() / cfg_.max_vertical_jump_m, 2) +
                          std::pow(delta.z() / cfg_.max_depth_jump_m, 2);
-        admissible.push_back({n, i});
+        admissible.push_back({n, i, matches_locked_kind});
       }
     }
 
     if (!admissible.empty()) {
-      const int index =
+      // Prefer the previously confirmed shape whenever it is still spatially
+      // admissible.  Reclassification is a timeout-only fallback, never a
+      // reason for an alternate detector output to steal a healthy track.
+      const auto selected =
           std::min_element(admissible.begin(), admissible.end(),
                            [](const Candidate &a, const Candidate &b) {
+                             if (a.matches_locked_kind != b.matches_locked_kind)
+                               return a.matches_locked_kind;
                              return a.dist < b.dist;
-                           })
-              ->index;
-      return TargetSelection{index, false};
+                           });
+      const int index = selected->index;
+      const bool restart_confirmation =
+          locked_kind_ && obstacles[index].kind != *locked_kind_;
+      return TargetSelection{index, restart_confirmation};
     }
     if (locked_)
       return std::nullopt;
@@ -257,8 +293,12 @@ public:
   }
 
   void observe(const Obstacle &obstacle, bool confirmed) {
+    const bool continues_current_kind =
+        locked_kind_ && obstacle.kind == *locked_kind_;
     observe(obstacle.center, confirmed);
-    if (confirmed && !locked_kind_)
+    if (continues_current_kind || confirmed)
+      shape_reclassification_eligible_ = false;
+    if (confirmed)
       locked_kind_ = obstacle.kind;
   }
 
@@ -342,6 +382,7 @@ private:
   std::optional<Eigen::Vector3d> ref_center_;
   std::optional<ObstacleKind> locked_kind_;
   bool locked_ = false;
+  bool shape_reclassification_eligible_ = false;
 };
 
 inline std::vector<Obstacle> target_tracking_obstacles(

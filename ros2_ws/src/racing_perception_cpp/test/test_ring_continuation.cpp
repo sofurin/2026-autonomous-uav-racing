@@ -173,6 +173,7 @@ TEST(RingContinuation, TimeoutKeepsNearIdentityButRejectsFarFallback) {
   const auto fresh = tracker.update(near.at(resumed->index).center, 1.1);
   EXPECT_EQ(fresh.confirmations, 1);
   EXPECT_FALSE(fresh.confirmed);  // Continuation does not waive re-confirmation.
+  lock.observe(near.at(resumed->index), fresh.confirmed);
 
   auto far_ring = raw_circle();
   far_ring.center.z() = 3.0;

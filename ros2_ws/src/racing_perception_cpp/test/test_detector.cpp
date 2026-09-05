@@ -629,6 +629,69 @@ TEST(ObsDetector, TrackingTimeoutKeepsGateKindUntilTargetEpochRelease) {
   EXPECT_EQ(*selected, 1);
 }
 
+TEST(ObsDetector, TrackingTimeoutAllowsSpatiallyConsistentFullShapeReclassification) {
+  ObsTargetLock lock{TargetLockConfig{0.35, 0.75, 0.35, 0.18}};
+
+  Obstacle ring;
+  ring.kind = ObstacleKind::CircularRing;
+  ring.center = Eigen::Vector3d(-0.10, -0.20, 1.20);
+  ring.quality = 0.48;
+  lock.observe(ring, true);
+  lock.release_tracking_reference();
+  ASSERT_FALSE(lock.locked());
+  ASSERT_EQ(lock.locked_kind(), ObstacleKind::CircularRing);
+
+  // The same physical gate can alternate between a ring and a rectangular
+  // frame as range and depth support change.  Once the old observation has
+  // timed out, a full, spatially consistent alternate shape may start a new
+  // confirmation lifecycle instead of leaving the old kind stuck forever.
+  Obstacle rectangle = ring;
+  rectangle.kind = ObstacleKind::SquareFrame;
+  rectangle.center = Eigen::Vector3d(-0.08, -0.16, 1.18);
+  rectangle.quality = 0.83;
+
+  ObsCenterTracker tracker{TrackerConfig{0.35, 0.45, 3, 0.7}};
+  for (int i = 0; i < 3; ++i) {
+    const auto selection = lock.select_target({rectangle});
+    ASSERT_TRUE(selection.has_value());
+    EXPECT_EQ(selection->index, 0);
+    EXPECT_EQ(selection->restart_confirmation, i == 0);
+    if (selection->restart_confirmation) {
+      tracker.reset();
+      lock.begin_reclassification(rectangle);
+    }
+    const auto track = tracker.update(rectangle.center, 1.0 + 0.1 * i);
+    lock.observe(rectangle, track.confirmed);
+  }
+  EXPECT_TRUE(lock.locked());
+  ASSERT_TRUE(lock.locked_kind().has_value());
+  EXPECT_EQ(*lock.locked_kind(), ObstacleKind::SquareFrame);
+}
+
+TEST(ObsDetector, TrackingTimeoutRejectsUnsafeShapeReclassification) {
+  ObsTargetLock lock{TargetLockConfig{0.35, 0.75, 0.35, 0.18, true}};
+
+  Obstacle ring;
+  ring.kind = ObstacleKind::CircularRing;
+  ring.center = Eigen::Vector3d(-0.10, -0.20, 1.20);
+  ring.quality = 0.48;
+  lock.observe(ring, true);
+  lock.release_tracking_reference();
+
+  Obstacle rectangle = ring;
+  rectangle.kind = ObstacleKind::SquareFrame;
+  rectangle.quality = 0.17;
+  EXPECT_FALSE(lock.select_target({rectangle}).has_value());
+
+  rectangle.quality = 0.83;
+  rectangle.partial = true;
+  EXPECT_FALSE(lock.select_target({rectangle}).has_value());
+
+  rectangle.partial = false;
+  rectangle.center.x() += 0.36;
+  EXPECT_FALSE(lock.select_target({rectangle}).has_value());
+}
+
 TEST(ObsDetector, TrackingTimeoutKeepsReferenceForPartialContinuation) {
   ObsTargetLock lock{TargetLockConfig{0.35, 0.75, 0.35, 0.18}};
 
