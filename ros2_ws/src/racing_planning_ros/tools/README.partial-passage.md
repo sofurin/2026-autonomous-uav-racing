@@ -32,6 +32,12 @@ The continuity check is deliberately separate from the complete-gate tracker:
   never with a moving average. A centre shift above 0.3 m or orientation change
   above 0.2 rad latches `IDENTITY_CHANGED`. These are diagnostic association
   thresholds, not calibrated physical error bounds or permanent identity proof.
+- Rectangle orientation comparison treats reversing both in-plane axes as an
+  equivalent basis (a half-turn about its signed normal). This prevents an
+  eigenvector sign change from appearing to be a new gate. Normal reversal,
+  90-degree width/height exchanges, genuine rotation and center displacement
+  still face the original limits. The published geometry retains the current
+  observation's representation; its width-axis sign is not a flight heading.
 - Profile/size/error changes also latch identity change. Invalid/ambiguous
   inputs, expiry and missing odometry clear the public geometry; they do not
   silently erase the anchor. A genuinely new mission epoch or re-entry into
@@ -68,7 +74,8 @@ ROS_DOMAIN_ID=182 ROS_LOCALHOST_ONLY=1 /usr/bin/python3 -s tools/verify_partial_
 The script repeats one recorded partial-gate image under a static synthetic VIO
 scene. It verifies both ROS producers, transformed target preservation, waiting
 and expiry, short-dropout recovery with empty late-subscriber output, repeated
-absence expiry, epoch reset and assumption-change latching. It is not a replay of
+absence expiry, equivalent rectangle axes, epoch reset and assumption-change
+latching. It is not a replay of
 the flight's actual trajectory and does not measure recognition accuracy or
 crossing speed. The C++ regression separately exercises moving cameras and a
 stationary world gate through real parser-sealed events.

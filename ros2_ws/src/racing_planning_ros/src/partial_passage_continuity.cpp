@@ -24,6 +24,14 @@ Eigen::Vector2d maximum_half_extent(const Assessment & a) {
 }
 Eigen::Vector3d point(const geometry_msgs::msg::Point & p) { return {p.x, p.y, p.z}; }
 Eigen::Quaterniond quaternion(const geometry_msgs::msg::Quaternion & q) { return {q.w, q.x, q.y, q.z}; }
+// A rectangle's width and height axes are unoriented lines. Reversing both
+// leaves the signed normal and physical aperture unchanged. Compare both
+// equivalent bases, while retaining sensitivity to real tilt and 90-degree
+// width/height exchanges. This is not quaternion q/-q sign normalization.
+double rectangle_orientation_distance(const Eigen::Quaterniond & a, const Eigen::Quaterniond & b) {
+  const Eigen::Quaterniond reversed_axes(0.0, 0.0, 0.0, 1.0);
+  return std::min(a.angularDistance(b), a.angularDistance(b * reversed_axes));
+}
 auto assumptions(const Assessment & a) {
   return std::tie(a.model_profile, a.assumed_outer_width_m, a.assumed_outer_heights_m,
     a.assumed_opening_width_m, a.assumed_opening_height_m, a.assumed_plane_body_width_m,
@@ -192,7 +200,8 @@ PartialPassageContinuityResult PartialPassageContinuity::update(
   if (s.anchor) {
     if (assumptions(a) != assumptions(*s.anchor_assumptions) ||
         (world.center-s.anchor->center).norm() > s.config.maximum_anchor_shift_m ||
-        world.orientation.angularDistance(s.anchor->orientation) > s.config.maximum_anchor_rotation_rad) {
+        rectangle_orientation_distance(world.orientation, s.anchor->orientation) >
+          s.config.maximum_anchor_rotation_rad) {
       s.identity_changed = true;
       return s.reject(Status::IdentityChanged);
     }

@@ -656,4 +656,122 @@ TEST(PartialPassageContinuityTest, HardInvalidationOrEpochChangeDiscardsSoftReco
   }
 }
 
+// Rotate the physical opening, then optionally reverse both in-plane axes.
+// The latter changes only its pose parameterization, never any measured point.
+Assessment oriented_assessment(
+  double time, uint32_t index, const Eigen::Quaterniond & physical_rotation,
+  bool reverse_in_plane_axes, const Eigen::Vector3d & camera = Eigen::Vector3d::Zero(),
+  const Eigen::Quaterniond & camera_rotation = Eigen::Quaterniond::Identity(),
+  const Eigen::Vector3d & shift = Eigen::Vector3d::Zero())
+{
+  auto a = assessment(time, index);
+  const auto local = [&](const geometry_msgs::msg::Point & p) {
+      const Eigen::Vector3d world = kCenter + shift +
+        physical_rotation * (Eigen::Vector3d(p.x, p.y, p.z) - kCenter);
+      return point(camera_rotation.conjugate() * (world - camera));
+    };
+  a.plane_pose.position = local(a.plane_pose.position);
+  a.preferred_point = local(a.preferred_point);
+  a.target_point = local(a.target_point);
+  for (auto & p : a.feasible_polygon) { p = local(p); }
+  Eigen::Quaterniond representation = physical_rotation;
+  if (reverse_in_plane_axes) {
+    representation = representation *
+      Eigen::Quaterniond(Eigen::AngleAxisd(std::acos(-1.0), Eigen::Vector3d::UnitZ()));
+  }
+  a.plane_pose.orientation = quaternion(camera_rotation.conjugate() * representation);
+  return a;
+}
+
+TEST(PartialPassageContinuityTest, InPlaneAxisReversalPreservesConfirmationWithMovingCamera)
+{
+  Continuity continuity;
+  continuity.set_epoch(7);
+  for (unsigned i = 0; i < 4; ++i) {
+    SCOPED_TRACE(i);
+    const double time = 10.0 + 0.1 * i;
+    const Eigen::Vector3d camera(0.12 * i, -0.04 * i, 0.07 * i);
+    const Eigen::Quaterniond rotation(
+      Eigen::AngleAxisd(0.07 * i, Eigen::Vector3d::UnitY()));
+    const auto a = oriented_assessment(time, i + 1, Eigen::Quaterniond::Identity(),
+      i == 1 || i == 2, camera, rotation);
+    const auto result = continuity.update(a, state_for(a, camera, rotation), time, time + 100);
+    EXPECT_EQ(result.status, i < 2 ? Status::Waiting : Status::Consistent);
+    EXPECT_EQ(result.consecutive_samples, i + 1);
+    if (i < 2) { expect_no_geometry(result); continue; }
+    ASSERT_TRUE(result.geometry.has_value());
+    EXPECT_EQ(result.geometry->header.stamp, stamp(time));
+    EXPECT_LT((result.geometry->center - kCenter).norm(), 1e-10);
+    EXPECT_LT((result.geometry->target - kTarget).norm(), 1e-10);
+    ASSERT_EQ(result.geometry->polygon.size(), 4U);
+    EXPECT_LT((result.geometry->polygon[0] - Eigen::Vector3d(-0.25, -0.05, 3)).norm(), 1e-10);
+  }
+}
+
+TEST(PartialPassageContinuityTest, InPlaneAxisReversalResumesConfirmedSupportAndCanReverseBack)
+{
+  Continuity continuity;
+  confirm(continuity);
+  expect_no_geometry(continuity.observe_no_region(no_region(10.25, 4), 10.25, 110.25));
+  for (unsigned i = 0; i < 2; ++i) {
+    const double time = 10.3 + 0.1 * i;
+    const Eigen::Quaterniond physical(Eigen::AngleAxisd(0.0455, Eigen::Vector3d::UnitY()));
+    const Eigen::Vector3d shift(0.07168, 0, 0);
+    const auto a = oriented_assessment(time, i + 5, physical, i == 0,
+      Eigen::Vector3d::Zero(), Eigen::Quaterniond::Identity(), shift);
+    const auto result = continuity.update(a, state_for(a), time, time + 100);
+    ASSERT_EQ(result.status, Status::Consistent);
+    ASSERT_TRUE(result.geometry.has_value());
+    EXPECT_EQ(result.geometry->header.stamp, stamp(time));
+    EXPECT_LT((result.geometry->center - kCenter - shift).norm(), 1e-10);
+    EXPECT_LT((result.geometry->target - kCenter - shift - physical * (kTarget - kCenter)).norm(),
+      1e-10);
+  }
+}
+
+TEST(PartialPassageContinuityTest, AxisEquivalenceCannotHideNormalSwapAxisSwapRotationOrTranslation)
+{
+  const double pi = std::acos(-1.0);
+  const std::vector<Eigen::Quaterniond> rotations = {
+    Eigen::Quaterniond(Eigen::AngleAxisd(pi, Eigen::Vector3d::UnitX())),
+    Eigen::Quaterniond(Eigen::AngleAxisd(pi / 2, Eigen::Vector3d::UnitZ())),
+    Eigen::Quaterniond(Eigen::AngleAxisd(0.21, Eigen::Vector3d::UnitY())),
+    Eigen::Quaterniond(Eigen::AngleAxisd(0.21, Eigen::Vector3d::UnitZ())),
+    Eigen::Quaterniond::Identity()};
+  for (size_t i = 0; i < rotations.size(); ++i) {
+    SCOPED_TRACE(i);
+    Continuity continuity;
+    confirm(continuity);
+    const auto reversed = oriented_assessment(10.3, 4, Eigen::Quaterniond::Identity(), true);
+    EXPECT_EQ(continuity.update(reversed, state_for(reversed), 10.3, 110.3).status,
+      Status::Consistent);
+    const Eigen::Vector3d shift = i == rotations.size() - 1 ?
+      Eigen::Vector3d(0.31, 0, 0) : Eigen::Vector3d::Zero();
+    const auto changed = oriented_assessment(10.4, 5, rotations[i], true,
+      Eigen::Vector3d::Zero(), Eigen::Quaterniond::Identity(), shift);
+    const auto result = continuity.update(changed, state_for(changed), 10.4, 110.4);
+    EXPECT_EQ(result.status, Status::IdentityChanged);
+    expect_no_geometry(result);
+    const auto latched = feed(continuity, 10.5, 6);
+    EXPECT_EQ(latched.status, Status::IdentityChanged);
+    expect_no_geometry(latched);
+  }
+}
+
+TEST(PartialPassageContinuityTest, InPlaneAxisReversalCannotRollTheRotationAnchor)
+{
+  Continuity continuity;
+  continuity.set_epoch(7);
+  for (unsigned i = 0; i < 4; ++i) {
+    const double time = 10.0 + 0.1 * i;
+    const Eigen::Quaterniond physical(Eigen::AngleAxisd(0.08 * i, Eigen::Vector3d::UnitZ()));
+    const auto a = oriented_assessment(time, i + 1, physical, i % 2 == 1);
+    const auto result = continuity.update(a, state_for(a), time, time + 100);
+    EXPECT_EQ(result.status, i < 2 ? Status::Waiting :
+      (i == 2 ? Status::Consistent : Status::IdentityChanged));
+    if (i == 3) { expect_no_geometry(result); }
+  }
+  EXPECT_EQ(feed(continuity, 10.4, 5).status, Status::IdentityChanged);
+}
+
 }  // namespace

@@ -5,6 +5,7 @@ This does not replay the actual flight motion or measure physical accuracy.
 """
 import json
 import array
+import copy
 import os
 from pathlib import Path
 import struct
@@ -224,6 +225,24 @@ try:
     current = assessments[-1]
     stop(perception)
     processes.remove(perception)
+    # Two opposite choices for both in-plane axes describe the same aperture.
+    # Exercise the ROS boundary without modifying any measured point.
+    original_orientation = copy.deepcopy(current.plane_pose.orientation)
+    original_world_target = copy.deepcopy(results[-1].target_point)
+    for reverse_axes in (True, False):
+        tick()
+        odometry()
+        current.header.stamp.sec, current.header.stamp.nanosec = divmod(ns, 10**9)
+        current.source_frame_index += 1
+        q = current.plane_pose.orientation
+        o = original_orientation
+        q.x, q.y, q.z, q.w = (o.y, -o.x, o.w, -o.z) if reverse_axes else (o.x, o.y, o.z, o.w)
+        start_index = len(results)
+        assess_pub.publish(current)
+        wait(lambda: any(m.status == Shadow.STATUS_CONSISTENT for m in results[start_index:]))
+        verify(results[-1])
+        for axis in ('x', 'y', 'z'):
+            assert abs(getattr(results[-1].target_point, axis)-getattr(original_world_target, axis)) < 1e-9
     tick()
     odometry()
     current.header.stamp.sec, current.header.stamp.nanosec = divmod(ns, 10**9)
@@ -260,6 +279,7 @@ try:
         confirmed_short_dropout_recovers_on_new_geometry=True,
         no_region_requires_no_odometry=True, no_region_late_subscriber_cleared=True,
         repeated_absence_cannot_renew_support=True, unconfirmed_absence_restarts_count=True,
+        opposite_in_plane_axes_preserve_current_world_target=True,
         no_flight_or_existing_selection_output=True, path_clearance_checked=False)
     (out/'summary.json').write_text(json.dumps(report, indent=2))
     print(json.dumps(report, indent=2), flush=True)
