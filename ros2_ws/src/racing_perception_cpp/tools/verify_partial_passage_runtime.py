@@ -229,13 +229,14 @@ try:
     report['frames'] = len(snapshots)
     report['conditional_frames'] = sum(r['status'] == Assessment.STATUS_CONDITIONAL_REGION for r in snapshots)
     # Exact regression membership for this recorded input/profile, not a gate
-    # truth label or accuracy score. Joint visibility hypotheses retain all
-    # 34 original conditional frames and add 40 transition/partial frames.
+    # truth label or accuracy score. Post direction rejects 289.030 (opposing
+    # columns), and resolves the old two-direction ambiguity at 289.229/289.429.
+    # All three declared heights still participate in each joint region.
     expected_path = Path(__file__).resolve().parents[1] / 'test/fixtures/partial_regions_20260905.expected'
     expected = set(expected_path.read_text().splitlines())
     actual = {frame['file'] for frame, row in zip(metadata['frames'], snapshots)
               if row['status'] == Assessment.STATUS_CONDITIONAL_REGION}
-    assert report['frames'] == 195 and len(expected) == 74
+    assert report['frames'] == 195 and len(expected) == 75
     assert actual == expected, {'missing': sorted(expected-actual), 'unexpected': sorted(actual-expected)}
     positive = (data/'frame_00296.436.depth.bin').read_bytes()
     assert session.send_image(positive).status == Assessment.STATUS_CONDITIONAL_REGION

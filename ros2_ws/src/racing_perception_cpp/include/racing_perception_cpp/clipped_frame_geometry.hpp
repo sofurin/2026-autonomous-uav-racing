@@ -39,7 +39,8 @@ enum class FrameClippingEvidence {
   InViewUnresolved,
   InvalidProjection,
   BoundarySupportInsufficient,
-  InteriorOccupied
+  InteriorOccupied,
+  PostDirectionUnsupported
 };
 
 // Optional evidence for a joint size assessment. Index 0 is upper-missing,
@@ -179,18 +180,38 @@ inline std::optional<ModeledFrameEstimate> estimate_modeled_clipped_frame(
   const double bar_thickness = bar_high - bar_low;
   if (bar_thickness > std::max(0.12, 0.20 * model.outer_height_m))
     return std::nullopt;
-  for (const auto &post : posts) {
+  std::array<double, 2> post_low{}, post_high{};
+  for (size_t side = 0; side < posts.size(); ++side) {
+    const auto &post = posts[side];
     if (post.size() < 8) return std::nullopt;
     std::vector<double> post_y;
     for (size_t index : post) post_y.push_back(ys[index]);
-    if (quantile(post_y, 0.95) - quantile(post_y, 0.05) <
-        config.min_partial_frame_post_length_m)
+    post_low[side] = quantile(post_y, 0.05);
+    post_high[side] = quantile(post_y, 0.95);
+    if (post_high[side] - post_low[side] < config.min_partial_frame_post_length_m)
       return std::nullopt;
   }
 
   std::optional<ModeledFrameEstimate> continuation;
   for (bool upper_missing : {true, false}) {
     const size_t direction = upper_missing ? 0 : 1;
+    bool direction_supported = true;
+    for (size_t side = 0; side < posts.size(); ++side) {
+      // Exclude the observed beam thickness from usable post length. Both
+      // posts must extend predominantly toward the proposed missing beam.
+      // Short extensions on the other side may be support legs; they do not
+      // reverse the aperture. Quantiles suppress isolated depth outliers.
+      const double above = bar_low - post_low[side];
+      const double below = post_high[side] - bar_high;
+      const double toward = upper_missing ? above : below;
+      const double away = upper_missing ? below : above;
+      if (toward < config.min_partial_frame_post_length_m || toward <= away)
+        direction_supported = false;
+    }
+    if (!direction_supported) {
+      if (evidence) evidence->visibility[direction] = FrameClippingEvidence::PostDirectionUnsupported;
+      continue;
+    }
     const double y_mid = upper_missing
         ? bar_high - 0.5 * model.outer_height_m
         : bar_low + 0.5 * model.outer_height_m;
