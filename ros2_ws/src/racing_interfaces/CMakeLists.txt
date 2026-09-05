@@ -11,6 +11,7 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/GateDetection.msg"
   "msg/GateDetectionArray.msg"
   "msg/PartialPassageAssessment.msg"
+  "msg/PartialPassageShadow.msg"
   "msg/PlannerShadowSelection.msg"
   "msg/RollingMincoShadowResult.msg"
   DEPENDENCIES geometry_msgs sensor_msgs std_msgs

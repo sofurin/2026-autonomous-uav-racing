@@ -224,6 +224,9 @@ target_include_directories(partial_passage_continuity PUBLIC
   $<INSTALL_INTERFACE:include>)
 target_link_libraries(partial_passage_continuity openvins_event_state_parser Eigen3::Eigen)
 ament_target_dependencies(partial_passage_continuity racing_interfaces nav_msgs)
+add_executable(partial_passage_shadow_node src/partial_passage_shadow_node.cpp)
+target_link_libraries(partial_passage_shadow_node partial_passage_continuity)
+ament_target_dependencies(partial_passage_shadow_node racing_interfaces nav_msgs rclcpp std_msgs rcl_interfaces)
 
 install(DIRECTORY include/ DESTINATION include)
 install(
@@ -241,7 +244,7 @@ install(
   RUNTIME DESTINATION bin
 )
 install(
-  TARGETS rolling_minco_shadow_node
+  TARGETS rolling_minco_shadow_node partial_passage_shadow_node
   RUNTIME DESTINATION lib/${PROJECT_NAME}
 )
 install(
