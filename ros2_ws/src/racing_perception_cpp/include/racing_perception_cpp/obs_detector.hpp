@@ -179,6 +179,12 @@ detect_circular_ring(const std::vector<Eigen::Vector3d> &points,
   if (config.expected_opening_width_m > 0.0 &&
       config.expected_opening_height_m > 0.0) {
     constexpr double kMinRectangularVetoScore = 0.32;
+    // A clipped thick frame can pass the kurtosis test as well. Broadly
+    // sampled, strongly varying sector radii contradict a circular opening.
+    // Leave a gap from the positive 0.18 bound for ambiguous measurements.
+    if (std::isfinite(estimate->angular_radius_spread_ratio) &&
+        estimate->angular_radius_spread_ratio > 0.22)
+      return std::nullopt;
     const auto structure = estimate_square_frame(
         points, config.min_frame_size_m, config.max_frame_size_m,
         std::max(kMinRectangularVetoScore, config.min_frame_score),
@@ -210,7 +216,7 @@ detect_circular_ring(const std::vector<Eigen::Vector3d> &points,
     }
   }
 
-  return Obstacle{ObstacleKind::CircularRing,
+  Obstacle result{ObstacleKind::CircularRing,
                   estimate->center,
                   estimate->normal,
                   estimate->plane_rms,
@@ -219,6 +225,8 @@ detect_circular_ring(const std::vector<Eigen::Vector3d> &points,
                   0.0,
                   0.0,
                   estimate->radius};
+  result.has_consistent_angular_radius = estimate->has_consistent_angular_radius;
+  return result;
 }
 
 // ----------------------------------------------------------------
@@ -261,6 +269,11 @@ arbitrate_cluster_hypotheses(
         return obstacle.kind == ObstacleKind::CircularRing;
       });
   if (full_square != hypotheses.end()) {
+    // A wide, clipped ring can also satisfy the recovered four-bar model.
+    // Prefer independently measured circularity over that ambiguous fit;
+    // quality scores from the two detectors use different residual bands.
+    if (ring != hypotheses.end() && ring->has_consistent_angular_radius)
+      return *ring;
     if (ring_continuation && ring != hypotheses.end())
       *ring_continuation = *ring;
     return *full_square;

@@ -16,10 +16,9 @@
 ///   5. angular coverage — the occupied polar-angle bins (36) must cover a
 ///                         minimum fraction of the full circle (rejects
 ///                         partial arcs);
-///   6. radial kurtosis  — the radial-error distribution shape separates a
-///                         true annulus (near-Gaussian, kurtosis ≈ 0) from a
-///                         rectangular border (flat-topped across its four
-///                         edges, strongly negative kurtosis).
+///   6. shape evidence  — radial kurtosis rejects flat rectangular borders;
+///                         a broad annulus can also be flat, so independently
+///                         consistent sector radii can establish circularity.
 
 #include "racing_perception_cpp/types.hpp"
 
@@ -150,6 +149,7 @@ inline std::optional<CircularRingEstimate> estimate_circular_ring(
 
   // --- Angular coverage (36 bins; rejects partial arcs) ----------------
   std::array<bool, 36> occupied{};
+  std::array<std::vector<double>, 36> sector_radii;
   for (int i = 0; i < N; ++i) {
     const double dx = proj_u[i] - a;
     const double dy = proj_v[i] - b;
@@ -159,6 +159,7 @@ inline std::optional<CircularRingEstimate> estimate_circular_ring(
     int bin = static_cast<int>(std::floor(angle / (2.0 * M_PI) * 36.0));
     bin = std::min(35, std::max(0, bin));
     occupied[static_cast<size_t>(bin)] = true;
+    sector_radii[static_cast<size_t>(bin)].push_back(radial_error[i] + radius);
   }
   int occupied_count = 0;
   for (bool b : occupied)
@@ -167,6 +168,29 @@ inline std::optional<CircularRingEstimate> estimate_circular_ring(
   const double angular_coverage = static_cast<double>(occupied_count) / 36.0;
   if (angular_coverage < min_angular_coverage)
     return std::nullopt;
+
+  // A thick ring is not a noisy, zero-width circumference: its radial errors
+  // can be almost uniform and therefore have negative kurtosis. A rectangle
+  // instead changes its median radius from edge centers to corners. Require
+  // measurements in at least two thirds of the sectors, with enough samples
+  // per sector that isolated edge flyers cannot establish this evidence.
+  std::vector<double> median_radii;
+  for (auto &sector : sector_radii) {
+    if (sector.size() < 8)
+      continue;
+    std::sort(sector.begin(), sector.end());
+    median_radii.push_back(
+        0.5 * (sector[(sector.size() - 1) / 2] + sector[sector.size() / 2]));
+  }
+  bool consistent_angular_radius = false;
+  double angular_radius_spread_ratio = std::numeric_limits<double>::quiet_NaN();
+  if (median_radii.size() >= 24) {
+    std::sort(median_radii.begin(), median_radii.end());
+    const size_t last = median_radii.size() - 1;
+    const double spread = median_radii[last * 9 / 10] - median_radii[last / 10];
+    angular_radius_spread_ratio = spread / radius;
+    consistent_angular_radius = angular_radius_spread_ratio <= 0.18;
+  }
 
   // --- Rectangular-frame exclusion via radial-error kurtosis ------------
   // A near-square frame's border points pass every ring gate above (thin plane,
@@ -218,7 +242,7 @@ inline std::optional<CircularRingEstimate> estimate_circular_ring(
         (sum2 > 1e-12)
             ? sum4 * static_cast<double>(inlier) / (sum2 * sum2) - 3.0
             : 0.0; // near-zero residuals: a perfect annulus, not a frame
-    if (kurtosis < max_ring_kurtosis)
+    if (kurtosis < max_ring_kurtosis && !consistent_angular_radius)
       return std::nullopt;
   }
 
@@ -229,7 +253,8 @@ inline std::optional<CircularRingEstimate> estimate_circular_ring(
 
   return CircularRingEstimate{center,          normal.normalized(), radius,
                               plane_rms,       radial_rms,          frame_score,
-                              angular_coverage};
+                              angular_coverage, consistent_angular_radius,
+                              angular_radius_spread_ratio};
 }
 
 } // namespace racing_perception_cpp

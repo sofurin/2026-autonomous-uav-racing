@@ -50,6 +50,11 @@ struct CircularRingEstimate {
   double radial_rms = 0.0;
   double frame_score = 0.0;
   double angular_coverage = 0.0;
+  // Independent circular-shape evidence: well-sampled angular sectors have
+  // similar median radii, even when a thick annulus has flat radial errors.
+  bool has_consistent_angular_radius = false;
+  // NaN means too few well-sampled sectors to assess angular variation.
+  double angular_radius_spread_ratio = std::numeric_limits<double>::quiet_NaN();
 };
 
 // ============================================================
@@ -135,6 +140,7 @@ struct Obstacle {
   // SquareFrame only: measured in-plane width axis. CircularRing roll is
   // generated deterministically from the camera frame when serialized.
   Eigen::Vector3d axis_x{Eigen::Vector3d::UnitX()};
+  bool has_consistent_angular_radius = false;
 };
 
 // ============================================================

@@ -1146,6 +1146,121 @@ std::vector<Eigen::Vector3d> load_recorded_depth_cluster(const char *filename) {
   return points;
 }
 
+TEST(ObsDetector, RecordedFourthRingRemainsUsableAcrossClippedDepthFrames) {
+  // Synchronized IR/depth from gate_alignment_20260905_160317_198769.
+  // The foreground is a wide circular band whose upper arc is outside the
+  // image; a different, smaller ring remains visible behind it. Fixtures
+  // contain only the original foreground cluster, with calibrated pixels
+  // and integer depths, so this checks geometry rather than association.
+  struct RecordedFrame {
+    const char *filename;
+    double center_y_m;
+    double center_y_tolerance_m;
+  };
+  const RecordedFrame frames[] = {
+      {"fourth_ring_20260905_t345_768.txt", -0.10, 0.25},
+      {"fourth_ring_20260905_t351_095.txt", -0.10, 0.25},
+      // By 362 s the visible circle has moved distinctly upward. The nearby
+      // 360.852 s recorded center is y=-0.320 m; IR at 362.127 s still puts
+      // the center roughly 100-140 pixels above cy=248 (fy=426, z~1.2 m).
+      // This is a different pose, not a reason to relax every frame's bound.
+      {"fourth_ring_20260905_t362_127.txt", -0.35, 0.12}};
+  for (const auto &frame : frames) {
+    SCOPED_TRACE(frame.filename);
+    const auto points = load_recorded_depth_cluster(frame.filename);
+    ASSERT_GT(points.size(), 1000U);
+    const auto ring = detect_circular_ring(points, rectangular_course_prior());
+    EXPECT_TRUE(ring.has_value());
+    if (!ring)
+      continue;
+    EXPECT_EQ(ring->kind, ObstacleKind::CircularRing);
+    // Broad physical bounds for this foreground gate, not exact fit output.
+    EXPECT_NEAR(ring->center.x(), 0.0, 0.20);
+    EXPECT_NEAR(ring->center.y(), frame.center_y_m, frame.center_y_tolerance_m);
+    EXPECT_NEAR(ring->center.z(), 1.20, 0.15);
+    EXPECT_GT(ring->radius, 0.65);
+    EXPECT_LT(ring->radius, 0.85);
+    EXPECT_TRUE(is_guidance_eligible(*ring, 0.30));
+  }
+}
+
+TEST(ObsDetector, RecordedFourthRingIsNotReclassifiedBySquareHypothesis) {
+  // IR shows the same circular foreground at the depth where the flight
+  // detector published a square. Exercise the normal shared-shape channel.
+  const auto points =
+      load_recorded_depth_cluster("fourth_ring_20260905_t346_678.txt");
+  ASSERT_GT(points.size(), 1000U);
+  const auto config = rectangular_course_prior();
+  std::vector<Obstacle> hypotheses;
+  for (const auto &detector : detector_registry()) {
+    if (const auto obstacle = detector.detect(points, config))
+      hypotheses.push_back(*obstacle);
+  }
+  const auto selected = arbitrate_cluster_hypotheses(hypotheses);
+  ASSERT_TRUE(selected.has_value());
+  EXPECT_EQ(selected->kind, ObstacleKind::CircularRing);
+  EXPECT_NEAR(selected->center.z(), 1.20, 0.15);
+  EXPECT_GT(selected->radius, 0.65);
+  EXPECT_LT(selected->radius, 0.85);
+  EXPECT_TRUE(is_guidance_eligible(*selected, 0.30));
+}
+
+TEST(ObsDetector, UniformWideCircularBandKeepsItsOpeningWhenClipped) {
+  // Sampling a flat band on an image-like Cartesian grid gives broad,
+  // approximately uniform radial errors without any non-circular geometry.
+  // Include a clipped upper arc, as in the real near-field observation.
+  for (const bool clipped : {false, true}) {
+    SCOPED_TRACE(clipped ? "upper arc clipped" : "full circular band");
+    std::vector<Eigen::Vector3d> points;
+    for (int ix = -85; ix <= 85; ++ix) {
+      for (int iy = -85; iy <= 85; ++iy) {
+        const double x = ix * 0.01, y = iy * 0.01;
+        const double radius = std::hypot(x, y);
+        if (radius >= 0.65 && radius <= 0.85 && (!clipped || y >= -0.45))
+          points.emplace_back(x, y, 1.20);
+      }
+    }
+    const auto ring = detect_circular_ring(points, rectangular_course_prior());
+    EXPECT_TRUE(ring.has_value());
+    if (!ring)
+      continue;
+    EXPECT_NEAR(ring->center.x(), 0.0, 0.04);
+    EXPECT_NEAR(ring->center.y(), 0.0, 0.04);
+    EXPECT_NEAR(ring->center.z(), 1.20, 0.01);
+    EXPECT_NEAR(ring->radius, 0.75, 0.03);
+    EXPECT_TRUE(is_guidance_eligible(*ring, 0.30));
+  }
+}
+
+TEST(ObsDetector, CourseRingThresholdsStillRejectSolidPanels) {
+  // Keep the actual relaxed course radial threshold in this negative,
+  // rather than relying on the much tighter default low-level fit test.
+  std::vector<Eigen::Vector3d> points;
+  for (int ix = -75; ix <= 75; ++ix)
+    for (int iy = -75; iy <= 75; ++iy)
+      points.emplace_back(ix * 0.01, iy * 0.01, 1.20);
+  EXPECT_FALSE(detect_circular_ring(points, rectangular_course_prior()).has_value());
+}
+
+TEST(ObsDetector, UniformWideSquareBandDoesNotBecomeACircularOpening) {
+  // A thick, nearly square frame is the competing interpretation most
+  // likely to exploit a relaxed circular-band test. Keep both the complete
+  // border and its clipped version as negatives at the real ring settings.
+  for (const bool clipped : {false, true}) {
+    SCOPED_TRACE(clipped ? "upper square edge clipped" : "full square band");
+    std::vector<Eigen::Vector3d> points;
+    for (int ix = -80; ix <= 80; ++ix) {
+      for (int iy = -80; iy <= 80; ++iy) {
+        const double x = ix * 0.01, y = iy * 0.01;
+        if ((std::abs(x) >= 0.65 || std::abs(y) >= 0.65) &&
+            (!clipped || y >= -0.45))
+          points.emplace_back(x, y, 1.20);
+      }
+    }
+    EXPECT_FALSE(detect_circular_ring(points, rectangular_course_prior()).has_value());
+  }
+}
+
 TEST(ObsDetector, CoursePriorKeepsRecordedThirdRingWithClippedNoisyDepth) {
   // Real flight frame at t=141.885239346, with synchronized IR/depth headers.
   // 7f83aa7 incorrectly suppresses the baseline ring as a three-sided square.
