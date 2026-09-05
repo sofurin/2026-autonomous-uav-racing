@@ -326,6 +326,87 @@ inline std::vector<Obstacle> suppress_cross_shape_aliases(
   return filtered;
 }
 
+// Reconnect small depth gaps only among unresolved frame components. Existing
+// circles and complete frames cannot donate points to a different aperture.
+// The larger connectivity radius proposes a union; the normal four-side fit,
+// course priors and shape arbitration must still validate that union.
+inline void recover_fragmented_square_frames(
+    const std::vector<Eigen::Vector3d> &points,
+    const std::vector<std::vector<int>> &clusters,
+    const DetectorConfig &config,
+    std::vector<std::optional<Obstacle>> &observations,
+    DetectorTiming *timing) {
+  const bool has_partial = std::any_of(
+      observations.begin(), observations.end(), [](const auto &observation) {
+        return observation && observation->kind == ObstacleKind::SquareFrame &&
+               observation->partial;
+      });
+  const double bridge_tolerance = std::min(0.12, 1.5 * config.cluster_tolerance_m);
+  if (!has_partial || clusters.size() < 2 ||
+      bridge_tolerance <= config.cluster_tolerance_m)
+    return;
+
+  using Clock = std::chrono::steady_clock;
+  const auto clustering_started = Clock::now();
+  std::vector<Eigen::Vector3d> unresolved_points;
+  std::vector<size_t> owners;
+  for (size_t cluster = 0; cluster < clusters.size(); ++cluster) {
+    const auto &observation = observations[cluster];
+    if (observation && (observation->kind != ObstacleKind::SquareFrame ||
+                        !observation->partial))
+      continue;
+    for (int index : clusters[cluster]) {
+      unresolved_points.push_back(points[index]);
+      owners.push_back(cluster);
+    }
+  }
+  const auto components = euclidean_cluster_indices(
+      unresolved_points, bridge_tolerance, config.min_cluster_points,
+      config.max_cluster_points);
+  if (timing)
+    timing->clustering_ms += 1000.0 * std::chrono::duration<double>(
+        Clock::now() - clustering_started).count();
+
+  for (const auto &component : components) {
+    std::vector<size_t> source_clusters;
+    for (int index : component)
+      source_clusters.push_back(owners[index]);
+    std::sort(source_clusters.begin(), source_clusters.end());
+    source_clusters.erase(std::unique(source_clusters.begin(), source_clusters.end()),
+                          source_clusters.end());
+    if (source_clusters.size() < 2 ||
+        std::none_of(source_clusters.begin(), source_clusters.end(),
+                     [&](size_t source) { return observations[source].has_value(); }))
+      continue;
+
+    const auto square_started = Clock::now();
+    std::vector<Eigen::Vector3d> merged_points;
+    merged_points.reserve(component.size());
+    for (int index : component)
+      merged_points.push_back(unresolved_points[index]);
+    const auto square = detect_square_frame(merged_points, config);
+    if (timing)
+      timing->square_ms += 1000.0 * std::chrono::duration<double>(
+          Clock::now() - square_started).count();
+    if (!square || square->partial)
+      continue;
+
+    const auto ring_started = Clock::now();
+    const auto ring = detect_circular_ring(merged_points, config);
+    if (timing)
+      timing->ring_ms += 1000.0 * std::chrono::duration<double>(
+          Clock::now() - ring_started).count();
+    if (ring && ring->has_consistent_angular_radius)
+      continue;
+
+    // Replace only the participating unresolved observations, so neither
+    // their old partial centers nor duplicates survive next to the full fit.
+    for (size_t source : source_clusters)
+      observations[source].reset();
+    observations[source_clusters.front()] = *square;
+  }
+}
+
 // ----------------------------------------------------------------
 // detect_obstacles — depth → clusters → Obstacles (nearest-first)
 // ----------------------------------------------------------------
@@ -368,7 +449,8 @@ inline std::vector<Obstacle> detect_obstacles(
 
   // 3. Run each enabled detector over every cluster, then emit at most one
   // physical obstacle per cluster.
-  std::vector<Obstacle> obstacles;
+  std::vector<std::optional<Obstacle>> observations;
+  observations.reserve(clusters.size());
   for (const auto &cluster : clusters) {
     std::vector<Eigen::Vector3d> cluster_points;
     cluster_points.reserve(cluster.size());
@@ -395,12 +477,20 @@ inline std::vector<Obstacle> detect_obstacles(
         hypotheses.push_back(*obstacle);
     }
     std::optional<Obstacle> ring_continuation;
-    if (auto obstacle = arbitrate_cluster_hypotheses(
-            hypotheses, ring_continuations ? &ring_continuation : nullptr))
-      obstacles.push_back(*obstacle);
+    observations.push_back(arbitrate_cluster_hypotheses(
+        hypotheses, ring_continuations ? &ring_continuation : nullptr));
     if (ring_continuation)
       ring_continuations->push_back(*ring_continuation);
   }
+
+  if (std::find(enabled_kinds.begin(), enabled_kinds.end(),
+                ObstacleKind::SquareFrame) != enabled_kinds.end())
+    recover_fragmented_square_frames(points, clusters, config, observations, timing);
+
+  std::vector<Obstacle> obstacles;
+  for (const auto &observation : observations)
+    if (observation)
+      obstacles.push_back(*observation);
 
   return suppress_cross_shape_aliases(
       obstacles, config.cross_shape_alias_horizontal_m,

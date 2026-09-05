@@ -265,16 +265,6 @@ estimate_square_frame(const std::vector<Eigen::Vector3d> &points,
         height = measured_height;
         x_mid = (edge[0] + edge[1]) / 2.0;
         y_mid = (edge[2] + edge[3]) / 2.0;
-        // Side strips alone also fit a solid panel. A measured aperture must
-        // have a sparse interior in this same planar cluster. This is a
-        // geometry rejection, not a certificate that the flight path is free.
-        int interior_points = 0;
-        for (int i = 0; i < N; ++i)
-          if (std::abs(local_x[i] - x_mid) < width / 4.0 &&
-              std::abs(local_y[i] - y_mid) < height / 4.0)
-            ++interior_points;
-        if (interior_points > 0.05 * N)
-          return std::nullopt;
         supported_sides = measure_boundary();
         // The batch contract reports outer frame extents, not the separation
         // between the median support lines used for four-side validation.
@@ -292,6 +282,18 @@ estimate_square_frame(const std::vector<Eigen::Vector3d> &points,
   if (frame_score < min_frame_score)
     return std::nullopt;
   if (supported_sides < (allow_three_sided_structure ? 3 : 4))
+    return std::nullopt;
+
+  // Four supported exterior sides also describe a solid panel. Apply the
+  // aperture check to both the enclosing-rectangle and recovered-bar paths,
+  // including unions of disconnected components. This only rejects filled
+  // geometry in this planar cluster; it does not certify a clear flight path.
+  int interior_points = 0;
+  for (int i = 0; i < N; ++i)
+    if (std::abs(local_x[i] - x_mid) < width / 4.0 &&
+        std::abs(local_y[i] - y_mid) < height / 4.0)
+      ++interior_points;
+  if (interior_points > 0.05 * N)
     return std::nullopt;
 
   // --- Circular-ring exclusion (symmetric to the ring channel) ---------
