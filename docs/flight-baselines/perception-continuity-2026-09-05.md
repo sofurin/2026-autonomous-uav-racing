@@ -556,3 +556,60 @@ localhost domain 183 半速回放原始到达顺序与时间戳，13633 条事�
 证据位于主仓库 `analysis_outputs/real_passage_replay_20260905/direction_0p5x/`
 （`summary.json`、`direction_comparison.json`、`frame_coverage_verified.json`）、
 `direction_runtime_verified/` 与 `direction_shadow_verified/`。
+
+## 后续补充：部分框进入实际 MINCO 求解
+
+用户明确调整顺序为先优化共用识别、实现“可靠看到多少就规划多少”，再做地面及
+飞行验证；暂停结构尺寸扰动测试。本轮没有推进部署或试飞。
+
+此前独立部分框只发布一致性诊断，`rolling_minco_shadow_node` 没有消费它。
+现在以默认关闭的 `partial_passage_minco_enabled` 在该滚动节点内部接入同源
+assessment、VIO 和 epoch/state；使用独立解析状态防止两路同图输入互相消耗源身份。
+当前一致的单门条件区域可调用现有 global MINCO，起点为图像同一时刻的真实 VIO
+规划状态，内节点为当前条件目标，终点为沿门正向延伸的名义停止点。
+
+新消息 `PartialPassageMincoShadow` 保留原图、尺寸/机体/误差假设、世界系区域、
+两段时长、轨迹内容哈希与 65 个样点。候选字段只在数值求解成功时存在；缺测、
+等待里程计、过期、重复帧、换 epoch 或身份冲突均清空。它不构造虚假的完整门
+GateTrack，也不替换旧控制引导或完整框规划输出。
+
+### 验证
+
+5 项新 GTest 先复现缺失求解和拒绝条件，再实现通过；正例经过实际连续确认和
+同源 VIO 封装。覆盖未确认、事件不匹配、空区域、非法策略、法线反向、目标篡改；
+审查另复现并修复 NaN 比较绕过。最终规划 ROS 包 116 项 GTest、8 项 pytest 与
+符号检查通过，接口包既有两组 pytest 通过。
+
+domain 184 的实际 rolling 节点串联使用录制的 1177 号 assessment 和静态模拟 VIO，
+验证实际求解、三帧确认、短缺测恢复、缺测清空、无里程计超时、晚订阅者空结果、
+epoch 重置、重复拒绝以及关闭后不创建新增接口。真实深度→assessment 的前序验证
+仍适用，该脚本的 VIO 不能冒称实际飞行运动。
+
+最终 `partial_minco_verified_0p5x` 回放仍使用 13633 条原始传感器事件和 2938 张深度，
+原到达顺序、源图序列完整；公共检测 2938 条消息与 `direction_0p5x` 逐字段相同。
+半速耗时 196.504 s，最大调度延迟 36.924 ms，不能据此证明真机实时性能。
+
+| 单门部分框数值候选 | 数量 | 首次源时间 | 最后源时间 |
+| --- | ---: | ---: | ---: |
+| 首环 | 86 | 273.124247 s | 276.092674 s |
+| 第二环 | 229 | 292.035396 s | 306.210491 s |
+
+315 个候选都具有不同内容哈希，保留全部三种高度假设且对应当前原始 assessment。
+核对样点中的起点、过门目标、终点分别匹配对应请求（误差 <1e-7 m）。非候选消息
+轨迹字段全清空。后端调用中位 0.09213 ms、95% 分位 0.14938 ms、最大 0.31428 ms；
+这是本机数值求解耗时，不是识别总延迟或飞行速度。首轮同输入为 316 个，最终为
+315 个；待处理图与里程计异步时序会影响确认覆盖，不将这 1 帧解释为算法退化。
+
+原完整框链沿用其现有诊断配置，1002 个结果中只有 2 个单门前缀并求解，其余 1000
+个无前缀未尝试后端；没有 2/3 门前缀。因此下一瓶颈是部分/完整目标关联、完整框
+确认与可见多门前缀构建，而非 MINCO 不支持短前缀。
+
+当前结果仍是单门条件数值候选，尚未完成多门混合前缀、整段轨迹/机体扫掠净空、
+门厚度和后方停止空间检查。世界区域也没有叠加 VIO/外参不确定性收缩，不能把原本
+很窄的共同区域当作已通过世界系净空验证。两个 shadow-only 标志始终为真，
+`path_clearance_checked=false`；不作为本阶段最终验收或起飞依据。
+
+证据为主仓库 `analysis_outputs/real_passage_replay_20260905/partial_minco_verified_0p5x/`
+的 `partial_minco_verified.json`、`frame_coverage_verified.json` 和
+`partial_minco_example.png`（296.004 s 的实际样条候选），接口行为证据在
+`partial_minco_runtime_verified/`。

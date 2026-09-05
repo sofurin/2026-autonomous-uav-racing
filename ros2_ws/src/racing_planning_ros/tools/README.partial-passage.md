@@ -79,3 +79,50 @@ latching. It is not a replay of
 the flight's actual trajectory and does not measure recognition accuracy or
 crossing speed. The C++ regression separately exercises moving cameras and a
 stationary world gate through real parser-sealed events.
+
+## Conditional single-passage MINCO in the rolling node
+
+`rolling_minco_shadow_node` now has an optional `partial_passage_minco_enabled`
+component (default false). When enabled it consumes the same independent
+assessment and mission epoch/state, with its own event parser using the rolling
+node's frozen OpenVINS calibration. A separate parser avoids treating the
+assessment and complete-detection batch for one image as a source replay.
+
+Only a current three-sample consistent passage can call the existing global
+MINCO backend. Its request uses the exact event-time OpenVINS head, the current
+conditional target as one interior knot, and a nominal zero-derivative endpoint
+beyond the plane along its signed forward normal. Timing uses the existing
+`minco.*` policy. It does not invent measured full-frame dimensions, construct
+an `OrderedFreshGatePrefix`, update a complete-gate track, or send old-controller
+guidance. Complete-gate selection and conditional planning remain separate
+outputs inside the same rolling node until their association contract is added.
+
+`/planning/shadow/partial_passage_minco_result` publishes
+`PartialPassageMincoShadow`: source image/epoch, complete original assumptions,
+world target/polygon, two durations, generator/profile/hash, and 65 numerical
+trajectory samples (start, passage knot at sample 32, endpoint). These are
+actual backend results, not placeholder trajectories. All candidate fields are
+empty unless `STATUS_CANDIDATE_BUILT`. Backend failure remains distinct from
+unconfirmed/no-state input and is not proof of physical infeasibility.
+
+New input awaiting odometry immediately withdraws the previous candidate.
+Absence, invalid input, epoch changes, identity conflict and source/steady expiry
+also clear it; a bounded confirmed dropout can recover only on new geometry.
+The publisher is transient-local so late subscribers see the cleared result.
+Disabled mode has no additional partial input or result interface. Like other
+messages, consumers must check age if the entire process stops.
+
+This increment does **not** yet merge partial/full tracks or extend a conditional
+prefix over multiple gates. Its world polygon has no added VIO/extrinsic erosion;
+the stop knot, sampled curve and passage knot do not prove free space, gate
+thickness, continuous swept-body clearance, braking or dynamic feasibility.
+`shadow_only` and `candidate_only` remain true; `path_clearance_checked` false.
+Unknown trusted derivatives in the OpenVINS head retain the existing explicit
+zero-derivative convention. This component is not a flight-readiness result.
+
+`verify_partial_minco_runtime.py BINARY ASSESSMENT_REPLAY_JSON OUTPUT` runs in
+localhost ROS domain 184. It repeats a recorded positive assessment with clearly
+synthetic static VIO, exercises actual rolling-node backend calls, confirmation,
+absence/recovery, missing-state expiry, late subscribers, epoch and duplicate
+rejection, and checks that disabled mode has no partial interfaces. Source ROS
+and the matching generated interfaces before invoking it with `/usr/bin/python3 -s`.

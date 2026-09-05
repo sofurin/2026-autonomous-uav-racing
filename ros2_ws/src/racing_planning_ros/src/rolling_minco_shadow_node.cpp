@@ -4,6 +4,7 @@
 #include "racing_planning_ros/planner_shadow_selection_adapter.hpp"
 #include "racing_planning_ros/rolling_minco_shadow_event_builder.hpp"
 #include "racing_planning_ros/rolling_minco_shadow_result_adapter.hpp"
+#include "racing_planning_ros/partial_passage_minco_bridge.hpp"
 
 #include <builtin_interfaces/msg/time.hpp>
 #include <nav_msgs/msg/odometry.hpp>
@@ -172,6 +173,10 @@ public:
     admission_ = std::make_unique<GateTrackEventAdmission>(
       configuration_.provenance, configuration_.tracker);
     validate_course_constructor();
+    if (declare_parameter<bool>("partial_passage_minco_enabled", false)) {
+      partial_minco_ = std::make_unique<PartialPassageMincoBridge>(
+        *this, configuration_.openvins, configuration_.minco);
+    }
 
     // Configuration is immutable after the constructor snapshot. Rejecting
     // parameter services avoids a misleading accepted update that the sealed
@@ -560,6 +565,7 @@ private:
 
   void on_openvins_odometry(const nav_msgs::msg::Odometry & message)
   {
+    if (partial_minco_) partial_minco_->ingest(message);
     const auto status = openvins_parser_->ingest_openvins_odometry(message);
     if (status != OpenVinsOdometryIngestStatus::Accepted) {
       log_rejection(
@@ -734,6 +740,7 @@ private:
   }
 
   NodeConfiguration configuration_{};
+  std::unique_ptr<PartialPassageMincoBridge> partial_minco_{};
   std::unique_ptr<OpenVinsEventStateParser> openvins_parser_{};
   std::unique_ptr<GateTrackEventAdmission> admission_{};
   std::unique_ptr<racing_planning::SerpentineGateSelector> selector_{};
