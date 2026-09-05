@@ -12,6 +12,27 @@ struct FrameContinuationContext {
   int sensor_height = 0;
 };
 
+// These are physical outer dimensions, not a reduced passage envelope.
+// A caller must supply the model explicitly; this API does not certify it.
+struct KnownFrameDimensions {
+  double outer_width_m = 0.0;
+  double outer_height_m = 0.0;
+};
+
+// A current-depth pose conditional on the supplied size model. In particular,
+// modeled_height_m is not a measurement of the unseen full frame. This type
+// cannot enter the legacy target lock or typed observation batch implicitly.
+struct ModeledFrameEstimate {
+  Eigen::Vector3d center{Eigen::Vector3d::Zero()};
+  Eigen::Vector3d normal{Eigen::Vector3d::Zero()};
+  Eigen::Vector3d axis_x{Eigen::Vector3d::Zero()};
+  double measured_width_m = 0.0;
+  double modeled_height_m = 0.0;
+  double plane_rms = 0.0;
+  double quality = 0.0;
+  bool upper_missing = false;
+};
+
 inline std::array<double, 4> frame_preserving_roi(
     const std::array<double, 4> &base, const Obstacle &reference,
     const CameraIntrinsics &camera, int width, int height) {
@@ -47,18 +68,18 @@ inline std::array<double, 4> frame_preserving_roi(
           std::max(base[3], std::clamp((v_max + pad_y) / height, 0.0, 1.0))};
 }
 
-inline std::optional<Obstacle> continue_clipped_square_frame(
+inline std::optional<ModeledFrameEstimate> estimate_modeled_clipped_frame(
     const std::vector<Eigen::Vector3d> &points,
-    const Obstacle &confirmed_full_reference,
+    const KnownFrameDimensions &model,
     const CameraIntrinsics &camera, int image_width, int image_height,
     const DetectorConfig &config) {
-  const auto &reference = confirmed_full_reference;
-  if (reference.kind != ObstacleKind::SquareFrame || reference.partial ||
-      !reference.center.allFinite() || !reference.normal.allFinite() ||
-      !reference.axis_x.allFinite() || !std::isfinite(reference.width) ||
-      !std::isfinite(reference.height) || reference.width <= 0.0 ||
-      reference.height <= 0.0 || reference.normal.norm() < 1e-6 ||
-      reference.axis_x.norm() < 1e-6 || !std::isfinite(camera.fx) ||
+  if (!std::isfinite(model.outer_width_m) ||
+      !std::isfinite(model.outer_height_m) || model.outer_width_m <= 0.0 ||
+      model.outer_height_m <= 0.0 ||
+      model.outer_width_m < config.min_frame_size_m ||
+      model.outer_width_m > config.max_frame_size_m ||
+      model.outer_height_m < config.min_frame_size_m ||
+      model.outer_height_m > config.max_frame_size_m || !std::isfinite(camera.fx) ||
       !std::isfinite(camera.fy) || !std::isfinite(camera.cx) ||
       !std::isfinite(camera.cy) || camera.fx <= 0.0 || camera.fy <= 0.0 ||
       config.expected_opening_width_m <= 0.0 ||
@@ -66,16 +87,13 @@ inline std::optional<Obstacle> continue_clipped_square_frame(
       image_width <= 0 || image_height <= 0)
     return std::nullopt;
 
-  // The current plane and axes still come from fresh depth. The reference
-  // contributes only the measured full-frame dimensions and orientation;
-  // it must not replay its old center as a new observation.
+  // Plane, axes and visible edges come entirely from current depth. The
+  // supplied model contributes size only; no past pose is required.
   const auto partial = estimate_partial_square_frame(
       points, config.expected_opening_width_m, config.expected_opening_height_m,
       config.max_plane_rms_m, config.min_partial_frame_post_length_m,
       config.min_partial_frame_crossbar_coverage);
-  if (!partial || -partial->normal.z() < config.min_facing_normal_z ||
-      partial->normal.dot(reference.normal.normalized()) < 0.94 ||
-      std::abs(partial->axis_x.dot(reference.axis_x.normalized())) < 0.94)
+  if (!partial || -partial->normal.z() < config.min_facing_normal_z)
     return std::nullopt;
   const auto ring = estimate_circular_ring(
       points, config.min_ring_points, config.min_ring_radius_m,
@@ -112,7 +130,7 @@ inline std::optional<Obstacle> continue_clipped_square_frame(
   };
   const double left = quantile(xs, 0.01), right = quantile(xs, 0.99);
   const double width = right - left, x_mid = 0.5 * (left + right);
-  if (width < 0.85 * reference.width || width > 1.15 * reference.width)
+  if (width < 0.85 * model.outer_width_m || width > 1.15 * model.outer_width_m)
     return std::nullopt;
 
   // In a one-crossbar view, points away from the posts must describe one
@@ -138,7 +156,7 @@ inline std::optional<Obstacle> continue_clipped_square_frame(
   const double bar_low = quantile(bar_y, 0.05);
   const double bar_high = quantile(bar_y, 0.95);
   const double bar_thickness = bar_high - bar_low;
-  if (bar_thickness > std::max(0.12, 0.20 * reference.height))
+  if (bar_thickness > std::max(0.12, 0.20 * model.outer_height_m))
     return std::nullopt;
   for (const auto &post : posts) {
     if (post.size() < 8) return std::nullopt;
@@ -149,16 +167,16 @@ inline std::optional<Obstacle> continue_clipped_square_frame(
       return std::nullopt;
   }
 
-  std::optional<Obstacle> continuation;
+  std::optional<ModeledFrameEstimate> continuation;
   for (bool upper_missing : {true, false}) {
     const double y_mid = upper_missing
-        ? bar_high - 0.5 * reference.height
-        : bar_low + 0.5 * reference.height;
+        ? bar_high - 0.5 * model.outer_height_m
+        : bar_low + 0.5 * model.outer_height_m;
     const Eigen::Vector3d center = origin + x_mid * axis_x + y_mid * axis_y;
     // Even the missing bar's inner edge must lie beyond the actual sensor
     // boundary, not just outside a software ROI. Check both inner-span ends.
     const double inner_edge_y = y_mid + (upper_missing ? -1.0 : 1.0) *
-        (0.5 * reference.height - bar_thickness - 0.02);
+        (0.5 * model.outer_height_m - bar_thickness - 0.02);
     bool outside = true;
     for (double side : {-0.35, 0.35}) {
       const Eigen::Vector3d edge = origin +
@@ -187,19 +205,44 @@ inline std::optional<Obstacle> continue_clipped_square_frame(
     size_t interior = 0;
     for (size_t i = 0; i < xs.size(); ++i)
       if (std::abs(xs[i] - x_mid) < width / 4.0 &&
-          std::abs(ys[i] - y_mid) < reference.height / 4.0)
+          std::abs(ys[i] - y_mid) < model.outer_height_m / 4.0)
         ++interior;
     if (interior > 0.05 * xs.size()) continue;
     if (continuation) return std::nullopt; // Ambiguous completion direction.
-    Obstacle result{ObstacleKind::SquareFrame, center, partial->normal,
-                    partial->plane_rms, partial->frame_score,
-                    static_cast<int>(finite_count), width, reference.height,
-                    0.0, true};
-    result.axis_x = axis_x;
-    result.guidance_confidence = std::min(0.65, partial->frame_score);
+    ModeledFrameEstimate result{center, partial->normal, axis_x, width,
+                               model.outer_height_m, partial->plane_rms,
+                               partial->frame_score, upper_missing};
     continuation = result;
   }
   return continuation;
+}
+
+inline std::optional<Obstacle> continue_clipped_square_frame(
+    const std::vector<Eigen::Vector3d> &points,
+    const Obstacle &confirmed_full_reference,
+    const CameraIntrinsics &camera, int image_width, int image_height,
+    const DetectorConfig &config) {
+  const auto &reference = confirmed_full_reference;
+  if (reference.kind != ObstacleKind::SquareFrame || reference.partial ||
+      !reference.center.allFinite() || !reference.normal.allFinite() ||
+      !reference.axis_x.allFinite() || reference.normal.norm() < 1e-6 ||
+      reference.axis_x.norm() < 1e-6)
+    return std::nullopt;
+  const auto estimate = estimate_modeled_clipped_frame(
+      points, {reference.width, reference.height}, camera, image_width,
+      image_height, config);
+  if (!estimate || estimate->normal.dot(reference.normal.normalized()) < 0.94 ||
+      std::abs(estimate->axis_x.dot(reference.axis_x.normalized())) < 0.94)
+    return std::nullopt;
+  const auto finite_count = std::count_if(points.begin(), points.end(),
+      [](const Eigen::Vector3d &point) { return point.allFinite(); });
+  Obstacle result{ObstacleKind::SquareFrame, estimate->center, estimate->normal,
+                  estimate->plane_rms, estimate->quality,
+                  static_cast<int>(finite_count), estimate->measured_width_m,
+                  estimate->modeled_height_m, 0.0, true};
+  result.axis_x = estimate->axis_x;
+  result.guidance_confidence = std::min(0.65, estimate->quality);
+  return result;
 }
 
 } // namespace racing_perception_cpp
