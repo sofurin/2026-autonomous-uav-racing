@@ -126,3 +126,41 @@ synthetic static VIO, exercises actual rolling-node backend calls, confirmation,
 absence/recovery, missing-state expiry, late subscribers, epoch and duplicate
 rejection, and checks that disabled mode has no partial interfaces. Source ROS
 and the matching generated interfaces before invoking it with `/usr/bin/python3 -s`.
+
+## Mission-scoped complete-gate previews
+
+`mission_epoch_preview_enabled` (default false) fixes a separate integration
+gap: the rolling node previously had no mission-epoch input or crossing receipt,
+so after latching its first target it kept trying to rebind that same target when
+the mission moved to another gate. In this optional diagnostic mode, every
+changed target epoch or transition into `takeoff` starts a **new local preview**.
+It clears the selector, tracker and pending images, uses a fresh tracker source
+instance, and latches the next exact event's current VIO position/heading.
+Source-order validation and the VIO buffer persist. Images before the reset time
+cannot establish the new scope. Repeated epoch/state values do not reset it.
+
+This does not invoke the core's certified completion/crossing APIs. Local slot
+indices restart at zero and do not describe global course progress. The existing
+configured leg topology remains a diagnostic assumption; this mode does not
+assert that the recorded four-epoch course has the configured six-gate topology.
+The configured tracker source ID and successive IDs must be reserved for this
+node lifetime. Source overflow and ROS clock rollback latch the preview closed;
+a process/session with valid new provenance is needed after a clock rollback.
+
+`/planning/shadow/preview_scope` is a transient-local `PlannerPreviewScope`
+lifecycle message. Consumers of this optional mode must subscribe to it, discard
+cached complete selections/results on scope changes, and accept later messages
+only with matching tracker source, world/clock epochs and a source stamp at or
+after the scope floor. Reject results arriving before their scope is known;
+cross-topic arrival order is not guaranteed. Continue enforcing result freshness
+if the source stops. No fabricated empty sealed selector result or trajectory is
+published to stand in for a reset. Partial-passage output retains its independent
+epoch/lifecycle contract, and the two geometry representations are not yet merged.
+
+`verify_mission_preview_runtime.py BINARY OUTPUT` uses localhost domain 185 and
+synthetic gates/VIO with explicitly small synthetic uncertainty bounds. It
+checks actual MINCO prefix growth 1 → 2 → 3, new-target reconfirmation after an
+epoch boundary, withdrawal of queued/old source images, repeat/late-subscriber
+behavior, clock rollback without odometry, and absence of these new interfaces
+when disabled. Its synthetic bounds do not change the hardware profile or prove
+multi-gate recognition in recorded/live images.

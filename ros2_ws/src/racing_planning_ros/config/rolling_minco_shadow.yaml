@@ -8,6 +8,8 @@ rolling_minco_shadow:
   ros__parameters:
     # Optional conditional single-passage MINCO candidates; no flight authority.
     partial_passage_minco_enabled: false
+    # Local diagnostic scopes only; mission epochs are not crossing receipts.
+    mission_epoch_preview_enabled: false
     openvins.calibration_id: "INVALID_SET_FULL_IMU_FROM_DEPTH_OPTICAL"
     openvins.camera_to_imu_offset_s: .nan
     openvins.maximum_bracket_gap_s: .nan

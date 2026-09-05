@@ -5,6 +5,10 @@
 #include "racing_planning_ros/rolling_minco_shadow_event_builder.hpp"
 #include "racing_planning_ros/rolling_minco_shadow_result_adapter.hpp"
 #include "racing_planning_ros/partial_passage_minco_bridge.hpp"
+#include "racing_planning_ros/mission_preview_scope.hpp"
+#include <racing_interfaces/msg/planner_preview_scope.hpp>
+#include <std_msgs/msg/u_int32.hpp>
+#include <std_msgs/msg/string.hpp>
 
 #include <builtin_interfaces/msg/time.hpp>
 #include <nav_msgs/msg/odometry.hpp>
@@ -20,6 +24,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -165,6 +170,7 @@ public:
   : rclcpp::Node("rolling_minco_shadow", options)
   {
     configuration_ = declare_and_validate_configuration();
+    runtime_provenance_ = configuration_.provenance;
 
     // Construction of the stateful core objects is also a startup validation
     // boundary. No subscription exists until all fail-closed inputs pass.
@@ -177,6 +183,8 @@ public:
       partial_minco_ = std::make_unique<PartialPassageMincoBridge>(
         *this, configuration_.openvins, configuration_.minco);
     }
+    const bool mission_epoch_preview_enabled =
+      declare_parameter<bool>("mission_epoch_preview_enabled", false);
 
     // Configuration is immutable after the constructor snapshot. Rejecting
     // parameter services avoids a misleading accepted update that the sealed
@@ -205,6 +213,34 @@ public:
       create_publisher<racing_interfaces::msg::RollingMincoShadowResult>(
       kRollingMincoResultTopic, output_qos);
 
+    if (mission_epoch_preview_enabled) {
+      preview_scope_ = std::make_unique<MissionPreviewScope>(
+        runtime_provenance_.tracker_source_instance);
+      scope_publisher_ = create_publisher<racing_interfaces::msg::PlannerPreviewScope>(
+        "/planning/shadow/preview_scope", rclcpp::QoS(1).reliable().transient_local());
+      epoch_subscription_ = create_subscription<std_msgs::msg::UInt32>(
+        "/offboard_mission/target_epoch", 10,
+        [this](std_msgs::msg::UInt32::ConstSharedPtr epoch) {
+          if (preview_scope_->observe_epoch(epoch->data, now().nanoseconds())) {
+            reset_local_preview();
+          }
+        });
+      state_subscription_ = create_subscription<std_msgs::msg::String>(
+        "/offboard_mission/state", 10,
+        [this](std_msgs::msg::String::ConstSharedPtr state) {
+          if (state->data == "takeoff" && mission_state_ != "takeoff" &&
+            preview_scope_->restart(now().nanoseconds()))
+          {
+            reset_local_preview();
+          }
+          mission_state_ = state->data;
+        });
+      scope_clock_timer_ = create_wall_timer(std::chrono::milliseconds(50), [this] {
+        if (preview_scope_->observe_time(now().nanoseconds())) reset_local_preview();
+      });
+      publish_preview_scope();
+    }
+
     odometry_subscription_ = create_subscription<nav_msgs::msg::Odometry>(
       kOpenVinsOdometryTopic, odometry_qos,
       [this](nav_msgs::msg::Odometry::ConstSharedPtr message) {
@@ -224,6 +260,44 @@ public:
   }
 
 private:
+  void publish_preview_scope()
+  {
+    racing_interfaces::msg::PlannerPreviewScope scope;
+    scope.header.stamp = now();
+    scope.header.frame_id = configuration_.adapter.world_frame_id;
+    scope.shadow_only = scope.candidate_only = true;
+    scope.status = static_cast<uint8_t>(preview_scope_->status());
+    scope.has_target_epoch = preview_scope_->epoch().has_value();
+    scope.target_epoch = preview_scope_->epoch().value_or(0);
+    scope.generation = preview_scope_->generation();
+    scope.tracker_source_instance = preview_scope_->source_instance();
+    scope.world_frame_epoch = runtime_provenance_.world_frame_epoch;
+    scope.monotonic_clock_epoch = runtime_provenance_.monotonic_clock_epoch;
+    scope.source_floor = rclcpp::Time(preview_scope_->source_floor_ns());
+    scope_publisher_->publish(scope);
+    RCLCPP_INFO(get_logger(),
+      "local_preview_scope status=%u target_epoch=%u generation=%llu tracker_source_instance=%llu",
+      scope.status, scope.target_epoch, static_cast<unsigned long long>(scope.generation),
+      static_cast<unsigned long long>(scope.tracker_source_instance));
+  }
+
+  void reset_local_preview()
+  {
+    // This reset withdraws local diagnostic candidates. It does not call the
+    // selector's crossing/completion API or claim any physical progress.
+    pending_detections_.clear();
+    selector_.reset();
+    admission_.reset();
+    course_heading_rad_ = std::numeric_limits<double>::quiet_NaN();
+    if (preview_scope_->status() == MissionPreviewScope::Status::Active) {
+      runtime_provenance_.tracker_source_instance = preview_scope_->source_instance();
+      admission_ = std::make_unique<GateTrackEventAdmission>(
+        runtime_provenance_, configuration_.tracker);
+    }
+    // Keep the VIO buffer and image source-order checks across mission epochs.
+    publish_preview_scope();
+  }
+
   NodeConfiguration declare_and_validate_configuration()
   {
     NodeConfiguration config;
@@ -545,7 +619,7 @@ private:
       head.translation.position[0U], head.translation.position[1U]};
     course_frame.start_heading_rad = head.yaw.unwrapped_yaw_rad;
     course_frame.expected_tracker_source_instance =
-      configuration_.provenance.tracker_source_instance;
+      runtime_provenance_.tracker_source_instance;
     course_frame.world_frame_epoch = configuration_.provenance.world_frame_epoch;
     course_frame.monotonic_clock_epoch =
       configuration_.provenance.monotonic_clock_epoch;
@@ -566,6 +640,9 @@ private:
   void on_openvins_odometry(const nav_msgs::msg::Odometry & message)
   {
     if (partial_minco_) partial_minco_->ingest(message);
+    if (preview_scope_ && preview_scope_->observe_time(now().nanoseconds())) {
+      reset_local_preview();
+    }
     const auto status = openvins_parser_->ingest_openvins_odometry(message);
     if (status != OpenVinsOdometryIngestStatus::Accepted) {
       log_rejection(
@@ -578,6 +655,9 @@ private:
   void on_gate_detections(
     racing_interfaces::msg::GateDetectionArray::ConstSharedPtr detections)
   {
+    if (preview_scope_ && preview_scope_->observe_time(now().nanoseconds())) {
+      reset_local_preview();
+    }
     if (pending_detections_.size() == kPendingDetectionHardCap) {
       const auto & dropped = *pending_detections_.front();
       log_rejection(
@@ -605,6 +685,18 @@ private:
   PendingDetectionProcessStatus process_gate_detections(
     const racing_interfaces::msg::GateDetectionArray & detections)
   {
+    if (preview_scope_) {
+      const auto & stamp = detections.header.stamp;
+      if (stamp.sec < 0 || stamp.nanosec >= 1000000000U ||
+        !preview_scope_->admits(
+          static_cast<int64_t>(stamp.sec) * 1000000000LL + stamp.nanosec,
+          now().nanoseconds()))
+      {
+        log_rejection("local_preview_source_scope", preview_scope_->status(),
+          detections.source_frame_index, stamp);
+        return PendingDetectionProcessStatus::Consumed;
+      }
+    }
     auto state_result = openvins_parser_->try_make_event_state(
       detections.header, detections.source_frame_index);
     if (!state_result.accepted()) {
@@ -636,7 +728,7 @@ private:
     }
 
     auto conversion = try_make_gate_observation_batch(
-      detections, event_state.global_from_camera(), configuration_.provenance,
+      detections, event_state.global_from_camera(), runtime_provenance_,
       configuration_.adapter);
     if (!conversion.accepted()) {
       log_rejection(
@@ -740,6 +832,13 @@ private:
   }
 
   NodeConfiguration configuration_{};
+  racing_planning::GateTrackManagerProvenance runtime_provenance_{};
+  std::unique_ptr<MissionPreviewScope> preview_scope_{};
+  std::string mission_state_{};
+  rclcpp::Publisher<racing_interfaces::msg::PlannerPreviewScope>::SharedPtr scope_publisher_{};
+  rclcpp::Subscription<std_msgs::msg::UInt32>::SharedPtr epoch_subscription_{};
+  rclcpp::Subscription<std_msgs::msg::String>::SharedPtr state_subscription_{};
+  rclcpp::TimerBase::SharedPtr scope_clock_timer_{};
   std::unique_ptr<PartialPassageMincoBridge> partial_minco_{};
   std::unique_ptr<OpenVinsEventStateParser> openvins_parser_{};
   std::unique_ptr<GateTrackEventAdmission> admission_{};

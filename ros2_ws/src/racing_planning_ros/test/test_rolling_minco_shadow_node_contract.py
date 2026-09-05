@@ -25,8 +25,11 @@ def test_exact_read_only_topic_contract_and_single_threaded_executor() -> None:
     assert '"/perception/gates/detections"' in source
     assert '"/planning/shadow/selection"' in source
     assert '"/planning/shadow/rolling_minco_result"' in source
-    assert source.count("create_publisher<") == 2
-    assert source.count("create_subscription<") == 2
+    assert source.count("create_publisher<") == 3
+    assert source.count("create_subscription<") == 4
+    assert '"/planning/shadow/preview_scope"' in source
+    assert "if (mission_epoch_preview_enabled)" in source
+    assert "mission_epoch_preview_enabled: false" in CONFIG.read_text()
     assert "rclcpp::KeepLast(kOdometryHistoryDepth)" in source
     assert "rclcpp::KeepLast(kDetectionHistoryDepth)" in source
     assert "kDetectionHistoryDepth = 1U" in source

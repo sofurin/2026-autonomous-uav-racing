@@ -10,6 +10,8 @@ rolling_minco_shadow:
   ros__parameters:
     # Enable only for the explicit partial-passage replay/ground session.
     partial_passage_minco_enabled: false
+    # Local diagnostic scopes only; mission epochs are not crossing receipts.
+    mission_epoch_preview_enabled: false
     openvins.calibration_id: "D435-819312070652-fw5.12.3-imucam-01a5e8aa-depth-equals-infra1-live-tf-20260901"
     openvins.camera_to_imu_offset_s: 0.03162736502654512
     openvins.maximum_bracket_gap_s: 0.10
