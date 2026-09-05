@@ -171,9 +171,11 @@ inline std::optional<CircularRingEstimate> estimate_circular_ring(
 
   // A thick ring is not a noisy, zero-width circumference: its radial errors
   // can be almost uniform and therefore have negative kurtosis. A rectangle
-  // instead changes its median radius from edge centers to corners. Require
-  // measurements in at least two thirds of the sectors, with enough samples
-  // per sector that isolated edge flyers cannot establish this evidence.
+  // instead changes its median radius from edge centers to corners. Positive
+  // circularity needs two thirds of the sectors. A measured half-circle can
+  // already contradict circularity, however: cropping must not turn a large
+  // radius variation into missing evidence. Both require enough samples per
+  // sector that isolated edge flyers cannot establish the evidence.
   std::vector<double> median_radii;
   for (auto &sector : sector_radii) {
     if (sector.size() < 8)
@@ -184,12 +186,13 @@ inline std::optional<CircularRingEstimate> estimate_circular_ring(
   }
   bool consistent_angular_radius = false;
   double angular_radius_spread_ratio = std::numeric_limits<double>::quiet_NaN();
-  if (median_radii.size() >= 24) {
+  if (median_radii.size() >= 18) {
     std::sort(median_radii.begin(), median_radii.end());
     const size_t last = median_radii.size() - 1;
     const double spread = median_radii[last * 9 / 10] - median_radii[last / 10];
     angular_radius_spread_ratio = spread / radius;
-    consistent_angular_radius = angular_radius_spread_ratio <= 0.18;
+    consistent_angular_radius = median_radii.size() >= 24 &&
+                                angular_radius_spread_ratio <= 0.18;
   }
 
   // --- Rectangular-frame exclusion via radial-error kurtosis ------------

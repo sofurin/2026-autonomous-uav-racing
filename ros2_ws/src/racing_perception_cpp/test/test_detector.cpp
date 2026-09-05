@@ -1146,6 +1146,105 @@ std::vector<Eigen::Vector3d> load_recorded_depth_cluster(const char *filename) {
   return points;
 }
 
+TEST(ObsDetector, WellFittedCircularArcRemainsUsableWithLessThanTwoThirdsVisible) {
+  // Clipping by itself is not evidence of rectangular shape. This observed
+  // 60% circular arc has a narrow, centre-weighted radial thickness, and
+  // must retain its actual circular interpretation at the course settings.
+  std::vector<Eigen::Vector3d> points;
+  const int density[] = {1, 4, 6, 4, 1};
+  for (int layer = 0; layer < 5; ++layer) {
+    const double radius = 0.75 + (layer - 2) * 0.015;
+    const int samples = 72 * density[layer];
+    for (int i = 0; i < samples; ++i) {
+      const double angle = 2.0 * M_PI * 0.60 *
+          (static_cast<double>(i) / (samples - 1) - 0.5);
+      points.emplace_back(radius * std::cos(angle), radius * std::sin(angle), 1.2);
+    }
+  }
+  const auto ring = detect_circular_ring(points, rectangular_course_prior());
+  ASSERT_TRUE(ring.has_value());
+  EXPECT_TRUE(is_guidance_eligible(*ring, 0.30));
+  EXPECT_FALSE(ring->has_consistent_angular_radius)
+      << "60% visibility must not receive the stronger two-thirds circularity evidence";
+  EXPECT_NEAR(ring->radius, 0.75, 0.03);
+  EXPECT_NEAR(ring->center.x(), 0.0, 0.03);
+  EXPECT_NEAR(ring->center.y(), 0.0, 0.03);
+}
+
+TEST(ObsDetector, MeasuredSemicircleCanPassOrdinaryFitWithoutStrongCircularityEvidence) {
+  std::vector<Eigen::Vector3d> points;
+  for (int i = 0; i < 720; ++i) {
+    const double angle = M_PI * (static_cast<double>(i) / 719.0 - 0.5);
+    points.emplace_back(0.75 * std::cos(angle), 0.75 * std::sin(angle), 1.2);
+  }
+  const auto config = rectangular_course_prior();
+  const auto estimate = estimate_circular_ring(
+      points, config.min_ring_points, config.min_ring_radius_m,
+      config.max_ring_radius_m, config.min_ring_score, config.max_plane_rms_m,
+      config.max_ring_radial_rms_m, config.min_ring_angular_coverage,
+      config.max_ring_kurtosis);
+  ASSERT_TRUE(estimate.has_value());
+  EXPECT_NEAR(estimate->radius, 0.75, 0.01);
+  EXPECT_FALSE(estimate->has_consistent_angular_radius);
+  EXPECT_TRUE(std::isfinite(estimate->angular_radius_spread_ratio));
+  EXPECT_LT(estimate->angular_radius_spread_ratio, 0.05);
+  const auto ring = detect_circular_ring(points, config);
+  ASSERT_TRUE(ring.has_value());
+  EXPECT_TRUE(is_guidance_eligible(*ring, 0.30));
+}
+
+TEST(ObsDetector, LessThanHalfAnArcDoesNotClaimMeasuredAngularSpread) {
+  std::vector<Eigen::Vector3d> points;
+  for (int i = 0; i < 600; ++i) {
+    const double angle = (150.0 * M_PI / 180.0) *
+        (static_cast<double>(i) / 599.0 - 0.5);
+    points.emplace_back(0.75 * std::cos(angle), 0.75 * std::sin(angle), 1.2);
+  }
+  const auto config = rectangular_course_prior();
+  // Relax only the low-level coverage gate to inspect its evidence metadata;
+  // the production detector below must retain its normal half-circle floor.
+  const auto estimate = estimate_circular_ring(
+      points, config.min_ring_points, config.min_ring_radius_m,
+      config.max_ring_radius_m, config.min_ring_score, config.max_plane_rms_m,
+      config.max_ring_radial_rms_m, 0.35, config.max_ring_kurtosis);
+  ASSERT_TRUE(estimate.has_value());
+  EXPECT_FALSE(estimate->has_consistent_angular_radius);
+  EXPECT_TRUE(std::isnan(estimate->angular_radius_spread_ratio));
+  EXPECT_FALSE(detect_circular_ring(points, config).has_value());
+}
+
+TEST(ObsDetector, RecordedClippedSecondSquareCannotSupplyGuidedCircleAliases) {
+  // Largest original depth clusters from the same 20260905 flight: stride=6,
+  // depth=.5..3 m, Euclidean tolerance=.08 m, minimum cluster size=25.
+  // The recorded geometry has two long straight posts and a mildly bowed
+  // lower bar; the upper crossbar is outside the image. Clipping alone does
+  // not establish either shape, so do not invent a full square or its centre.
+  // It must nevertheless not supply a traversable circular interpretation.
+  const std::pair<const char *, std::size_t> frames[] = {
+      {"second_square_20260905_t291_837.txt", 1066U},
+      {"second_square_20260905_t292_432.txt", 928U},
+      {"second_square_20260905_t296_436.txt", 1462U}};
+  const auto config = rectangular_course_prior();
+  for (const auto &frame : frames) {
+    SCOPED_TRACE(frame.first);
+    const auto points = load_recorded_depth_cluster(frame.first);
+    ASSERT_EQ(points.size(), frame.second);
+    const auto ring = detect_circular_ring(points, config);
+    if (ring)
+      EXPECT_FALSE(is_guidance_eligible(*ring, 0.30))
+          << "circle-only channel: centre=" << ring->center.transpose()
+          << " radius=" << ring->radius << " quality=" << ring->quality;
+    std::vector<Obstacle> hypotheses;
+    for (const auto &detector : detector_registry())
+      if (const auto obstacle = detector.detect(points, config))
+        hypotheses.push_back(*obstacle);
+    const auto selected = arbitrate_cluster_hypotheses(hypotheses);
+    if (selected && selected->kind == ObstacleKind::CircularRing)
+      EXPECT_FALSE(is_guidance_eligible(*selected, 0.30))
+          << "shared-shape arbitration must not promote this circle alias";
+  }
+}
+
 TEST(ObsDetector, RecordedFourthRingRemainsUsableAcrossClippedDepthFrames) {
   // Synchronized IR/depth from gate_alignment_20260905_160317_198769.
   // The foreground is a wide circular band whose upper arc is outside the
