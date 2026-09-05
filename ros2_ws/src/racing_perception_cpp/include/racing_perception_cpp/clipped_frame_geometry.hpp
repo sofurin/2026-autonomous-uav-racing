@@ -33,6 +33,26 @@ struct ModeledFrameEstimate {
   bool upper_missing = false;
 };
 
+enum class FrameClippingEvidence {
+  NotEvaluated,
+  Clipped,
+  InViewUnresolved,
+  InvalidProjection,
+  BoundarySupportInsufficient,
+  InteriorOccupied
+};
+
+// Optional evidence for a joint size assessment. Index 0 is upper-missing,
+// index 1 lower-missing. An in-view candidate retains a CONDITIONAL location
+// from the same observed bar; it neither confirms a frame nor refutes a size.
+// Every candidate has current two-post boundary support and passes the frame's
+// interior-occupancy test. This is not a free-space or collision certificate.
+struct ModeledFrameEvidence {
+  std::array<FrameClippingEvidence, 2> visibility{};
+  std::array<std::optional<ModeledFrameEstimate>, 2> candidates;
+  bool ambiguous_direction = false;
+};
+
 inline std::array<double, 4> frame_preserving_roi(
     const std::array<double, 4> &base, const Obstacle &reference,
     const CameraIntrinsics &camera, int width, int height) {
@@ -72,7 +92,8 @@ inline std::optional<ModeledFrameEstimate> estimate_modeled_clipped_frame(
     const std::vector<Eigen::Vector3d> &points,
     const KnownFrameDimensions &model,
     const CameraIntrinsics &camera, int image_width, int image_height,
-    const DetectorConfig &config) {
+    const DetectorConfig &config, ModeledFrameEvidence *evidence = nullptr) {
+  if (evidence) *evidence = {};
   if (!std::isfinite(model.outer_width_m) ||
       !std::isfinite(model.outer_height_m) || model.outer_width_m <= 0.0 ||
       model.outer_height_m <= 0.0 ||
@@ -169,6 +190,7 @@ inline std::optional<ModeledFrameEstimate> estimate_modeled_clipped_frame(
 
   std::optional<ModeledFrameEstimate> continuation;
   for (bool upper_missing : {true, false}) {
+    const size_t direction = upper_missing ? 0 : 1;
     const double y_mid = upper_missing
         ? bar_high - 0.5 * model.outer_height_m
         : bar_low + 0.5 * model.outer_height_m;
@@ -178,16 +200,22 @@ inline std::optional<ModeledFrameEstimate> estimate_modeled_clipped_frame(
     const double inner_edge_y = y_mid + (upper_missing ? -1.0 : 1.0) *
         (0.5 * model.outer_height_m - bar_thickness - 0.02);
     bool outside = true;
+    bool projection_valid = center.allFinite();
     for (double side : {-0.35, 0.35}) {
       const Eigen::Vector3d edge = origin +
           (x_mid + side * width) * axis_x + inner_edge_y * axis_y;
-      if (!edge.allFinite() || edge.z() <= 0.0) { outside = false; break; }
+      if (!edge.allFinite() || edge.z() <= 0.0) { projection_valid = false; break; }
       const double v = camera.fy * edge.y() / edge.z() + camera.cy;
+      if (!std::isfinite(v)) { projection_valid = false; break; }
       outside = outside && (upper_missing ? v < -3.0 : v > image_height + 2.0);
     }
-    if (!outside) continue;
+    if (!projection_valid) {
+      if (evidence) evidence->visibility[direction] = FrameClippingEvidence::InvalidProjection;
+      continue;
+    }
     // Both observed posts must actually reach that image boundary. Without
     // this evidence, an interior U-shaped support cannot claim view clipping.
+    bool boundary_supported = true;
     for (const auto &post : posts) {
       int boundary_points = 0;
       for (size_t index : post) {
@@ -195,23 +223,42 @@ inline std::optional<ModeledFrameEstimate> estimate_modeled_clipped_frame(
         if (point.z() <= 0.0) continue;
         const double u = camera.fx * point.x() / point.z() + camera.cx;
         const double v = camera.fy * point.y() / point.z() + camera.cy;
-        if (u >= 0 && u < image_width &&
+        if (std::isfinite(u) && std::isfinite(v) && u >= 0 && u < image_width &&
             (upper_missing ? v <= 12.0 : v >= image_height - 13.0))
           ++boundary_points;
       }
-      if (boundary_points < 2) outside = false;
+      if (boundary_points < 2) boundary_supported = false;
     }
-    if (!outside) continue;
+    if (!boundary_supported) {
+      if (evidence) evidence->visibility[direction] =
+          FrameClippingEvidence::BoundarySupportInsufficient;
+      continue;
+    }
     size_t interior = 0;
     for (size_t i = 0; i < xs.size(); ++i)
       if (std::abs(xs[i] - x_mid) < width / 4.0 &&
           std::abs(ys[i] - y_mid) < model.outer_height_m / 4.0)
         ++interior;
-    if (interior > 0.05 * xs.size()) continue;
-    if (continuation) return std::nullopt; // Ambiguous completion direction.
+    if (interior > 0.05 * xs.size()) {
+      if (evidence) evidence->visibility[direction] = FrameClippingEvidence::InteriorOccupied;
+      continue;
+    }
     ModeledFrameEstimate result{center, partial->normal, axis_x, width,
                                model.outer_height_m, partial->plane_rms,
                                partial->frame_score, upper_missing};
+    if (evidence) {
+      evidence->candidates[direction] = result;
+      evidence->visibility[direction] = outside ? FrameClippingEvidence::Clipped
+                                              : FrameClippingEvidence::InViewUnresolved;
+    }
+    // Preserve the strict single-model contract used by legacy detection.
+    // Only a joint assessment with an independently supported clipping model
+    // may retain the in-view candidate as a size uncertainty hypothesis.
+    if (!outside) continue;
+    if (continuation) {
+      if (evidence) evidence->ambiguous_direction = true;
+      return std::nullopt;
+    }
     continuation = result;
   }
   return continuation;

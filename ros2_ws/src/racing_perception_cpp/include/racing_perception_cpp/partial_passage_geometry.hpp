@@ -46,12 +46,30 @@ inline std::optional<ConditionalPassageGeometry> assess_partial_cluster(
     int width, int height, const DetectorConfig &config,
     const PartialPassageProfile &profile) {
   validate_partial_passage_profile(profile);
+  std::vector<ModeledFrameEvidence> evidence(profile.outer_heights_m.size());
+  std::optional<bool> upper_missing;
+  for (size_t i = 0; i < profile.outer_heights_m.size(); ++i) {
+    const auto estimate = estimate_modeled_clipped_frame(points,
+        {profile.outer_width_m, profile.outer_heights_m[i]}, camera, width, height,
+        config, &evidence[i]);
+    if (evidence[i].ambiguous_direction) return std::nullopt;
+    if (!estimate) continue;
+    if (upper_missing && *upper_missing != estimate->upper_missing) return std::nullopt;
+    upper_missing = estimate->upper_missing;
+  }
+  // At least one size must establish actual sensor clipping from this current
+  // cluster. A modeled U entirely in view cannot initialize a frame here.
+  if (!upper_missing) return std::nullopt;
+  const size_t direction = *upper_missing ? 0 : 1;
   std::vector<ModeledFrameEstimate> estimates;
-  for (double model_height : profile.outer_heights_m) {
-    auto estimate = estimate_modeled_clipped_frame(
-        points, {profile.outer_width_m, model_height}, camera, width, height, config);
-    if (!estimate) return std::nullopt;
-    estimates.push_back(*estimate);
+  for (const auto &model : evidence) {
+    const auto visibility = model.visibility[direction];
+    if (!model.candidates[direction] ||
+        (visibility != FrameClippingEvidence::Clipped &&
+         visibility != FrameClippingEvidence::InViewUnresolved)) return std::nullopt;
+    // Keep EVERY configured height, including unresolved in-view completion.
+    // No size is discarded, and all still constrain the common passage region.
+    estimates.push_back(*model.candidates[direction]);
   }
   const auto &reference = estimates[estimates.size() / 2];
   const Eigen::Vector3d axis_x = reference.axis_x.normalized();

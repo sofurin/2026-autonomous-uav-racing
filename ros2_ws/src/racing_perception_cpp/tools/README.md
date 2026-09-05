@@ -6,6 +6,10 @@ by row-major `uint16` millimetres), reconstructs the largest depth cluster, and
 tests the intersection of three conditional partial-frame models. It does not
 start ROS or issue vehicle commands.
 
+This first sensitivity probe intentionally retains the original requirement
+that each size independently proves clipping. For the current joint-model
+transition behavior, use `assess_partial_cluster` and the ROS assessment below.
+
 From this package directory in the existing WSL environment:
 
 ```sh
@@ -47,7 +51,17 @@ error half-widths, and positive safety margin. See the verification script's
 `profile` for the exact parameter names and **offline assumptions**, not flight
 defaults. Parameters are startup configuration; restart to change a profile.
 
-Every configured height must succeed for a cluster. All depth clusters are
+Every configured height must contribute a geometrically supported conditional
+location to the intersection. At least one height must independently establish
+sensor clipping of the same current cluster. A different height whose inferred
+beam has entered the image may remain unresolved and keep constraining the
+region, provided the same two posts reach the image boundary and its interior
+occupancy test still passes. No height is discarded or declared physically
+refuted from missing beam pixels. Invalid projections, inadequate boundary
+support, incompatible geometry/directions and an empty common region reject
+the cluster. The strict single-model detector API is unchanged.
+
+All depth clusters are
 examined; multiple region-bearing clusters produce `STATUS_AMBIGUOUS` and empty
 geometry. The reference model's conditional aperture centre remains in
 `plane_pose`; `target_point` is separately selected from the common polygon.

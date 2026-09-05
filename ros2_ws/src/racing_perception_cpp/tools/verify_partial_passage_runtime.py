@@ -228,7 +228,15 @@ try:
     (output/'frames.json').write_text(json.dumps(snapshots, indent=2))
     report['frames'] = len(snapshots)
     report['conditional_frames'] = sum(r['status'] == Assessment.STATUS_CONDITIONAL_REGION for r in snapshots)
-    assert report['frames'] == 195 and report['conditional_frames'] == 34
+    # Exact regression membership for this recorded input/profile, not a gate
+    # truth label or accuracy score. Joint visibility hypotheses retain all
+    # 34 original conditional frames and add 40 transition/partial frames.
+    expected_path = Path(__file__).resolve().parents[1] / 'test/fixtures/partial_regions_20260905.expected'
+    expected = set(expected_path.read_text().splitlines())
+    actual = {frame['file'] for frame, row in zip(metadata['frames'], snapshots)
+              if row['status'] == Assessment.STATUS_CONDITIONAL_REGION}
+    assert report['frames'] == 195 and len(expected) == 74
+    assert actual == expected, {'missing': sorted(expected-actual), 'unexpected': sorted(actual-expected)}
     positive = (data/'frame_00296.436.depth.bin').read_bytes()
     assert session.send_image(positive).status == Assessment.STATUS_CONDITIONAL_REGION
     session.expect_event(Assessment.STATUS_STALE, lambda: None)

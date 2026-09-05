@@ -42,7 +42,8 @@ if(BUILD_TESTING)
     test/test_partial_continuation.cpp test/test_ring_continuation.cpp
     test/test_frame_components.cpp test/test_clipped_frame.cpp
       test/test_modeled_frame.cpp test/test_passage_region.cpp
-      test/test_passage_freshness.cpp test/test_partial_passage_geometry.cpp)
+      test/test_passage_freshness.cpp test/test_partial_passage_geometry.cpp
+      test/test_partial_transition_guards.cpp)
   target_include_directories(test_detector PRIVATE
     ${EIGEN3_INCLUDE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/include

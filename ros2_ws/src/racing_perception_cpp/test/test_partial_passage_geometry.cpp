@@ -186,5 +186,59 @@ TEST(PartialPassageGeometry, OneModelIsAllowedAsAnExplicitConditionalProfile) {
   }
 }
 
+TEST(PartialPassageGeometry, KeepsEveryHeightAcrossRecordedClippingTransition) {
+  for (const char *name : {"second_transition_20260905_t298_072.txt",
+                           "second_transition_20260905_t299_306.txt"}) {
+    SCOPED_TRACE(name);
+    const auto cluster = load_cluster(name);
+    const auto config = recorded_config();
+    auto profile = conditional_profile();
+    // The shortest hypothesis no longer proves that the absent beam is out
+    // of view. That is not evidence that this possible height ceased to exist.
+    ASSERT_FALSE(estimate_modeled_clipped_frame(cluster.points, {1.6, 0.9},
+        cluster.camera, 848, 480, config));
+    ASSERT_TRUE(estimate_modeled_clipped_frame(cluster.points, {1.6, 1.1},
+        cluster.camera, 848, 480, config));
+    ModeledFrameEvidence evidence;
+    ASSERT_FALSE(estimate_modeled_clipped_frame(cluster.points, {1.6, 0.9},
+        cluster.camera, 848, 480, config, &evidence));
+    EXPECT_EQ(evidence.visibility[0], FrameClippingEvidence::InViewUnresolved);
+    ASSERT_TRUE(evidence.candidates[0]);
+    EXPECT_DOUBLE_EQ(evidence.candidates[0]->modeled_height_m, 0.9);
+    const auto result = assess_partial_cluster(cluster.points, cluster.camera,
+        848, 480, config, profile);
+    ASSERT_TRUE(result);
+    // Height uncertainty spans 0.2m, hence aperture-centre uncertainty 0.1m.
+    // The common vertical interval must retain ALL models: .7-.4-2*.09-.1=.02m.
+    const Eigen::Vector3d axis_y = result->reference.normal.cross(result->reference.axis_x);
+    double low = 1e9, high = -1e9;
+    for (const auto &p : result->polygon) {
+      const double y = axis_y.dot(p-result->reference.center);
+      low = std::min(low, y);
+      high = std::max(high, y);
+    }
+    EXPECT_NEAR(high-low, 0.02, 1e-8);
+    EXPECT_DOUBLE_EQ(result->reference.modeled_height_m, 1.0);
+    EXPECT_GE(axis_y.dot(result->target-result->reference.center),low-1e-9);
+    EXPECT_LE(axis_y.dot(result->target-result->reference.center),high+1e-9);
+    EXPECT_FALSE(assess_partial_cluster(cluster.points, cluster.camera,
+        848, 480, config, conditional_profile(0.03)));
+    profile.outer_heights_m = {0.9};
+    EXPECT_FALSE(assess_partial_cluster(cluster.points, cluster.camera,
+        848, 480, config, profile)); // No independently verified clipping anchor.
+  }
+}
+
+TEST(PartialPassageGeometry, SameUncertaintyRetentionWorksForLowerClipping) {
+  auto cluster = load_cluster("second_transition_20260905_t298_072.txt");
+  for (auto &p : cluster.points) p.y() = -p.y();
+  cluster.camera.cy = 479.0-cluster.camera.cy;
+  const auto result = assess_partial_cluster(cluster.points, cluster.camera, 848, 480,
+      recorded_config(), conditional_profile());
+  ASSERT_TRUE(result);
+  EXPECT_FALSE(result->reference.upper_missing);
+  EXPECT_DOUBLE_EQ(result->reference.modeled_height_m, 1.0);
+}
+
 } // namespace
 } // namespace racing_perception_cpp
