@@ -35,7 +35,7 @@ if(BUILD_TESTING)
   ament_add_gtest(test_detector test/test_detector.cpp
     test/test_partial_continuation.cpp test/test_ring_continuation.cpp
     test/test_frame_components.cpp test/test_clipped_frame.cpp
-    test/test_modeled_frame.cpp)
+      test/test_modeled_frame.cpp test/test_passage_region.cpp)
   target_include_directories(test_detector PRIVATE
     ${EIGEN3_INCLUDE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/include
