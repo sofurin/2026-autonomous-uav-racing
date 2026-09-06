@@ -365,3 +365,31 @@ and geometry-confidence changes on complete rectangles; source identity, shape,
 geometry and old-controller Boolean sequences must remain exactly identical.
 `verify_rectangle_score_replay.py DATASET_ROOT NEW_RUN BASELINE` independently
 checks the former recorded low-score interval and unchanged partial assessments.
+
+## Offline three-dimensional body-envelope sensitivity
+
+Run `python3 -s tools/test_body_envelope.py` for seven independent geometry tests.
+After the independently verified recorded replay, run:
+
+```bash
+python3 -s tools/audit_body_envelope_replay.py DATASET_ROOT rectangle_score_0p4x \
+  --center-offset-body-m 0 0 0
+```
+
+The explicit offset is an assumption in VIO IMU/body coordinates, not calibration.
+The user's prop-inclusive measurements are 330 × 330 × 150 mm; the diagnostic
+uses the proposed conservative 400 × 400 × 200 mm box. It computes image-time
+projection and arbitrary-axis rotation-ball sensitivity at 0/5/10/15/20 degrees.
+None of those angles is a future flight limit. The source-time pose comes from
+the original odometry and calibrated time offset, not the later recorded flight.
+The user's center approximately coincides with the flight-controller IMU; residual
+offset and box-axis alignment remain unquantified.
+
+Only unmerged aligned rectangular regions support this exact replacement of the
+old body erosion. All other shapes/merged regions are explicitly counted as
+unsupported. Existing tracking, safety and position budgets remain; expanded
+partial regions recompute their range-dependent error and retain the larger
+budget. Old-region results must first reproduce the published diagnostic flags.
+The output files `body_envelope_audit.json` and `body_envelope_audit_frames.json`
+are conditional plane-budget diagnostics, never swept-body or flight authority.
+No online parameters or planner messages are changed by this tool.
