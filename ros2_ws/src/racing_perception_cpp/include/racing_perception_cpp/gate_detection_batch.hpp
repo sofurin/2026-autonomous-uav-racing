@@ -75,6 +75,13 @@ detection_pass_plan(bool target_locked,
   throw std::invalid_argument("unsupported locked gate kind");
 }
 
+inline bool needs_full_frame_batch_pass(const DetectionPassPlan &legacy,
+                                       bool enabled) {
+  using Array = racing_interfaces::msg::GateDetectionArray;
+  return enabled && (!legacy.use_full_frame || legacy.evaluated_shape_mask !=
+      (Array::EVALUATED_RECTANGLE | Array::EVALUATED_CIRCLE));
+}
+
 inline bool finite_positive(double value) {
   return std::isfinite(value) && value > 0.0;
 }

@@ -244,5 +244,19 @@ TEST(GateDetectionBatch, DetectionPassPlanDescribesEveryExistingMode) {
             Array::EVALUATED_RECTANGLE | Array::EVALUATED_CIRCLE);
 }
 
+TEST(GateDetectionBatch, SupplementalFullScanOnlyFillsMissingCoverage) {
+  using Array = racing_interfaces::msg::GateDetectionArray;
+  const auto roi = detection_pass_plan(true, ObstacleKind::SquareFrame, true, false);
+  const auto circle = detection_pass_plan(true, ObstacleKind::CircularRing, true, false);
+  const auto full = detection_pass_plan(true, ObstacleKind::SquareFrame, true, true);
+  EXPECT_FALSE(needs_full_frame_batch_pass(roi, false));
+  EXPECT_TRUE(needs_full_frame_batch_pass(roi, true));
+  EXPECT_TRUE(needs_full_frame_batch_pass(circle, true));
+  EXPECT_FALSE(needs_full_frame_batch_pass(full, true));
+  // Asking for a batch supplement cannot relabel the legacy ROI as full frame.
+  EXPECT_FALSE(roi.use_full_frame);
+  EXPECT_EQ(roi.evaluated_shape_mask, Array::EVALUATED_RECTANGLE);
+}
+
 } // namespace
 } // namespace racing_perception_cpp

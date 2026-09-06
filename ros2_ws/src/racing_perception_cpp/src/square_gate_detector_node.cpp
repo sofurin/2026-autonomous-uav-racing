@@ -211,6 +211,11 @@ public:
         declare_parameter<double>("locked_min_outer_opening_height_scale", 0.0);
     lookahead_detection_divisor_ =
         declare_parameter<int>("lookahead_detection_divisor", 2);
+    full_frame_batch_every_frame_ =
+        declare_parameter<bool>("full_frame_batch_every_frame", false);
+    if (full_frame_batch_every_frame_ && !enable_circle_detection_)
+      throw std::invalid_argument(
+          "full_frame_batch_every_frame requires circle detection");
     if (lookahead_detection_divisor_ < 1)
       throw std::invalid_argument(
           "lookahead_detection_divisor must be at least one");
@@ -336,6 +341,8 @@ private:
     const auto processing_started = std::chrono::steady_clock::now();
     DetectorTiming frame_timing;
     DetectionPassMetadata pass_metadata;
+    std::optional<std::vector<Obstacle>> full_frame_batch;
+    bool batch_scan_failed = false;
 
     try {
       if (msg->encoding != "16UC1" && msg->encoding != "mono16")
@@ -464,6 +471,39 @@ private:
                 [](const Obstacle &a, const Obstacle &b) {
                   return a.center.z() < b.center.z();
                 });
+      if (needs_full_frame_batch_pass(pass_plan, full_frame_batch_every_frame_)) {
+        // Reuse an existing full dual-shape pass whenever possible. Otherwise
+        // scan the SAME image with the normal full-frame detector. Keep the
+        // legacy ROI results and tracker inputs untouched; never relabel them.
+        DetectorTiming batch_timing;
+        try {
+          full_frame_batch = detect_obstacles(
+              depth_image_, *intrinsics_, detector_cfg_,
+              {ObstacleKind::SquareFrame, ObstacleKind::CircularRing},
+              &batch_timing, nullptr, frame_reference);
+          pass_metadata.is_full_frame = true;
+          pass_metadata.evaluated_shape_mask =
+              racing_interfaces::msg::GateDetectionArray::EVALUATED_RECTANGLE |
+              racing_interfaces::msg::GateDetectionArray::EVALUATED_CIRCLE;
+          pass_metadata.roi.x_offset = pass_metadata.roi.y_offset = 0;
+          pass_metadata.roi.width = msg->width;
+          pass_metadata.roi.height = msg->height;
+          pass_metadata.valid_depth_fraction = sampled_valid_depth_fraction(
+              batch_timing.point_count, msg->height, msg->width,
+              detector_cfg_.pixel_stride);
+        } catch (const std::exception &error) {
+          // An optional batch failure cannot suppress legacy guidance or
+          // publish old/ROI detections as current complete scene evidence.
+          batch_scan_failed = true;
+          RCLCPP_ERROR(get_logger(), "Supplemental batch scan failed: %s", error.what());
+        }
+        frame_timing.point_cloud_ms += batch_timing.point_cloud_ms;
+        frame_timing.clustering_ms += batch_timing.clustering_ms;
+        frame_timing.square_ms += batch_timing.square_ms;
+        frame_timing.ring_ms += batch_timing.ring_ms;
+        frame_timing.point_count += batch_timing.point_count;
+        frame_timing.cluster_count += batch_timing.cluster_count;
+      }
     } catch (const std::exception &e) {
       errors_++;
       if (errors_ <= 5 || errors_ % 50 == 0)
@@ -526,17 +566,20 @@ private:
     }
 
     publish_obs_measurement(msg->header, stamp_s);
-    publish_detection_array(msg->header, pass_metadata);
+    if (!batch_scan_failed)
+      publish_detection_array(msg->header, pass_metadata,
+                              full_frame_batch ? *full_frame_batch : detections_);
   }
 
   void publish_detection_array(const std_msgs::msg::Header &header,
-                               const DetectionPassMetadata &metadata) {
+                               const DetectionPassMetadata &metadata,
+                               const std::vector<Obstacle> &batch_detections) {
     try {
       auto batch_header = header;
       if (batch_header.frame_id.empty())
         batch_header.frame_id = frame_id_;
       detection_array_pub_->publish(make_gate_detection_array(
-          batch_header, metadata, detections_, detection_batch_cfg_));
+          batch_header, metadata, batch_detections, detection_batch_cfg_));
     } catch (const std::exception &error) {
       ++batch_publication_errors_;
       if (batch_publication_errors_ <= 5 ||
@@ -821,6 +864,7 @@ private:
   double ring_safety_margin_m_ = 0.05;
   int locked_pixel_stride_ = 4;
   int lookahead_detection_divisor_ = 2;
+  bool full_frame_batch_every_frame_ = false;
   std::array<double, 4> locked_roi_ = {0.15, 0.85, 0.0, 0.90};
 
   DetectorConfig detector_cfg_;

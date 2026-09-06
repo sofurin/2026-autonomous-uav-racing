@@ -26,6 +26,10 @@ parser.add_argument('rate',type=float)
 parser.add_argument('run')
 parser.add_argument('--perception-prefix',type=Path)
 parser.add_argument('--planning-binary',type=Path)
+parser.add_argument('--lookahead-detection-divisor',type=int,choices=range(1,31),
+    help='Offline detector scheduling comparison; omit to preserve recorded parameters.')
+parser.add_argument('--full-frame-batch-every-frame',action='store_true',
+    help='Supplement batch scan coverage while retaining recorded legacy scan scheduling.')
 args=parser.parse_args()
 assert 0<args.rate<=1
 root=args.root;dataset=Subset(root/'subset.tar');base='/real_passage_probe/'
@@ -39,6 +43,10 @@ camera_params={k:base+v for k,v in dict(depth_topic='depth',camera_info_topic='i
     target_epoch_topic='epoch',mission_state_topic='state',expected_shape_topic='shape').items()}
 profile.update(camera_params,assessment_topic=base+'assessment',use_sim_time=True)
 old=dict(old,use_sim_time=True,**camera_params)
+if args.lookahead_detection_divisor is not None:
+    old['lookahead_detection_divisor']=args.lookahead_detection_divisor
+if args.full_frame_batch_every_frame:
+    old['full_frame_batch_every_frame']=True
 for key in list(old):
     if key.endswith('_topic') and key not in camera_params:old[key]=base+'unified/'+key
 configs=[('partial_passage_assessment',str(perception/'lib/racing_perception_cpp/partial_passage_assessment'),profile),

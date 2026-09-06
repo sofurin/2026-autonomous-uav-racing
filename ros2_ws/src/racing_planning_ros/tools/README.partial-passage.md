@@ -600,3 +600,29 @@ Outputs `causal_center_search*.json` preserve prior selected candidates and reco
 causal source frames, ages and derived errors. This offline experiment does not
 publish flight trajectories or modify online perception/control. See the
 causal-center-constraints baseline report for the small observed gain and limits.
+
+## Current-frame scan coverage without changing legacy tracking
+
+The detector's optional `full_frame_batch_every_frame` parameter defaults to
+false. When enabled with circle detection, existing full-image dual-shape scans
+are reused. ROI or single-shape tracking passes receive one supplemental scan of
+the same depth image for the typed batch, using the existing full-frame detector
+configuration. Legacy detections/tracker inputs stay on their original schedule.
+Supplement failure suppresses that batch, never relabeling ROI evidence as a
+complete scene. No new ROS node or detection algorithm is introduced.
+
+```bash
+# Use the isolated replay environment (ROS_DOMAIN_ID=183, ROS_LOCALHOST_ONLY=1).
+python3 -s tools/replay_unified_passage.py DATASET_ROOT .4 supplemental_full_batch_0p4x \
+  --perception-prefix PATH_TO/racing_perception_cpp --full-frame-batch-every-frame
+python3 -s tools/compare_scan_schedule_replay.py BASELINE_RUN CANDIDATE_RUN \
+  --require-legacy-identical
+```
+
+The comparison requires exact image identity, unchanged non-scheduling settings,
+all legacy booleans identical and every existing full dual-shape batch identical.
+It reports candidate gaps, gains/losses and local logged processing costs. Its
+candidate counts are source planning availability, not whole-body gate enclosure.
+`--lookahead-detection-divisor 1` is also available for a separate scheduling
+experiment, but changes legacy detection behavior and is not equivalent to the
+supplement. Neither option changes saved hardware configuration.
