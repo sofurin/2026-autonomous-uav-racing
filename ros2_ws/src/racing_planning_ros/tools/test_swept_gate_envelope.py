@@ -10,6 +10,20 @@ def rectangle(width=.8, height=.8):
 
 
 class SweptGateEnvelopeTest(unittest.TestCase):
+    def test_subdivision_limit_is_bounded_and_never_implies_clearance(self):
+        gate=np.array([[0.,0.,1.],[1.,0.,0.],[0.,1.,0.]])
+        c=np.zeros((6,3));c[0]=[-.5,-.3,0];c[1]=[1.,.6,0]
+        args=([c],[1.],gate,[0,0,0],rectangle(),0.,[0,0,0],0.,.02,0.)
+        shallow=check_gate_envelope(*args,max_subdivision_depth=0)
+        self.assertEqual(shallow['status'],'resolution_limit')
+        normal=check_gate_envelope(*args)
+        self.assertEqual(normal['status'],'enclosed')
+        self.assertEqual(normal,check_gate_envelope(*args,max_subdivision_depth=12))
+        narrow=check_gate_envelope([c],[1.],gate,[0,0,0],rectangle(.5,.6),0.,[0,0,0],0.,.02,0.,max_subdivision_depth=16)
+        self.assertEqual(narrow['status'],'envelope_condition_failed')
+        for invalid in (-1,21,1.5,True):
+            with self.assertRaises(ValueError):check_gate_envelope(*args,max_subdivision_depth=invalid)
+
     def test_polynomial_enclosure_contains_dense_values(self):
         rng = np.random.default_rng(920)
         for degree in range(6):

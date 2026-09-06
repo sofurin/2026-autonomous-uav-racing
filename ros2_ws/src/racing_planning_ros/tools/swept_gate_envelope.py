@@ -105,7 +105,7 @@ def check_gate_envelope(pieces, durations, gate_rotation, gate_center, opening_p
                         normal_padding_m, yaw, max_intervals=4096, *,
                         body_dimensions_m=(.4, .4, .2), body_padding_m=(0., 0., 0.),
                         extra_normal_position_error_m=None, edge_position_errors_m=None,
-                        use_slab_clipped_support=False):
+                        use_slab_clipped_support=False, max_subdivision_depth=12):
     """Require the whole body projection inside the opening while it may overlap.
 
     The polygon already includes tracking/safety/local error erosion, but NO body
@@ -117,6 +117,8 @@ def check_gate_envelope(pieces, durations, gate_rotation, gate_center, opening_p
     A separate normal error changes only the plane-interaction window; edge
     erosion still uses extra_position_error_m. None retains the isotropic model.
     Optional per-edge errors follow polygon edge order and override only erosion.
+    Subdivision depth is bounded and defaults to the original 12; increasing it
+    changes numerical resolution only, never body size or uncertainty budgets.
     Slab-clipped support is opt-in; it retains all uncertainty and limits the
     checked body points to those that may interact with the padded gate plane.
     """
@@ -137,6 +139,7 @@ def check_gate_envelope(pieces, durations, gate_rotation, gate_center, opening_p
             not np.isfinite(normal_error) or normal_error < 0 or
             not np.isfinite(normal_padding_m) or normal_padding_m < 0 or not 0 <= attitude_error_rad <= np.pi or
             not np.isfinite(yaw) or not 1 <= max_intervals <= 16384 or
+            type(max_subdivision_depth) is not int or not 0 <= max_subdivision_depth <= 20 or
             not 1 <= len(pieces) <= 4 or len(pieces) != len(durations) or
             not np.all(np.isfinite(durations)) or np.any(np.array(durations) <= 0)):
         raise ValueError('explicit valid opening, body and uncertainty assumptions required')
@@ -179,7 +182,7 @@ def check_gate_envelope(pieces, durations, gate_rotation, gate_center, opening_p
             angular_change = attitude_change_bound(acceleration, jerk, duration, lo, hi)
             mid = (lo+hi)/2
             if angular_change is None:
-                if depth >= 12: return report('attitude_unresolved')
+                if depth >= max_subdivision_depth: return report('attitude_unresolved')
                 stack.extend([(mid, hi, depth+1), (lo, mid, depth+1)]); continue
             angle = min(np.pi, attitude_error_rad + angular_change)
             rotation = ideal_rotation(poly.polyval(mid, acceleration), yaw)
@@ -205,7 +208,7 @@ def check_gate_envelope(pieces, durations, gate_rotation, gate_center, opening_p
             if touches and mid_margin < -1e-8:
                 return report('envelope_condition_failed', witness_time_s=elapsed+mid*duration,
                               witness_margin_m=mid_margin)
-            if depth >= 12: return report('resolution_limit')
+            if depth >= max_subdivision_depth: return report('resolution_limit')
             stack.extend([(mid, hi, depth+1), (lo, mid, depth+1)])
         elapsed += duration
     return report('enclosed' if possible_intervals else 'no_interaction')
