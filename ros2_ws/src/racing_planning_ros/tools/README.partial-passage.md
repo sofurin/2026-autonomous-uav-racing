@@ -530,3 +530,24 @@ planner candidates, not the vehicle's recorded flown trajectory.
 that measured dimensions plus old padding exactly recover all baseline decisions.
 Outputs `body_padding_audit.json` / `*_frames.json` are accounting diagnostics.
 Removing padding for a comparison does not adopt a new flight parameter set.
+
+## Recorded flown crossings and budget accounting
+
+```bash
+python3 -s tools/test_recorded_crossing_audit.py
+python3 -s tools/audit_recorded_crossings.py DATASET_ROOT rectangle_score_0p4x
+```
+
+Uses original VIO positions/attitudes and mission crossing windows, not planner
+candidate curves. Full single-source rectangular planes are paired by recorded
+target epoch and a unique forward plane crossing. Multiple historical planes
+describe the same two physical events; they are retrospective comparisons, not
+fresh online evidence or independent flights. Source age is reported explicitly.
+
+Center crossing uses linear position interpolation and SLERP. Body/plane overlap
+is also checked at recorded samples, retaining one second beyond each command
+window to cover the rear body with error padding. Truncation and maximum sample
+gap remain visible. The assumed opening dimensions and all model limitations
+remain; no continuous clearance is asserted. Output `recorded_crossing_audit.json`
+and `*_frames.json` separate measured geometry, position budgets, attitude scenario
+and the expanded body box on the identical recorded trajectory.
