@@ -69,8 +69,18 @@ def solve_requests(binary, requests):
     return results
 
 
-def evaluate(message, result, durations):
+def evaluate(message, result, durations, gate_knot_indices=None):
     pieces = reconstruct_pieces(result['samples'], durations)
+    gates = message['planned_gates']
+    if gate_knot_indices is None:
+        gate_knot_indices = list(range(1, len(gates)+1))
+    if (len(gate_knot_indices) != len(gates) or
+            any(type(i) is not int or not 1 <= i < len(pieces) for i in gate_knot_indices) or
+            any(a >= b for a, b in zip(gate_knot_indices, gate_knot_indices[1:]))):
+        raise ValueError('ordered interior gate knot indices required')
+    for gate, index in zip(gates, gate_knot_indices):
+        if np.linalg.norm(np.asarray(result['samples'][32*index])-xyz(gate['crossing_target'])) > 1e-7:
+            raise ValueError('gate knot does not match crossing target')
     dynamics = [piece_dynamics(c, t) for c, t in zip(pieces, durations)]
     trial = copy.deepcopy(message)
     trial['piece_durations_s'] = durations
@@ -79,8 +89,8 @@ def evaluate(message, result, durations):
     trial['trajectory_content_id_sha256'] = ''
     geometry = audit_plan(trial)
     tilts = []
-    for i in range(len(message['planned_gates'])):
-        for j, u in ((i, 1.), (i+1, 0.)):
+    for index in gate_knot_indices:
+        for j, u in ((index-1, 1.), (index, 0.)):
             a = poly.polyval(u, poly.polyder(pieces[j], 2, axis=0)) / durations[j]**2
             if a[2] + 9.81 <= 1e-8: tilts.append(None)
             else: tilts.append(float(np.degrees(np.arctan2(np.linalg.norm(a[:2]), a[2]+9.81))))

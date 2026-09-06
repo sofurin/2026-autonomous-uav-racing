@@ -489,3 +489,25 @@ not validated multi-gate online planning or a globally fastest route. Outputs
 conditional diagnostics. General algorithms and synthetic tests do not establish
 cross-dataset or real-flight robustness; keep independent validation separate
 from repeated improvement on this same bag.
+
+## Pre-gate alignment fallback
+
+```bash
+python3 -s tools/test_alignment_gate_search.py PATH_TO/offline_minco_resolve
+python3 -s tools/alignment_gate_candidate_search.py DATASET_ROOT rectangle_score_0p4x \
+  PATH_TO/offline_minco_resolve --baseline-tag 5deg_0m
+```
+
+Requires the matching joint-search report and frame results. Rechecks retained
+choices, then tries up to 36 options for each unresolved one-gate source. An
+inserted waypoint lies 0.65, 0.5 or 0.35 m before the original crossing point along
+the source-facing gate normal, strictly ahead of the initial position in normal
+distance. Initial velocity, original crossing point and final stop are retained.
+Options are ordered by crossing time then total time. An anchor constrains
+position only; whole-curve dynamics and whole-body checks still decide acceptance.
+
+The added knot is explicitly distinguished from the gate knot. This prevents
+evaluating gate tilt at the alignment point. Body and error assumptions are read
+unchanged from the baseline policy. Outputs `alignment_gate_search_TAG.json` and
+`*_frames.json` are detached offline diagnostics; they do not authorize crossing
+or check unseen obstacles along the approach. No online nodes are changed.
