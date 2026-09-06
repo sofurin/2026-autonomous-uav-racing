@@ -738,6 +738,8 @@ private:
       return PendingDetectionProcessStatus::Consumed;
     }
 
+    if(partial_minco_) partial_minco_->inspect_full(conversion,event_state);
+
     auto snapshot_result = try_make_gate_track_event_snapshot(
       configuration_.adapter.world_frame_id, event_state.world_header(),
       std::move(conversion), *admission_);

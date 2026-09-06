@@ -142,6 +142,35 @@ queued absence/scope reset, duplicate pending images, backlog expiry and a
 checks that disabled mode has no partial interfaces. Source ROS
 and the matching generated interfaces before invoking it with `/usr/bin/python3 -s`.
 
+## Partial/full association diagnostics
+
+With `partial_passage_minco_enabled`, the rolling component also logs
+`stage=partial_full_association` for adapter-accepted full-stream events. It
+compares the latest confirmed partial region available when the full callback
+runs. Both exact source stamps/indices are recorded; frame, calibration,
+mission floor, source order and the partial source/steady age limits must agree.
+No full event refreshes the partial anchor. Explicit clears, rejected conditional
+updates and mission resets discard it. `NO_REGION` may retain the last confirmed
+sample for its remaining lifetime; that historical sample is not a currently
+usable passage region. This is a bounded handoff probe, not a persistent physical ID.
+
+Status values are: 0 no fresh partial evidence, 1 no compatible full rectangle,
+2 unique nominal match, 3 ambiguity, 4 nearby shape conflict, 5 invalid input.
+Nominal compatibility uses the existing partial-anchor limits (0.3 m center
+distance, 0.2 rad signed normal angle). A nearby circle blocks rectangle handoff;
+two compatible rectangles are ambiguous regardless of list order. Partial
+entries on the full stream cannot count as full evidence. Low planning quality
+does not hide nominal compatibility; it also does not gain planning eligibility.
+
+The result has no track ID, polygon, confirmation or trajectory authority. Logs
+explicitly retain `uncertainty_checked=0 identity_confirmed=0`. In particular,
+the two streams' uncertainty envelopes are not compared or reduced, and the
+probe does not alter either planner's confirmation history. The runtime check
+exercises a unique match, ambiguity, expiry and epoch reset on the actual node;
+the C++ tests also cover the next gate, reversed normals, circle conflicts and
+malformed inputs. A missing match can reflect callback availability as well as
+geometry; logs are not a complete offline search over all past observations.
+
 ## Mission-scoped complete-gate previews
 
 `mission_epoch_preview_enabled` (default false) fixes a separate integration

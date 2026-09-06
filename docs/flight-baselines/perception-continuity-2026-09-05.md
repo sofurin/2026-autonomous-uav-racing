@@ -969,3 +969,61 @@ MINCO 输出。GateDetection 含测量外尺寸和名义开口尺寸，但当前
 证据为 `partial_queue_0p4x/partial_region_margin_audit.json`、
 `partial_region_margin_frames.json`，脚本为主仓库
 `.codex_tmp/audit_partial_region_margin.py`。
+
+## 2026-09-06 继续：两路关联检查接入真实 rolling 节点
+
+新增 `partial_full_association_probe` 几何诊断和 bridge 接入。完整检测通过既有
+adapter/VIO 封装后，比较当时可获得的最新已确认部分区域；检查准确源帧、源时间
+顺序、世界 frame、标定 ID、bridge 当前任务范围及源时间/steady 有效期。比较
+使用部分连续性原有 0.3 m 中心距离、0.2 rad 有向法向角阈值，仅评价名义几何。
+附近圆环视为形状冲突，多个方框视为歧义；远处下一门和翻转法向不能匹配。
+
+输出仅为 `stage=partial_full_association` 日志：0 无新鲜部分历史、1 无兼容完整框、
+2 唯一名义匹配、3 歧义、4 附近形状冲突、5 输入无效；同时记录两张源图的 index /
+sec / nanosec、距离和夹角。`uncertainty_checked=0 identity_confirmed=0` 始终保留。
+没有 GateTrack ID、通行区域或轨迹授权输出，不更改两路确认历史、误差或规划请求。
+完整观测不会延长部分历史寿命。此检查只在已有 partial MINCO 可选组件启用时
+运行，默认配置和旧控制器未变，没有新增 ROS 话题或硬件部署。
+
+6 项几何测试先失败后通过：低规划质量仍可报告名义一致但不提升资格；约 1.967 m
+外下一门和反法向拒绝；两个近框顺序交换仍歧义；近圆环阻止接续、远圆环不干扰；
+公共通路部分检测不充当完整证据；非有限值、零法向和过量输入拒绝。实际 rolling
+节点的新增日志断言也先失败后通过，验证唯一匹配、双框歧义、过期与换门清除。
+原部分队列及禁用接口测试保持通过，planning_ros CTest 12/12 通过。
+
+### 原录像结果
+
+最终 `association_probe_0p4x` 为原到达顺序回放，13633 传感器事件、2938 深度源图
+完整；耗时 245.499 s，最大调度延迟 33.771 ms。公共识别和三个旧控制布尔输出与
+`partial_queue_0p4x` 逐字段一致。998 对完整框选择/规划的 scope/源验证通过，完整
+候选仍为 390（24+87+122+157），各阶段首次/末次时间不变。
+
+998 条关联日志中，991 条没有可用的新鲜部分历史，1 条没有兼容完整框，6 条为
+唯一名义匹配。全部匹配源对在原 assessment/检测消息中精确找到，并使用原 VIO /
+标定独立重建，复核几何距离、法向角和匹配数量。
+
+| 阶段 | 唯一名义匹配 | 完整观测源时间 | 两路中心距离 |
+| --- | ---: | --- | --- |
+| 首阶段 | 1 | 276.159379 s | 0.031364 m |
+| 第二阶段 | 5 | 299.506478—300.073482 s | 0.021931—0.051578 m |
+| 第三/第四阶段 | 0 | 无 | 无新鲜部分区域可关联 |
+
+首阶段匹配使用部分图 274（276.092674 s）与完整图 276（276.159379 s），相隔
+66.705 ms。这证明运行时能观察到一次有明确出处的衔接线索，不证明已经取得唯一
+物理身份或填补 3.035 s 规划空档。关联仅利用完整回调执行时已有的部分历史，不
+回溯搜索所有过去图像，也不会拿过期区域补满整段空档；慢速回放还有 steady 年龄
+与异步回调的影响，6 次不代表真实飞行中的最终覆盖数量。
+
+部分 MINCO 本次 301（84+217），上次 293；准确源帧比较新增 11、损失 3，损失帧
+均只有 AwaitingOdometry。部分几何未变（仅一条换门清空事件发布时间不同），首次/
+末次窗口不变，数值路径和非候选清空检查通过。本轮关联不影响求解资格，不能将
+这些异步时序差异解释为提速。后续仍须实现共享身份的持久关联及统一误差下的当前
+通行区域，再进入混合多门规划；无净空或试飞结论。
+
+证据：`association_probe_runtime_final/summary.json`、`association_probe_0p4x/`
+的 `association_probe_verified.json`、`association_probe_events.json`、
+`frame_coverage_verified.json`、`annular_replay_comparison.json`、
+`mission_preview_summary.json`、`partial_minco_verified.json`、
+`partial_source_comparison.json`。来源/几何验证脚本为主仓库
+`.codex_tmp/verify_association_probe_replay.py`；先失败记录另存
+`/tmp/association-probe-red.log`、`/tmp/association-runtime-red.log`。

@@ -227,7 +227,13 @@ ament_target_dependencies(partial_passage_continuity racing_interfaces nav_msgs)
 add_executable(partial_passage_shadow_node src/partial_passage_shadow_node.cpp)
 add_library(partial_passage_minco src/partial_passage_minco.cpp)
 add_library(partial_passage_minco_bridge src/partial_passage_minco_bridge.cpp)
-target_link_libraries(partial_passage_minco_bridge partial_passage_minco)
+add_library(partial_full_association_probe src/partial_full_association_probe.cpp)
+target_include_directories(partial_full_association_probe PUBLIC
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+  $<INSTALL_INTERFACE:include>)
+ament_target_dependencies(partial_full_association_probe racing_planning)
+target_link_libraries(partial_passage_minco_bridge partial_passage_minco
+  partial_full_association_probe gate_observation_adapter)
 ament_target_dependencies(partial_passage_minco_bridge rclcpp std_msgs racing_interfaces)
 target_link_libraries(rolling_minco_shadow_node partial_passage_minco_bridge)
 target_link_libraries(partial_passage_minco partial_passage_continuity)
@@ -240,6 +246,7 @@ install(
   TARGETS
     partial_passage_minco
     partial_passage_minco_bridge
+    partial_full_association_probe
     partial_passage_continuity
     gate_observation_adapter
     gate_track_event_snapshot
@@ -284,6 +291,8 @@ if(BUILD_TESTING)
 
   ament_add_gtest(test_partial_passage_continuity test/test_partial_passage_continuity.cpp)
   ament_add_gtest(test_partial_passage_minco test/test_partial_passage_minco.cpp)
+  ament_add_gtest(test_partial_full_association_probe test/test_partial_full_association_probe.cpp)
+  target_link_libraries(test_partial_full_association_probe partial_full_association_probe)
   target_link_libraries(test_partial_passage_minco partial_passage_minco)
   ament_target_dependencies(test_partial_passage_minco racing_interfaces nav_msgs)
   target_link_libraries(test_partial_passage_continuity partial_passage_continuity)

@@ -9,6 +9,7 @@ from rosgraph_msgs.msg import Clock
 from nav_msgs.msg import Odometry
 from std_msgs.msg import UInt32, String
 from racing_interfaces.msg import PartialPassageAssessment as A, PartialPassageMincoShadow as M
+from racing_interfaces.msg import GateDetectionArray, GateDetection
 
 assert os.environ.get('ROS_DOMAIN_ID') == '184' and os.environ.get('ROS_LOCALHOST_ONLY') == '1'
 binary, recording, output = sys.argv[1:]
@@ -40,6 +41,7 @@ ap=node.create_publisher(A,base+'assessment',QoSProfile(depth=1,
 op=node.create_publisher(Odometry,base+'odom',q)
 ep=node.create_publisher(UInt32,base+'epoch',q); cp=node.create_publisher(Clock,'/clock',q)
 sp=node.create_publisher(String,base+'state',q)
+fp=node.create_publisher(GateDetectionArray,base+'detections',q)
 results=[]
 sub=node.create_subscription(M,base+'result',results.append,
     QoSProfile(depth=100,reliability=ReliabilityPolicy.RELIABLE,durability=DurabilityPolicy.TRANSIENT_LOCAL))
@@ -155,6 +157,34 @@ try:
     before=len(results)
     for offset in range(33):publish_odom(15_100_000_000+offset*1_000_000)
     assert all(m.status!=M.STATUS_CANDIDATE_BUILT for m in results[before:])
+    # Actual-node cross-stream probe: same gate, two candidates, then a reset.
+    clock(16_000_000_000);ep.publish(UInt32(data=7));spin(.06)
+    for i in (56,57,58):send(16_100_000_000+(i-56)*100_000_000,i,epoch=7)
+    def full_probe(ns,index,count):
+        clock(ns);publish_odom(ns)
+        b=GateDetectionArray();b.header.stamp.sec,b.header.stamp.nanosec=divmod(ns,10**9)
+        b.header.frame_id='camera_depth_optical_frame';b.source_frame_index=index
+        b.source_image_width=848;b.source_image_height=480
+        b.roi.width=848;b.roi.height=480;b.is_full_frame=True
+        b.evaluated_shape_mask=3;b.valid_depth_fraction=1.
+        d=GateDetection();d.shape=GateDetection.SHAPE_RECTANGLE
+        set_message_fields(d.pose,copy.deepcopy(original['plane_pose']))
+        d.measured_outer_width_m=1.6;d.measured_outer_height_m=1.
+        d.nominal_opening_width_m=1.2;d.nominal_opening_height_m=.7
+        d.detection_quality=.9;d.geometry_confidence=.9;d.plane_rms_m=.01
+        b.detections=[copy.deepcopy(d) for _ in range(count)]
+        fp.publish(b);spin(.06)
+    full_probe(16_400_000_000,59,1)
+    full_probe(16_450_000_000,60,2)
+    full_probe(16_950_000_000,61,1)
+    clock(17_000_000_000);ep.publish(UInt32(data=8));spin(.04)
+    full_probe(17_100_000_000,62,1)
+    logged=(out/'node.log').read_text()
+    assert 'stage=partial_full_association status=2 epoch=7 partial_frame=58 full_frame=59' in logged, 'cross-stream unique probe missing'
+    assert 'stage=partial_full_association status=3 epoch=7 partial_frame=58 full_frame=60' in logged, 'two full candidates not ambiguous'
+    assert 'stage=partial_full_association status=0 epoch=7 partial_frame=0 full_frame=61' in logged, 'expired probe anchor was reused'
+    assert 'stage=partial_full_association status=0 epoch=8 partial_frame=0 full_frame=62' in logged, 'probe anchor survived scope reset'
+    assert 'uncertainty_checked=0 identity_confirmed=0' in logged
     assert not node.count_publishers('/fmu/in/trajectory_setpoint')
     process.terminate();process.wait(timeout=5);spin(.08)
     config['partial_passage_minco_enabled']=False
@@ -172,6 +202,8 @@ try:
         newest_absence_blocks_delayed_candidate=True,pending_scope_reset=True,
         pending_duplicates_rejected=True,pending_backlog_expires=True,
         queue_overflow_clears_without_resurrection=True,
+        actual_cross_stream_nominal_probe=True,probe_ambiguity_and_scope_reset=True,
+        probe_expiry=True,
         no_flight_output=True,path_clearance_checked=False)
     (out/'summary.json').write_text(json.dumps(report,indent=2));print(json.dumps(report,indent=2))
 finally:
