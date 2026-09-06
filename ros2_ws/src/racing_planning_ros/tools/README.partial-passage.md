@@ -511,3 +511,22 @@ evaluating gate tilt at the alignment point. Body and error assumptions are read
 unchanged from the baseline policy. Outputs `alignment_gate_search_TAG.json` and
 `*_frames.json` are detached offline diagnostics; they do not authorize crossing
 or check unseen obstacles along the approach. No online nodes are changed.
+
+## Measured body versus discretionary padding
+
+```bash
+python3 -s tools/audit_body_padding_replay.py DATASET_ROOT rectangle_score_0p4x
+```
+
+Requires the preceding alignment and retiming reports. Holds each comparison
+path fixed: uses the alignment selection when present, otherwise the prior
+time-only selection. Compares the measured 330 x 330 x 150 mm box with per-side
+body-frame padding of (35,35,25), (35,35,0), and (0,0,0) mm. All other margins
+and the 5-degree attitude scenario remain unchanged. These paths are reconstructed
+planner candidates, not the vehicle's recorded flown trajectory.
+
+`check_gate_envelope` now accepts explicit `body_dimensions_m` and
+`body_padding_m`; defaults preserve the prior expanded box. The replay checks
+that measured dimensions plus old padding exactly recover all baseline decisions.
+Outputs `body_padding_audit.json` / `*_frames.json` are accounting diagnostics.
+Removing padding for a comparison does not adopt a new flight parameter set.

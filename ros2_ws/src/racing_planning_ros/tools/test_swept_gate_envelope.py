@@ -80,5 +80,23 @@ class SweptGateEnvelopeTest(unittest.TestCase):
             check_gate_envelope([c], [1.], np.eye(3)*2, [0, 0, 0], rectangle(), 0.,
                                 [0, 0, 0], 0., .02, 0.)
 
+    def test_measured_body_and_explicit_padding_reproduce_previous_box(self):
+        gate = np.array([[0., 0., 1.], [1., 0., 0.], [0., 1., 0.]])
+        c = np.zeros((6, 3)); c[0, 0] = -.7; c[1, 0] = 1.4
+        args = ([c], [1.], gate, [0, 0, 0], rectangle(.8, .22), 0.,
+                [0, 0, 0], np.deg2rad(5), .02, 0.)
+        old = check_gate_envelope(*args)
+        padded = check_gate_envelope(*args, body_dimensions_m=[.33, .33, .15],
+                                     body_padding_m=[.035, .035, .025])
+        physical = check_gate_envelope(*args, body_dimensions_m=[.33, .33, .15])
+        self.assertEqual(old, padded)
+        self.assertEqual(old['status'], 'envelope_condition_failed')
+        self.assertEqual(physical['status'], 'enclosed')
+        self.assertFalse(physical['crossing_authorized'])
+        with self.assertRaises(ValueError):
+            check_gate_envelope(*args, body_dimensions_m=[.33, .33, 0])
+        with self.assertRaises(ValueError):
+            check_gate_envelope(*args, body_padding_m=[0, 0, -.025])
+
 
 if __name__ == '__main__': unittest.main()

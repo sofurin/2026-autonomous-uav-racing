@@ -66,21 +66,28 @@ def attitude_change_bound(acceleration, jerk, duration, lo, hi):
 
 def check_gate_envelope(pieces, durations, gate_rotation, gate_center, opening_polygon,
                         extra_position_error_m, center_offset_body_m, attitude_error_rad,
-                        normal_padding_m, yaw, max_intervals=4096):
+                        normal_padding_m, yaw, max_intervals=4096, *,
+                        body_dimensions_m=(.4, .4, .2), body_padding_m=(0., 0., 0.)):
     """Require the whole body projection inside the opening while it may overlap.
 
     The polygon already includes tracking/safety/local error erosion, but NO body
     erosion. Extra position error shrinks its edges and enlarges the normal
     interaction window. Normal padding holds remaining normal-direction budgets.
     Failing this conservative condition is not proof of an actual collision.
+    Body dimensions and extra per-side body-frame padding are distinct inputs.
+    Defaults preserve the previous expanded 400 x 400 x 200 mm box exactly.
     """
     matrix = np.asarray(gate_rotation, dtype=float)
     center = np.asarray(gate_center, dtype=float)
     polygon = np.asarray(opening_polygon, dtype=float)
     offset = np.asarray(center_offset_body_m, dtype=float)
+    size = np.asarray(body_dimensions_m, dtype=float)
+    body_padding = np.asarray(body_padding_m, dtype=float)
     if (matrix.shape != (3, 3) or not np.all(np.isfinite(matrix)) or
             not np.allclose(matrix.T @ matrix, np.eye(3), atol=1e-9, rtol=0) or abs(np.linalg.det(matrix)-1) > 1e-9 or
             center.shape != (3,) or offset.shape != (3,) or not np.all(np.isfinite(center)) or not np.all(np.isfinite(offset)) or
+            size.shape != (3,) or not np.all(np.isfinite(size)) or np.any(size <= 0) or
+            body_padding.shape != (3,) or not np.all(np.isfinite(body_padding)) or np.any(body_padding < 0) or
             polygon.ndim != 2 or polygon.shape[1] != 2 or not 3 <= len(polygon) <= 32 or not np.all(np.isfinite(polygon)) or
             not np.isfinite(extra_position_error_m) or extra_position_error_m < 0 or
             not np.isfinite(normal_padding_m) or normal_padding_m < 0 or not 0 <= attitude_error_rad <= np.pi or
@@ -98,7 +105,7 @@ def check_gate_envelope(pieces, durations, gate_rotation, gate_center, opening_p
     bounds = np.sum(normals*polygon, axis=1)
     if np.any(normals @ polygon.T < bounds[:, None]-1e-8): raise ValueError('nonconvex opening')
     axes = np.vstack([np.column_stack([normals, np.zeros(len(normals))]), [0, 0, 1], [0, 0, -1]])
-    body = np.array(list(itertools.product([-1, 1], repeat=3))) * [.2, .2, .1] + offset
+    body = np.array(list(itertools.product([-1, 1], repeat=3))) * (size/2+body_padding) + offset
     radius = np.max(np.linalg.norm(body, axis=1))
     if not np.isfinite(radius): raise ValueError('body radius overflow')
     padding = normal_padding_m + extra_position_error_m
