@@ -18,6 +18,60 @@
 
 namespace racing_perception_cpp {
 
+namespace detail {
+// Score a measured thick frame against its four bar median lines. This is a
+// supplementary quality measurement, never an alternative shape-admission test.
+// The caller must already have passed full-frame, hollow-aperture and ring guards.
+inline std::optional<double> four_bar_centerline_score(
+    const std::vector<double> &xs, const std::vector<double> &ys,
+    double cx, double cy, double width, double height) {
+  std::array<std::vector<double>,4> bars;
+  for(size_t i=0;i<xs.size();++i) {
+    const double x=xs[i]-cx,y=ys[i]-cy;
+    if(std::abs(y)<height/3. && std::abs(x)>width/4.)
+      bars[x<0.?0:1].push_back(xs[i]);
+    if(std::abs(x)<width/3. && std::abs(y)>height/4.)
+      bars[y<0.?2:3].push_back(ys[i]);
+  }
+  std::array<double,4> lines{};
+  for(size_t side=0;side<4;++side) {
+    auto &bar=bars[side];if(bar.size()<6)return std::nullopt;
+    const auto mid=bar.begin()+bar.size()/2;
+    std::nth_element(bar.begin(),mid,bar.end());lines[side]=*mid;
+  }
+  const double w=lines[1]-lines[0],h=lines[3]-lines[2];
+  const double xmid=.5*(lines[0]+lines[1]),ymid=.5*(lines[2]+lines[3]);
+  const double original_band=std::max(.02,.06*std::min(width,height));
+  if(w<width*.5 || h<height*.5 || w>width || h>height || w<h || w/h>2. ||
+      std::abs(xmid-cx)>original_band || std::abs(ymid-cy)>original_band)
+    return std::nullopt;
+  const double band=std::max(.02,.06*std::min(w,h));
+  constexpr int bins=6;
+  std::array<std::array<int,bins>,4> support{};
+  const auto record=[&](int side,double along) {
+    if(along<=0. || along>=1.)return;
+    const int bin=static_cast<int>(along*bins);
+    if(bin>0 && bin<bins-1)++support[side][bin];
+  };
+  size_t count=0,interior=0;
+  for(size_t i=0;i<xs.size();++i) {
+    const double x=xs[i]-xmid,y=ys[i]-ymid;
+    if(std::abs(x)<w/4. && std::abs(y)<h/4.)++interior;
+    // Long legs must not inflate quality merely by extending the post line.
+    if(std::abs(x)>w/2.+band || std::abs(y)>h/2.+band)continue;
+    const double dx=std::abs(std::abs(x)-w/2.),dy=std::abs(std::abs(y)-h/2.);
+    if(dx<=band)record(x<0.?0:1,y/h+.5);
+    if(dy<=band)record(y<0.?2:3,x/w+.5);
+    if(std::min(dx,dy)<=band)++count;
+  }
+  if(interior>.05*xs.size())return std::nullopt;
+  for(const auto &side:support)
+    if(std::count_if(side.begin(),side.end(),[](int n){return n>=2;})<3)
+      return std::nullopt;
+  return static_cast<double>(count)/xs.size();
+}
+} // namespace detail
+
 inline std::optional<SquareFrameEstimate>
 estimate_square_frame(const std::vector<Eigen::Vector3d> &points,
                       double min_size = 0.20, double max_size = 5.00,
@@ -343,6 +397,15 @@ estimate_square_frame(const std::vector<Eigen::Vector3d> &points,
 
   SquareFrameEstimate estimate{center, frame_normal, measured_outer_width,
                                measured_outer_height, plane_rms, frame_score};
+  // An enclosing-rectangle fit used to score thick fabric at its outer edges,
+  // while recovered-bar fits scored at the bar medians. Keep every geometric
+  // admission/pose above unchanged and use the same measured support reference
+  // for quality when four independent median lines are available. Three-sided
+  // shape-veto probes deliberately retain their original score semantics.
+  if(!allow_three_sided_structure)
+    if(const auto quality=detail::four_bar_centerline_score(
+        local_x,local_y,x_mid,y_mid,width,height))
+      estimate.frame_score=std::max(frame_score,*quality);
   estimate.axis_x = best_axis_x;
   // Opt-in partials provide shape evidence only. Their bounding-box midpoint
   // is not a reconstructed aperture center and must not authorize guidance.

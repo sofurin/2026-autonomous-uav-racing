@@ -63,6 +63,28 @@ TEST(FrameComponents, RecordedFirstFrameReconnectsItsMeasuredUpperCrossbar) {
   EXPECT_NEAR(squares.front().center.z(), 1.43, 0.10);
 }
 
+TEST(FrameComponents, RecordedFabricFrameScoreDoesNotCollapseWhenOuterSidesBecomeSupported) {
+  const auto [first, camera]=recorded_frame_depth("rectangle_score_1001_20260905.txt");
+  const auto [next, next_camera]=recorded_frame_depth("rectangle_score_1003_20260905.txt");
+  const auto before=complete_squares(detect_obstacles(first,camera,component_course_config()));
+  const auto after=complete_squares(detect_obstacles(next,next_camera,component_course_config()));
+  ASSERT_EQ(before.size(),1U);ASSERT_EQ(after.size(),1U);
+  EXPECT_GT(before[0].quality,.6);EXPECT_GT(after[0].quality,.6);
+  EXPECT_LT(std::abs(before[0].quality-after[0].quality),.15);
+  // Correcting the score must not move the measured pose or outer dimensions.
+  EXPECT_NEAR(after[0].center.x(),.0575803312852,1e-9);
+  EXPECT_NEAR(after[0].center.y(),-.0795648484564,1e-9);
+  EXPECT_NEAR(after[0].center.z(),1.04181836802,1e-9);
+  EXPECT_NEAR(after[0].width,1.57059992316,1e-9);
+  EXPECT_NEAR(after[0].height,1.00071024138,1e-9);
+}
+
+TEST(FrameComponents, FabricScoreCannotCompleteAFrameAfterTheUpperBeamIsRemoved) {
+  auto [depth,camera]=recorded_frame_depth("rectangle_score_1003_20260905.txt");
+  depth.topRows(90).setZero();
+  EXPECT_TRUE(complete_squares(detect_obstacles(depth,camera,component_course_config())).empty());
+}
+
 TEST(FrameComponents, RecordedSecondFrameReconnectsItsMeasuredUpperCrossbar) {
   const auto [depth, camera] =
       recorded_frame_depth("second_frame_fragments_20260905_t301_836.txt");
