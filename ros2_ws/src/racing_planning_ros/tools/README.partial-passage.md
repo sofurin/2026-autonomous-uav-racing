@@ -626,3 +626,17 @@ candidate counts are source planning availability, not whole-body gate enclosure
 `--lookahead-detection-divisor 1` is also available for a separate scheduling
 experiment, but changes legacy detection behavior and is not equivalent to the
 supplement. Neither option changes saved hardware configuration.
+
+After running the same retiming, swept-envelope, joint/alignment, directional and
+causal-center tools on each run, compare the final enclosed source sets with:
+
+```bash
+python3 -s tools/compare_enclosed_search_replays.py BASELINE_RUN CANDIDATE_RUN
+```
+
+This requires identical reported body/dynamics/history policies and checks source
+identity, result counts and selected conditional checks. It separates new source
+frames from gains/failures on shared frames and prior selections that were not
+published in the current replay. `enclosed_search_comparison.json` includes per
+target pass gaps; a higher overall count alone does not establish earlier passage
+or improved rectangular-gate planning.
