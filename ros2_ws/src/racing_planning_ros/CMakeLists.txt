@@ -231,6 +231,15 @@ add_library(partial_full_association_probe src/partial_full_association_probe.cp
 add_library(conditional_region_overlap src/conditional_region_overlap.cpp)
 add_library(world_passage_region src/world_passage_region.cpp)
 add_library(unified_passage_store src/unified_passage_store.cpp)
+add_library(unified_passage_observation src/unified_passage_observation.cpp)
+add_library(unified_passage_minco src/unified_passage_minco.cpp)
+add_executable(unified_passage_shadow_node src/unified_passage_shadow_node.cpp)
+target_link_libraries(unified_passage_shadow_node unified_passage_minco)
+ament_target_dependencies(unified_passage_shadow_node rclcpp std_msgs nav_msgs racing_interfaces)
+install(TARGETS unified_passage_shadow_node DESTINATION lib/${PROJECT_NAME})
+target_link_libraries(unified_passage_minco unified_passage_observation)
+ament_target_dependencies(unified_passage_minco racing_interfaces racing_planning)
+target_link_libraries(unified_passage_observation unified_passage_store partial_passage_continuity gate_observation_adapter)
 target_link_libraries(unified_passage_store world_passage_region)
 target_include_directories(world_passage_region PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
@@ -263,6 +272,8 @@ install(
     conditional_region_overlap
     world_passage_region
     unified_passage_store
+    unified_passage_observation
+    unified_passage_minco
     partial_passage_continuity
     gate_observation_adapter
     gate_track_event_snapshot
@@ -311,6 +322,10 @@ if(BUILD_TESTING)
   ament_add_gtest(test_conditional_region_overlap test/test_conditional_region_overlap.cpp)
   ament_add_gtest(test_world_passage_region test/test_world_passage_region.cpp)
   ament_add_gtest(test_unified_passage_store test/test_unified_passage_store.cpp)
+  ament_add_gtest(test_unified_passage_observation test/test_unified_passage_observation.cpp)
+  ament_add_gtest(test_unified_passage_minco test/test_unified_passage_minco.cpp)
+  target_link_libraries(test_unified_passage_minco unified_passage_minco)
+  target_link_libraries(test_unified_passage_observation unified_passage_observation)
   target_link_libraries(test_unified_passage_store unified_passage_store)
   target_link_libraries(test_world_passage_region world_passage_region)
   target_link_libraries(test_conditional_region_overlap conditional_region_overlap)

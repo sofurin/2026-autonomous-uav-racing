@@ -1,0 +1,81 @@
+#include "racing_planning_ros/unified_passage_observation.hpp"
+#include <gtest/gtest.h>
+namespace {
+using namespace racing_planning_ros;
+using A=racing_interfaces::msg::PartialPassageAssessment;
+using D=racing_interfaces::msg::GateDetection;
+using B=racing_interfaces::msg::GateDetectionArray;
+A assessment() {
+  A a;a.header.frame_id="camera_depth_optical_frame";a.header.stamp.sec=10;
+  a.source_frame_index=1;a.target_epoch=1;a.status=A::STATUS_CONDITIONAL_REGION;
+  a.assessment_only=true;a.model_profile="test";a.assumed_outer_width_m=1.6;
+  a.assumed_outer_heights_m={.9,1.,1.1};a.assumed_opening_width_m=1.2;a.assumed_opening_height_m=.7;
+  a.assumed_plane_body_width_m=a.assumed_plane_body_height_m=.4;
+  a.assumed_pose_error_m=a.assumed_tracking_error_m=.02;a.assumed_safety_margin_m=.05;
+  a.max_source_age_s=.5;a.region_candidate_count=1;
+  a.plane_pose.position.z=2.;a.plane_pose.orientation.x=1.;a.plane_pose.orientation.w=0.;
+  a.target_point.z=a.preferred_point.z=2.;
+  for(auto xy:{std::array<double,2>{-.3,.05},{.3,.05},{.3,-.05},{-.3,-.05}}) {
+    geometry_msgs::msg::Point p;p.x=xy[0];p.y=xy[1];p.z=2.;a.feasible_polygon.push_back(p);
+  }return a;
+}
+SealedOpenVinsEventState state_for(const A & a) {
+  OpenVinsEventStateParserConfig c;c.imu_from_camera_depth_optical.rotation.w=1.;
+  c.calibration_id="synthetic";c.camera_to_imu_offset_s=0.;c.maximum_bracket_gap_s=.1;
+  c.transform_translation_uncertainty_m=.02;c.transform_rotation_uncertainty_rad=.035;
+  c.maximum_buffered_odometry_samples=8;OpenVinsEventStateParser p(c);
+  nav_msgs::msg::Odometry o;o.header=a.header;o.header.frame_id="global";o.child_frame_id="imu";
+  o.pose.pose.orientation.w=1.;(void)p.ingest_openvins_odometry(o);
+  auto r=p.try_make_event_state(a.header,a.source_frame_index);return std::move(*r.event_state);
+}
+B batch(const A & a) {
+  B b;b.header=a.header;b.source_frame_index=a.source_frame_index;b.source_image_width=640;
+  b.source_image_height=480;b.roi.width=640;b.roi.height=480;b.is_full_frame=true;
+  b.evaluated_shape_mask=3;b.valid_depth_fraction=1.;
+  D d;d.shape=1;d.pose=a.plane_pose;d.measured_outer_width_m=1.6;d.measured_outer_height_m=1.;
+  d.nominal_opening_width_m=1.2;d.nominal_opening_height_m=.7;d.plane_rms_m=.01;
+  d.detection_quality=d.geometry_confidence=.9;b.detections.push_back(d);return b;
+}
+GateObservationBatchConversionResult converted(const B & b,const SealedOpenVinsEventState & s) {
+  GateObservationAdapterConfig c;c.world_frame_id="global";c.required_evaluated_shape_mask=3;
+  c.maximum_detections_per_batch=32;c.maximum_image_width_px=1920;c.maximum_image_height_px=1080;
+  c.minimum_valid_depth_fraction=.1;c.quaternion_norm_tolerance=1e-6;c.rectangle={.08,.04};c.circle={.06,.03};
+  return try_make_gate_observation_batch(b,s.global_from_camera(),{1,2,3},c);
+}
+TEST(UnifiedPassageObservation, OneImageWithFullAndPartialIsOneEvidenceItem) {
+  auto a=assessment();auto s=state_for(a);auto c=converted(batch(a),s);
+  auto r=merge_passage_observations(a,c,s);
+  ASSERT_EQ(r.status,PassageObservationStatus::Accepted);ASSERT_EQ(r.observations.size(),1U);
+  EXPECT_EQ(r.observations[0].source_mask,3);EXPECT_TRUE(r.observations[0].region.complete_frame);
+  EXPECT_LT(r.observations[0].in_plane_error_rad,0.);
+}
+TEST(UnifiedPassageObservation, FullOnlyAndPartialOnlyUseTheSameModelKey) {
+  auto a=assessment();auto s=state_for(a);auto b=batch(a);auto c=converted(b,s);
+  b.detections.clear();auto empty=converted(b,s);auto partial=merge_passage_observations(a,empty,s);
+  a.status=A::STATUS_NO_REGION;a.region_candidate_count=0;a.feasible_polygon.clear();
+  a.plane_pose=geometry_msgs::msg::Pose();a.plane_pose.orientation.w=0.;
+  a.target_point=geometry_msgs::msg::Point();a.preferred_point=geometry_msgs::msg::Point();
+  auto full=merge_passage_observations(a,c,s);
+  ASSERT_EQ(full.observations.size(),1U);ASSERT_EQ(partial.observations.size(),1U);
+  EXPECT_EQ(full.observations[0].model_key,partial.observations[0].model_key);
+  EXPECT_EQ(full.observations[0].source_mask,1);EXPECT_EQ(partial.observations[0].source_mask,2);
+}
+TEST(UnifiedPassageObservation, MultipleNearbyFullFramesAndWrongSourceFailClosed) {
+  auto a=assessment();auto s=state_for(a);auto b=batch(a);b.detections.push_back(b.detections[0]);
+  auto c=converted(b,s);
+  EXPECT_EQ(merge_passage_observations(a,c,s).status,PassageObservationStatus::Ambiguous);
+  a.source_frame_index=2;
+  EXPECT_EQ(merge_passage_observations(a,c,s).status,PassageObservationStatus::InvalidInput);
+}
+TEST(UnifiedPassageObservation, WeakOrUnavailableFullProductDoesNotEraseValidPartialEvidence) {
+  auto a=assessment();auto s=state_for(a);auto b=batch(a);
+  b.detections[0].detection_quality=.1;
+  auto weak=converted(b,s);ASSERT_TRUE(weak.accepted());
+  auto r=merge_passage_observations(a,weak,s);
+  ASSERT_EQ(r.observations.size(),1U);EXPECT_EQ(r.observations[0].source_mask,2);
+  b.valid_depth_fraction=0.;auto unavailable=converted(b,s);ASSERT_FALSE(unavailable.accepted());
+  r=merge_passage_observations(a,unavailable,s);
+  ASSERT_EQ(r.status,PassageObservationStatus::Accepted);
+  ASSERT_EQ(r.observations.size(),1U);EXPECT_EQ(r.observations[0].source_mask,2);
+}
+} // namespace

@@ -1,0 +1,38 @@
+# Offline shadow configuration for the 2026-09-05 recorded D435/VIO session.
+# These diagnostic error bounds do not certify vehicle or path clearance.
+# Start explicitly with enabled:=true; no hardware launch includes this node.
+unified_passage_shadow:
+  ros__parameters:
+    enabled: false
+    openvins.calibration_id: "D435-819312070652-fw5.12.3-imucam-01a5e8aa-depth-equals-infra1-live-tf-20260901"
+    openvins.camera_to_imu_offset_s: 0.03162736502654512
+    openvins.maximum_bracket_gap_s: 0.10
+    openvins.transform_translation_uncertainty_m: 0.02
+    openvins.transform_rotation_uncertainty_rad: 0.035
+    openvins.maximum_buffered_odometry_samples: 128
+    openvins.imu_from_camera_depth_optical.translation.x: 0.061641473439
+    openvins.imu_from_camera_depth_optical.translation.y: 0.035563242774
+    openvins.imu_from_camera_depth_optical.translation.z: -0.007424960323
+    openvins.imu_from_camera_depth_optical.rotation.x: -0.503052412427
+    openvins.imu_from_camera_depth_optical.rotation.y: 0.499995823483
+    openvins.imu_from_camera_depth_optical.rotation.z: -0.496056850802
+    openvins.imu_from_camera_depth_optical.rotation.w: 0.500869291954
+    adapter.world_frame_id: "global"
+    adapter.required_evaluated_shape_mask: 3
+    adapter.maximum_detections_per_batch: 32
+    adapter.maximum_image_width_px: 1920
+    adapter.maximum_image_height_px: 1080
+    adapter.minimum_valid_depth_fraction: 0.10
+    adapter.quaternion_norm_tolerance: 1.0e-6
+    adapter.rectangle.center_uncertainty_m: 0.08
+    adapter.rectangle.normal_uncertainty_rad: 0.04
+    adapter.circle.center_uncertainty_m: 0.06
+    adapter.circle.normal_uncertainty_rad: 0.03
+    provenance.tracker_source_instance: 2026090115445701
+    provenance.world_frame_epoch: 2026090115445702
+    provenance.monotonic_clock_epoch: 2026090115445703
+    minco.nominal_speed_m_s: 1.0
+    minco.minimum_piece_duration_s: 0.25
+    minco.maximum_piece_duration_s: 3.0
+    minco.maximum_total_duration_s: 10.0
+    minco.post_terminal_stop_distance_m: 0.50

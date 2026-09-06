@@ -1,0 +1,130 @@
+#include "racing_planning_ros/unified_passage_observation.hpp"
+#include "racing_planning_ros/ros_event_time_token.hpp"
+#include <algorithm>
+#include <cmath>
+#include <iomanip>
+#include <sstream>
+
+namespace racing_planning_ros {
+namespace {
+using A=racing_interfaces::msg::PartialPassageAssessment;
+std::string model_key(const A & a,uint8_t shape,double radius=0.) {
+  std::ostringstream out;out<<std::setprecision(17)<<a.model_profile<<'|'<<int(shape)<<'|'
+    <<a.assumed_outer_width_m<<'|'<<a.assumed_opening_width_m<<'|'<<a.assumed_opening_height_m<<'|'
+    <<a.assumed_plane_body_width_m<<'|'<<a.assumed_plane_body_height_m<<'|'
+    <<a.assumed_pose_error_m<<'|'<<a.assumed_tracking_error_m<<'|'<<a.assumed_safety_margin_m<<'|'
+    <<a.max_source_age_s<<'|'<<radius;
+  for(double h:a.assumed_outer_heights_m)out<<'|'<<h;
+  return out.str();
+}
+void evaluate_position_budget(PassageEvidence & e,double extra) {
+  ConditionalPlaneRegion r;r.additional_error_m=extra;
+  const auto inverse=e.region.orientation.conjugate();
+  for(const auto & v:e.region.polygon) {
+    const Eigen::Vector3d local=inverse*(v-e.region.center);r.vertices.push_back({local.x(),local.y()});
+  }
+  const auto check=intersect_conditional_regions({r});
+  e.error_region_checked=check.status!=ConditionalRegionStatus::InvalidInput;
+  e.error_region_nonempty=check.status==ConditionalRegionStatus::Nonempty;
+  // This is only an extra positional projection diagnostic; negative angular
+  // bounds remain unknown and path clearance is never asserted.
+}
+void choose_target(WorldPassageRegion & r) {
+  r.target.setZero();for(const auto & p:r.polygon)r.target+=p;
+  r.target/=static_cast<double>(r.polygon.size()); // Convex combination, inside.
+}
+}
+PassageObservationResult merge_passage_observations(const A & a,
+    const GateObservationBatchConversionResult & full,const SealedOpenVinsEventState & state) {
+  if(!state.valid() || !valid_partial_passage_profile(a) || !a.assessment_only ||
+      ros_event_time_token(a.header.stamp)!=state.exact_camera_event_time_token() ||
+      a.source_frame_index!=state.source_frame_index() ||
+      a.header.frame_id!=state.global_from_camera().target_from_source.child_frame_id)return {};
+  if(a.status==A::STATUS_AMBIGUOUS)return {PassageObservationStatus::Ambiguous,{}};
+  std::optional<PassageEvidence> partial;
+  if(a.status==A::STATUS_CONDITIONAL_REGION) {
+    auto geometry=convert_partial_passage_geometry(a,state);if(!geometry)return {};
+    PassageEvidence e;e.region=std::move(*geometry);e.shape=1;e.source_mask=2;
+    e.model_key=model_key(a,1);e.quality=1.;
+    double range=0.;for(const auto & v:a.feasible_polygon)
+      range=std::max(range,Eigen::Vector3d(v.x,v.y,v.z).norm());
+    const auto & t=state.global_from_camera();
+    const double extra=t.translation_uncertainty_m+range*t.rotation_uncertainty_rad;
+    e.center_error_m=a.assumed_pose_error_m+extra;
+    evaluate_position_budget(e,extra);choose_target(e.region);partial=std::move(e);
+  } else if(!valid_partial_passage_absence(a))return {};
+  PassageObservationResult result;result.status=PassageObservationStatus::Accepted;
+  if(full.accepted()) {
+    if(full.exact_event_time_token()!=state.exact_camera_event_time_token() ||
+        full.source_frame_index()!=state.source_frame_index() ||
+        full.converted_world_frame_id()!=state.world_header().frame_id ||
+        full.apertures().size()!=full.batch()->observations.size())return {};
+    for(size_t i=0;i<full.apertures().size();++i) {
+      const auto & o=full.batch()->observations[i];const auto & g=full.apertures()[i];
+      if(o.partial)continue; // Partial geometry is supplied by the assessed region.
+      PassageEvidence e;e.shape=static_cast<uint8_t>(o.shape);e.source_mask=1;e.quality=o.quality;
+      e.center_error_m=o.center_uncertainty_m;e.normal_error_rad=o.normal_angle_uncertainty_rad;
+      e.in_plane_error_rad=e.shape==2?0.:g.in_plane_angle_uncertainty_rad;
+      e.region.header=state.world_header();e.region.complete_frame=true;
+      e.region.center=Eigen::Vector3d(o.center.data());
+      Eigen::Matrix3d axes;axes.col(0)=Eigen::Vector3d(g.world_width_axis.data());
+      axes.col(1)=Eigen::Vector3d(g.world_height_axis.data());axes.col(2)=Eigen::Vector3d(o.normal.data());
+      e.region.orientation=Eigen::Quaterniond(axes).normalized();
+      const double margin=a.assumed_tracking_error_m+a.assumed_safety_margin_m;
+      std::vector<Eigen::Vector3d> local;
+      if(e.shape==1) {
+        if(std::abs(g.nominal_opening_width_m-a.assumed_opening_width_m)>1e-6 ||
+            std::abs(g.nominal_opening_height_m-a.assumed_opening_height_m)>1e-6)return {};
+        const double x=.5*(a.assumed_opening_width_m-a.assumed_plane_body_width_m)-margin;
+        const double y=.5*(a.assumed_opening_height_m-a.assumed_plane_body_height_m)-margin;
+        if(x<=0. || y<=0.)return {};
+        local={{-x,-y,0.},{x,-y,0.},{x,y,0.},{-x,y,0.}};e.model_key=model_key(a,1);
+      } else if(e.shape==2) {
+        const double radius=g.nominal_opening_radius_m-
+          .5*std::hypot(a.assumed_plane_body_width_m,a.assumed_plane_body_height_m)-margin;
+        if(radius<=0.)continue;
+        for(int k=0;k<32;++k) {
+          const double angle=2.*3.141592653589793*k/32.;
+          local.push_back({radius*std::cos(angle),radius*std::sin(angle),0.});
+        }
+        e.model_key=model_key(a,2,g.nominal_opening_radius_m);
+      } else return {};
+      for(const auto & v:local)e.region.polygon.push_back(e.region.center+e.region.orientation*v);
+      choose_target(e.region);evaluate_position_budget(e,e.center_error_m);
+      result.observations.push_back(std::move(e));
+    }
+  }
+  if(partial) {
+    int match=-1;
+    for(size_t i=0;i<result.observations.size();++i) {
+      const auto & e=result.observations[i];
+      if((partial->region.center-e.region.center).norm()>.3)continue;
+      const Eigen::Quaterniond reverse(0.,0.,0.,1.);
+      if(e.shape!=1 || e.model_key!=partial->model_key || match>=0 ||
+          std::min(partial->region.orientation.angularDistance(e.region.orientation),
+            partial->region.orientation.angularDistance(e.region.orientation*reverse))>.2)
+        return {PassageObservationStatus::Ambiguous,{}};
+      match=static_cast<int>(i);
+    }
+    if(match>=0) {
+      const auto & e=result.observations[match];
+      if(e.quality>=.5) {
+        auto common=common_nominal_passage_region(partial->region,e.region);
+        if(common.status!=ConditionalRegionStatus::Nonempty || common.vertices.size()>32)
+          return {PassageObservationStatus::Ambiguous,{}};
+        partial->region.polygon.clear();
+        for(const auto & v:common.vertices)partial->region.polygon.push_back(partial->region.center+
+          partial->region.orientation*Eigen::Vector3d(v[0],v[1],0.));
+        partial->source_mask=3;partial->region.complete_frame=true;
+        partial->center_error_m=std::max(partial->center_error_m,e.center_error_m);
+        // A full observation cannot supply the missing partial angular bound.
+        evaluate_position_budget(*partial,partial->center_error_m);choose_target(partial->region);
+      }
+      result.observations.erase(result.observations.begin()+match);
+    }
+    result.observations.push_back(std::move(*partial));
+  }
+  if(result.observations.size()>8)return {};
+  return result;
+}
+} // namespace racing_planning_ros
