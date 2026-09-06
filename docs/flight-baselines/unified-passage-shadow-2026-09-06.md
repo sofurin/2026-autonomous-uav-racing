@@ -1,5 +1,11 @@
 # Unified passage shadow acceptance — 2026-09-06
 
+Follow-up: the low-confidence hold described below is resolved by the shared
+four-bar scoring correction. See
+[rectangle-score-and-curve-audit-2026-09-06.md](rectangle-score-and-curve-audit-2026-09-06.md)
+for the later exact-source comparison and whole-curve plane-contact diagnostics.
+The original measurements below remain the baseline; clearance is still unproven.
+
 The full/partial shadow planning split is replaced by one optional pipeline:
 source-image join → event-time VIO transform → common passage evidence → obstacle
 identity/history store → one MINCO builder. Complete and partial detector producers

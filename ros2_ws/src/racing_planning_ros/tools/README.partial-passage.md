@@ -348,3 +348,20 @@ used by the earlier baseline. All sensor timestamps and arrival ordering are
 preserved. Host scheduling pauses shift the wall schedule instead of bursting
 through the detector rate limit; transport statistics include that shift. This
 replay does not establish real-time processing speed or flight readiness.
+## Whole-curve plane-contact audit
+
+After a unified replay, run `python3 -s tools/audit_passage_curve.py REPLAY_DIRECTORY`.
+Its five regression cases run with `python3 -s tools/test_passage_curve_audit.py`.
+The audit reconstructs and verifies each published quintic piece, solves gate
+plane contacts using stationary-point partitions, and checks every contact
+against the nominal and additionally position-eroded polygons. It rejects
+unresolved coplanar pieces and catches earlier/tangent contacts that a crossing-
+knot-only check would miss. This is a floating-point diagnostic, not an interval
+proof or a swept-body collision check; it never grants clearance or flight flags.
+
+For the shared rectangular score correction, append `--rectangle-quality-only`
+to `verify_unified_passage_replay.py`. That mode permits only nondecreasing quality
+and geometry-confidence changes on complete rectangles; source identity, shape,
+geometry and old-controller Boolean sequences must remain exactly identical.
+`verify_rectangle_score_replay.py DATASET_ROOT NEW_RUN BASELINE` independently
+checks the former recorded low-score interval and unchanged partial assessments.

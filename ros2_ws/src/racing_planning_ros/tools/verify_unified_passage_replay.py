@@ -3,7 +3,7 @@
 Usage: python3 -s verify_unified_passage_replay.py DATASET_ROOT RUN BASELINE
 Needs the local subset.tar and replay JSON; has no flight or live ROS publishers.
 """
-import bisect, json, sys
+import bisect, copy, json, sys
 from collections import Counter
 from pathlib import Path
 import numpy as np
@@ -13,6 +13,7 @@ from scipy.optimize import linprog
 from passage_subset import Subset, header_ns
 
 root=Path(sys.argv[1]);run=root/sys.argv[2];baseline=root/sys.argv[3]
+rectangle_quality_only='--rectangle-quality-only' in sys.argv[4:]
 data=Subset(root/'subset.tar')
 def read(path,key):return [r['message'] for r in json.loads((path/(key+'_replay.json')).read_text())]
 def ns(m):return m['header']['stamp']['sec']*10**9+m['header']['stamp']['nanosec']
@@ -22,7 +23,22 @@ fulls=read(run,'unified_batch');plans=read(run,'unified_plan')
 expected=[header_ns(m) for stamp,m in data.records('/camera/realsense2_camera/depth/image_rect_raw/compressedDepth')
           if data.t0+267_000_000_000<=stamp<=data.t0+365_000_000_000]
 assert len(fulls)==len(expected)==2938 and [ns(m) for m in fulls]==expected
-for key in ('unified_batch','unified_valid','unified_guidance','unified_centered'):
+changed_quality=0
+before=read(baseline,'unified_batch')
+if rectangle_quality_only:
+    assert len(before)==len(fulls)
+    for old,new in zip(before,fulls):
+        a,b=copy.deepcopy(old),copy.deepcopy(new)
+        assert len(a['detections'])==len(b['detections'])
+        for x,y in zip(a['detections'],b['detections']):
+            if x!=y:
+                assert x['shape']==y['shape']==1 and not x['is_partial'] and not y['is_partial']
+                assert y['detection_quality']>=x['detection_quality'] and y['geometry_confidence']>=x['geometry_confidence']
+                changed_quality+=1
+            for k in ('detection_quality','geometry_confidence'):x.pop(k);y.pop(k)
+        assert a==b,'source/geometry/type/metadata changed'
+else:assert before==fulls,'public detector output changed'
+for key in ('unified_valid','unified_guidance','unified_centered'):
     assert read(run,key)==read(baseline,key),key+' changed'
 fulls={m['source_frame_index']:m for m in fulls}
 assessments={(a['target_epoch'],a['source_frame_index'],ns(a)):a for a in read(run,'assessment') if a['status'] in (1,2,6)}
@@ -126,7 +142,8 @@ for epoch in sorted(ids):
     subset=[r for r in rows if r['epoch']==epoch]
     changes=[dict(before=x,after=y,gap_s=y['source_s']-x['source_s']) for x,y in zip(subset,subset[1:]) if x['mask']!=y['mask']]
     windows[epoch]=dict(candidates=len(subset),target_id=ids[epoch],first_s=subset[0]['source_s'],last_s=subset[-1]['source_s'],transitions=changes)
-report=dict(source_images=2938,old_public_outputs_identical=True,candidates=len(rows),
+report=dict(source_images=2938,old_public_outputs_identical=changed_quality==0,
+    full_rectangle_quality_only_changes=changed_quality,old_public_geometry_and_booleans_identical=True,candidates=len(rows),
     status_counts=dict(Counter(m['status'] for m in plans)),planned_gate_counts=dict(prefixes),source_masks=dict(source_masks),
     current_source_geometry_independently_verified=gates_count,independent_position_budget_checks=budget_count,
     position_budget_results=dict(budget_results),
