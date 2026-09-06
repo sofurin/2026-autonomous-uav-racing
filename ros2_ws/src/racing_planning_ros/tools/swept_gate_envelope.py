@@ -68,7 +68,7 @@ def check_gate_envelope(pieces, durations, gate_rotation, gate_center, opening_p
                         extra_position_error_m, center_offset_body_m, attitude_error_rad,
                         normal_padding_m, yaw, max_intervals=4096, *,
                         body_dimensions_m=(.4, .4, .2), body_padding_m=(0., 0., 0.),
-                        extra_normal_position_error_m=None):
+                        extra_normal_position_error_m=None, edge_position_errors_m=None):
     """Require the whole body projection inside the opening while it may overlap.
 
     The polygon already includes tracking/safety/local error erosion, but NO body
@@ -79,6 +79,7 @@ def check_gate_envelope(pieces, durations, gate_rotation, gate_center, opening_p
     Defaults preserve the previous expanded 400 x 400 x 200 mm box exactly.
     A separate normal error changes only the plane-interaction window; edge
     erosion still uses extra_position_error_m. None retains the isotropic model.
+    Optional per-edge errors follow polygon edge order and override only erosion.
     """
     matrix = np.asarray(gate_rotation, dtype=float)
     center = np.asarray(gate_center, dtype=float)
@@ -109,6 +110,9 @@ def check_gate_envelope(pieces, durations, gate_rotation, gate_center, opening_p
     if area < 0: normals = -normals
     bounds = np.sum(normals*polygon, axis=1)
     if np.any(normals @ polygon.T < bounds[:, None]-1e-8): raise ValueError('nonconvex opening')
+    edge_errors = np.full(len(polygon), extra_position_error_m) if edge_position_errors_m is None else np.asarray(edge_position_errors_m, dtype=float)
+    if edge_errors.shape != (len(polygon),) or not np.all(np.isfinite(edge_errors)) or np.any(edge_errors < 0):
+        raise ValueError('one finite nonnegative error per opening edge required')
     axes = np.vstack([np.column_stack([normals, np.zeros(len(normals))]), [0, 0, 1], [0, 0, -1]])
     body = np.array(list(itertools.product([-1, 1], repeat=3))) * (size/2+body_padding) + offset
     radius = np.max(np.linalg.norm(body, axis=1))
@@ -145,14 +149,14 @@ def check_gate_envelope(pieces, durations, gate_rotation, gate_center, opening_p
             if pmin[2]+support[-2] > padding or pmax[2]-support[-1] < -padding: continue
             possible_intervals += 1
             along_min, _ = polynomial_bounds(local[:, :2] @ normals.T, lo, hi)
-            margin = float(np.min(along_min + support[:-2] - bounds - extra_position_error_m))
+            margin = float(np.min(along_min + support[:-2] - bounds - edge_errors))
             if margin > 1e-8:
                 min_margin = margin if min_margin is None else min(min_margin, margin)
                 continue
             position = poly.polyval(mid, local)
             instantaneous = lower_support(corners, axes, attitude_error_rad)
             touches = position[2]+instantaneous[-2] <= padding and position[2]-instantaneous[-1] >= -padding
-            mid_margin = float(np.min(normals @ position[:2]+instantaneous[:-2]-bounds-extra_position_error_m))
+            mid_margin = float(np.min(normals @ position[:2]+instantaneous[:-2]-bounds-edge_errors))
             if touches and mid_margin < -1e-8:
                 return report('envelope_condition_failed', witness_time_s=elapsed+mid*duration,
                               witness_margin_m=mid_margin)

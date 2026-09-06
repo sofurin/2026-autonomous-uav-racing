@@ -574,3 +574,29 @@ They write separate `directional_normal_*` reports and verify that previously
 enclosed source cases are retained. This is a tighter directional calculation
 under the same nominal-plane assumptions, not an uncertainty calibration or an
 online activation. See the directional-normal-budget baseline report for derivation.
+
+## Causal full-rectangle center constraints
+
+```bash
+python3 -s tools/test_center_history.py
+python3 -s tools/causal_center_candidate_search.py DATASET_ROOT rectangle_score_0p4x \
+  PATH_TO/offline_minco_resolve
+```
+
+Requires the complete event replay and directional-normal alignment baseline.
+Intersects past center-ball projections for the same epoch/track/model within
+0.3 seconds (at most ten sources). Missing and pending inputs do not emit output
+or refresh history age. Ambiguous/invalid/stale states discard history. Every
+derived candidate requires a new accepted full-rectangle observation.
+
+The midpoint of the common in-plane intervals becomes a detached reference for
+actual MINCO re-solving. The whole-body checker accepts `edge_position_errors_m`
+in polygon edge order; omission preserves scalar erosion. The original source
+error radii are unchanged. Static geometry, correct association, and validity of
+all source bounds remain assumptions; intersecting projection intervals does not
+prove the balls have a nonempty common intersection.
+
+Outputs `causal_center_search*.json` preserve prior selected candidates and record
+causal source frames, ages and derived errors. This offline experiment does not
+publish flight trajectories or modify online perception/control. See the
+causal-center-constraints baseline report for the small observed gain and limits.
