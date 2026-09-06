@@ -414,3 +414,28 @@ is explicit in the source and output. Ideal tilt is not measured flight attitude
 tracking performance or an allowable limit. It does not grant collision clearance.
 The JSON report is `candidate_dynamics_audit.json`, with per-source details in
 `candidate_dynamics_audit_frames.json`. No ROS graph or flight commands are used.
+
+## Offline bounded time reallocation
+
+Build the non-installed `offline_minco_resolve` target after reconfiguring CMake.
+It is a bounded stdin/stdout harness around the actual C++ MINCO backend, with
+no ROS node or flight publishers. Then run:
+
+```bash
+python3 -s tools/test_retime_candidates.py PATH_TO/offline_minco_resolve
+python3 -s tools/retime_candidates.py REPLAY_DIRECTORY PATH_TO/offline_minco_resolve \
+  --maximum-acceleration 3 --maximum-ideal-tilt-deg 15
+```
+
+The limits above are explicit experimental mathematical policy, not vehicle
+calibration. Five terminal-time options are tried first; only unresolved cases
+try three additional approach-time multipliers. All candidates are re-solved at
+their original start velocity, fixed waypoint/stop positions and zero boundary
+accelerations. Original curves must reproduce before any variant is evaluated.
+Whole-curve nominal gate-plane contacts are rechecked. Selection is first passing
+in the documented search order, not a global time optimum or collision clearance.
+
+Outputs `retiming_audit.json` and `retiming_audit_frames.json` contain detached
+offline diagnostics and selected position samples, not executable ROS messages.
+The original trajectory ID is never attached to altered geometry. Position-error
+and body/attitude/free-space clearance limitations remain explicitly unresolved.
