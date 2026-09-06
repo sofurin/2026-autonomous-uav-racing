@@ -439,3 +439,30 @@ Outputs `retiming_audit.json` and `retiming_audit_frames.json` contain detached
 offline diagnostics and selected position samples, not executable ROS messages.
 The original trajectory ID is never attached to altered geometry. Position-error
 and body/attitude/free-space clearance limitations remain explicitly unresolved.
+
+## Conditional whole-body gate-plane interval envelope
+
+```bash
+python3 -s tools/test_swept_gate_envelope.py
+python3 -s tools/audit_swept_gate_replay.py DATASET_ROOT rectangle_score_0p4x \
+  --attitude-error-deg 0 --gate-half-thickness-m 0
+```
+
+Run after the retiming audit. Both scenario arguments are explicit: zero thickness
+means a gate-plane model; zero attitude error means ideal reference tracking,
+not measured controller behavior. A 5-degree sensitivity run uses the same command
+with `--attitude-error-deg 5`. Neither establishes an actual uncertainty bound.
+
+The checker encloses position and attitude over recursively subdivided time
+intervals and requires the entire 400 × 400 × 200 mm body projection to fit while
+it may overlap the modeled gate slab. It uses Bernstein position/derivative hulls
+and a constant-heading ideal-attitude angular-rate bound, with numeric guards.
+This is a conservative sufficient condition evaluated in floating point, not
+formal directed-rounding certification; failure is not proof of collision.
+Work/resolution exhaustion stays unresolved. Rectangles retain all partial height
+hypotheses; circles use their conservative recovered 32-gon. Merged inverse
+geometry is explicitly unsupported. Existing position/error budgets stay applied.
+
+Seven tests include a rear-body counterexample where center passage alone looks
+acceptable. Results are `swept_gate_ANGLEdeg_THICKNESSm.json` and `*_frames.json`.
+All outputs remain detached diagnostics with no flight or path-clearance authority.
