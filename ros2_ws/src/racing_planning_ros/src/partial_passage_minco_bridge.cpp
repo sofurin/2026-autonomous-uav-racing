@@ -1,7 +1,9 @@
 #include "racing_planning_ros/partial_passage_minco_bridge.hpp"
+#include "racing_planning_ros/ros_event_time_token.hpp"
 #include <std_msgs/msg/u_int32.hpp>
 #include <std_msgs/msg/string.hpp>
 #include <chrono>
+#include <deque>
 
 namespace racing_planning_ros {
 struct PartialPassageMincoBridge::Impl {
@@ -11,8 +13,14 @@ struct PartialPassageMincoBridge::Impl {
   OpenVinsEventStateParser parser;
   PartialPassageContinuity continuity;
   racing_planning::RollingMincoShadowPolicy policy;
-  A::ConstSharedPtr pending;
-  double received=0., source_floor=0.;
+  struct Pending { A::ConstSharedPtr assessment; double received; };
+  // More than the 15 frames in the existing 0.5 s wait at recorded 30 Hz.
+  // Overflow closes the attempt; it never silently drops confirmation history.
+  static constexpr size_t maximum_pending=32;
+  std::deque<Pending> pending;
+  double source_floor=0.;
+  uint64_t last_received_token=0;
+  uint32_t last_received_index=0;
   uint32_t index=0;
   std::optional<uint32_t> epoch;
   uint8_t last_status=M::STATUS_WAITING;
@@ -31,8 +39,7 @@ struct PartialPassageMincoBridge::Impl {
         rclcpp::QoS(1).reliable().transient_local());
     input=node.create_subscription<A>("/perception/gates/partial_passage_assessment",
         rclcpp::QoS(1).reliable().transient_local(), [this](A::ConstSharedPtr a) {
-          pending=a; received=steady(); index=a->source_frame_index;
-          consume();
+          receive(std::move(a));
         });
     epoch_input=node.create_subscription<std_msgs::msg::UInt32>("/offboard_mission/target_epoch",10,
         [this](std_msgs::msg::UInt32::ConstSharedPtr e) {
@@ -50,7 +57,7 @@ struct PartialPassageMincoBridge::Impl {
           mission=s->data;
         });
     timer=node.create_wall_timer(std::chrono::milliseconds(50),[this] {
-      if(pending) consume();
+      if(!pending.empty()) consume();
       if(last_status==M::STATUS_CANDIDATE_BUILT &&
           continuity.poll(node.now().seconds(),steady()).status==PartialPassageContinuityStatus::Stale)
         clear(M::STATUS_STALE);
@@ -64,37 +71,60 @@ struct PartialPassageMincoBridge::Impl {
     m.status=status; m.global_minco_status=255;
     last_status=status; output->publish(m);
   }
-  void clear(uint8_t status) { pending.reset(); continuity.invalidate(); publish_empty(status); }
+  void clear(uint8_t status) { pending.clear(); continuity.invalidate(); publish_empty(status); }
+  void receive(A::ConstSharedPtr a) {
+    index=a->source_frame_index;
+    const auto token=ros_event_time_token(a->header.stamp);
+    if(!token || token<=last_received_token || index<=last_received_index) {
+      clear(M::STATUS_REJECTED);return;
+    }
+    const double source=rclcpp::Time(a->header.stamp).seconds(), now=node.now().seconds();
+    if(!epoch || a->target_epoch!=*epoch || source<source_floor || now<source || now-source>.5) {
+      clear(M::STATUS_REJECTED);return;
+    }
+    last_received_token=token;last_received_index=index;
+    if(a->status!=A::STATUS_CONDITIONAL_REGION && a->status!=A::STATUS_NO_REGION) {
+      clear(a->status==A::STATUS_STALE ? M::STATUS_STALE : M::STATUS_REJECTED);return;
+    }
+    if(pending.size()>=maximum_pending) {clear(M::STATUS_REJECTED);return;}
+    pending.push_back({std::move(a),steady()});
+    // consume() immediately publishes either the latest result or cleared
+    // fields, including when an earlier event is blocking the queue.
+    consume();
+  }
   void consume() {
-    if(!pending) return;
-    const auto & a=*pending;
-    if(a.header.stamp.sec<0 || a.header.stamp.nanosec>=1000000000U) {clear(M::STATUS_REJECTED);return;}
-    const double source=rclcpp::Time(a.header.stamp).seconds(), now=node.now().seconds();
-    if(steady()-received>.5) {clear(M::STATUS_STALE);return;}
-    if(!epoch || a.target_epoch!=*epoch || source<source_floor || now<source || now-source>.5) {
-      clear(M::STATUS_REJECTED);return;
-    }
-    if(a.status==A::STATUS_NO_REGION) {
-      auto r=continuity.observe_no_region(a,now,steady()); pending.reset();
-      publish_empty(r.status==PartialPassageContinuityStatus::IdentityChanged ?
-          M::STATUS_IDENTITY_CHANGED : M::STATUS_REJECTED); return;
-    }
-    if(a.status!=A::STATUS_CONDITIONAL_REGION) {
-      clear(a.status==A::STATUS_STALE ? M::STATUS_STALE : M::STATUS_REJECTED);return;
-    }
-    auto state=parser.try_make_event_state(a.header,a.source_frame_index);
-    if(!state.accepted()) {
-      if(state.rejection_reason==OpenVinsEventStateRejectionReason::NoOdometry ||
-          state.rejection_reason==OpenVinsEventStateRejectionReason::ExtrapolationForbidden) {
-        // Immediately withdraw the preceding candidate while this new event
-        // has no exact state. The bounded wait never republishes old geometry.
-        publish_empty(M::STATUS_AWAITING_ODOMETRY); return;
+    while(!pending.empty()) {
+      const auto entry=pending.front();
+      const auto & a=*entry.assessment;
+      const double source=rclcpp::Time(a.header.stamp).seconds(), now=node.now().seconds();
+      if(steady()-entry.received>.5) {clear(M::STATUS_STALE);return;}
+      if(!epoch || a.target_epoch!=*epoch || source<source_floor || now<source || now-source>.5) {
+        clear(M::STATUS_REJECTED);return;
       }
-      clear(M::STATUS_REJECTED);return;
+      if(a.status==A::STATUS_NO_REGION) {
+        auto r=continuity.observe_no_region(a,now,entry.received);pending.pop_front();
+        if(pending.empty()) publish_empty(r.status==PartialPassageContinuityStatus::IdentityChanged ?
+            M::STATUS_IDENTITY_CHANGED : M::STATUS_REJECTED);
+        continue;
+      }
+      auto state=parser.try_make_event_state(a.header,a.source_frame_index);
+      if(!state.accepted()) {
+        if(state.rejection_reason==OpenVinsEventStateRejectionReason::NoOdometry ||
+            state.rejection_reason==OpenVinsEventStateRejectionReason::ExtrapolationForbidden) {
+          publish_empty(pending.back().assessment->status==A::STATUS_NO_REGION ?
+              M::STATUS_REJECTED : M::STATUS_AWAITING_ODOMETRY);return;
+        }
+        clear(M::STATUS_REJECTED);return;
+      }
+      auto r=continuity.update(a,*state.event_state,now,entry.received);
+      pending.pop_front();
+      // Older observations contribute evidence only. Never solve/publish a
+      // superseded trajectory, including while the latest image awaits VIO.
+      if(pending.empty()) {
+        auto m=build_partial_passage_minco(a,r,*state.event_state,policy);
+        last_status=m.status;output->publish(m);
+      }
     }
-    auto r=continuity.update(a,*state.event_state,now,steady());
-    auto m=build_partial_passage_minco(a,r,*state.event_state,policy);
-    pending.reset(); last_status=m.status; output->publish(m);
   }
   void ingest(const nav_msgs::msg::Odometry & odometry) {
     const auto status=parser.ingest_openvins_odometry(odometry);

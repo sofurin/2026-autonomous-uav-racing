@@ -97,6 +97,18 @@ an `OrderedFreshGatePrefix`, update a complete-gate track, or send old-controlle
 guidance. Complete-gate selection and conditional planning remain separate
 outputs inside the same rolling node until their association contract is added.
 
+The rolling component retains up to 32 received assessments while waiting for
+their exact VIO state. Each entry keeps its original steady receive time and
+the existing 0.5 s source/receive expiry; new arrivals cannot extend that wait.
+Events enter strictly in increasing source time and index, and are consumed
+in that order. Older queued events may contribute confirmation evidence but
+never invoke MINCO or publish a superseded trajectory. Only the newest received
+assessment can produce a candidate. A newest `NO_REGION` immediately withdraws
+geometry even if an earlier event is still waiting for VIO. Queue overflow,
+invalid input, expiry and scope changes discard pending evidence; source-order
+watermarks survive resets. This queue is specific to the rolling component;
+the standalone `partial_passage_shadow_node` probe described above is unchanged.
+
 `/planning/shadow/partial_passage_minco_result` publishes
 `PartialPassageMincoShadow`: source image/epoch, complete original assumptions,
 world target/polygon, two durations, generator/profile/hash, and 65 numerical
@@ -124,7 +136,10 @@ zero-derivative convention. This component is not a flight-readiness result.
 localhost ROS domain 184. It repeats a recorded positive assessment with clearly
 synthetic static VIO, exercises actual rolling-node backend calls, confirmation,
 absence/recovery, missing-state expiry, late subscribers, epoch and duplicate
-rejection, and checks that disabled mode has no partial interfaces. Source ROS
+rejection, delayed VIO for three queued images, newest-only candidate publication,
+queued absence/scope reset, duplicate pending images, backlog expiry and a
+33-image acknowledged burst that rejects overflow without resurrection. It also
+checks that disabled mode has no partial interfaces. Source ROS
 and the matching generated interfaces before invoking it with `/usr/bin/python3 -s`.
 
 ## Mission-scoped complete-gate previews

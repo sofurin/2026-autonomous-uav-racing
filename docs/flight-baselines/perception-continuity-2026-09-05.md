@@ -819,3 +819,54 @@ selector 位置/朝向。保留 tracker/admission 证据。首次选择到 activ
 的 `replay_real_passage.py`、`verify_replay_frame_coverage.py`、`verify_annular_replay.py`、
 `verify_mission_preview_replay.py`、`verify_partial_minco_replay.py` 和
 `compare_annular_partial_sources.py`。
+
+## 2026-09-06 继续：部分框等待 VIO 时保留确认历史
+
+在原 rolling 节点上复现了确定性丢失：三张有效 partial assessment 先到，对应
+静态合成 VIO 随后按序到达，单个 pending 槽只留下最后一张，无法形成三次确认。
+新增真实节点运行测试在修改前以 `waiting images lost before VIO arrival` 失败。
+
+`PartialPassageMincoBridge` 现在对收到的 assessment 保留最多 32 项有序等待队列。
+每项保留原接收时刻，沿用原 0.5 s 的源时间/steady 等待上限，不因新图到来延长。
+源时间和图像 index 必须严格递增。VIO 到齐后按顺序补充确认历史，但旧项不调用
+MINCO、不发布被后续图像取代的轨迹；只有最新收到的图像能发布数值候选。最新项
+为 NO_REGION 时立即清空输出，即使旧项仍在等 VIO；确认历史仍按既有缺失规则处理。
+队列超量、无效输入、超时、换门及 takeoff 重入清空待处理项，不重置源顺序水位。
+不修改几何、假设尺寸、三次/0.15 s 确认门槛、VIO 标定或误差界，也不增加位置外推。
+
+原 standalone partial_passage_shadow_node 仍为独立单槽诊断探针，未更改其行为；
+本轮修复的是 rolling 节点里实际调用 MINCO 的部分框通路。输入 DDS QoS 未变，
+队列仅保存已进入订阅回调的消息，不能恢复上游未送达的图像。
+
+测试先失败后通过，并验证：三项延迟 VIO 恢复确认；只发布最新项；最新缺失阻止
+迟到候选；换门清队列且需重新确认；等待中重复图被拒绝；积压超时后迟到 VIO 不
+恢复；33 张逐项确认收到的快速消息超出上限后拒绝且不恢复。原晚订阅清空、缺失
+短时恢复和默认关闭无接口测试均通过。完整 planning_ros CTest 11/11 通过。
+这些测试使用真实记录 assessment 与明确的合成静态 VIO，不是飞行验证。
+
+### 同录像验收及效果边界
+
+最终 `partial_queue_0p4x`：13633 传感器事件、2938 深度源图完整，回放耗时
+245.501 s，最大调度延迟 16.701 ms。相对 `annular_heading_0p4x`，公共识别逐字段
+完全一致，valid/guidance/centered 也逐帧相同。998 对完整框选择/规划出处检查通过，
+仍为 390 个单门前缀（24+87+122+157），各阶段首次/末次源时间不变。
+
+部分框数值候选为 293（84+209），上轮为 300（85+215）；首次/末次仍分别为
+273.124247—276.092674 s、292.035396—306.210491 s。准确 epoch/index 配对新增
+3 个、损失 10 个源帧，损失帧均只输出 AWAITING_ODOMETRY。2941 个 assessment 键
+相同，唯一字段差异是换门清空事件 (3,1677) 的发布时间；实际部分几何未变化。
+候选准确源假设、65 点数值路径的起点/过门点/终点和非候选清空均通过。求解耗时
+中位 0.093926 ms、P95 0.166901 ms、最大 0.484820 ms，仅为本机慢速回放测量。
+
+本轮通过确定性节点测试证明了“等待证据被覆盖”的修复，不证明实际录像可用规划
+次数增加。两次 ROS 回放的异步回调时序不同，而且最新图未获得位姿时仍会撤回
+输出；有新图后不再发布旧项，保留确认历史本身不能消除 VIO 等待。后续需进一步
+量化位姿到达延迟和最新候选可用窗口，并建立部分/完整框目标关联；不能通过解除
+准确时间绑定、放宽误差界或发布已被取代的旧轨迹换取次数。
+
+尚未完成真实混合多门前缀和机体连续净空验证；未部署、未试飞，结构尺寸扰动仍
+暂停。证据位于主仓库分析根目录：`partial_queue_red/node.log`（失败断言另存
+`/tmp/partial-queue-red.log`）、`partial_queue_runtime_final/summary.json`，以及
+`partial_queue_0p4x/` 下的 `replay_transport.json`、`frame_coverage_verified.json`、
+`annular_replay_comparison.json`、`mission_preview_summary.json`、
+`partial_minco_verified.json` 和 `partial_source_comparison.json`。

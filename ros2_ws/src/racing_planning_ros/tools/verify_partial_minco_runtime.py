@@ -59,6 +59,10 @@ def cleared(m):
     assert m.shadow_only and m.candidate_only and not m.path_clearance_checked
     assert not m.trajectory_samples and not m.piece_durations_s and not m.world_feasible_polygon
     assert not m.trajectory_content_id_sha256 and not m.source_assessment.feasible_polygon
+def publish_odom(ns):
+    o=Odometry();o.header.stamp.sec,o.header.stamp.nanosec=divmod(ns,10**9)
+    o.header.frame_id='global';o.child_frame_id='imu';o.pose.pose.orientation.w=1.
+    op.publish(o);spin(.02)
 def send(ns,index,absence=False,odom=True,epoch=1):
     clock(ns); a=A();set_message_fields(a,copy.deepcopy(original))
     a.header.stamp.sec,a.header.stamp.nanosec=divmod(ns,10**9)
@@ -94,6 +98,63 @@ try:
     for index in (8,9):cleared(send(11_100_000_000+(index-7)*100_000_000,index,epoch=2))
     assert send(11_400_000_000,10,epoch=2).status==M.STATUS_CANDIDATE_BUILT
     cleared(send(11_400_000_000,10,epoch=2))
+    # Three images arrive before their VIO. Preserve their confirmation evidence,
+    # but never publish an older image's trajectory after a newer image arrived.
+    clock(12_000_000_000);ep.publish(UInt32(data=3));spin(.06)
+    for i in (11,12,13):
+        m=send(12_100_000_000+(i-11)*100_000_000,i,odom=False,epoch=3)
+        assert m.status==M.STATUS_AWAITING_ODOMETRY
+    before=len(results)
+    for ns in (12_100_000_000,12_200_000_000,12_300_000_000):publish_odom(ns)
+    spin(.05)
+    built=[m for m in results[before:] if m.status==M.STATUS_CANDIDATE_BUILT]
+    assert built and built[-1].source_frame_index==13, 'waiting images lost before VIO arrival'
+    assert built[-1].support_samples==3
+    assert all(m.source_frame_index==13 for m in built), 'superseded geometry republished'
+    # Newest absence must withdraw immediately; delayed VIO cannot revive it.
+    cleared(send(12_400_000_000,14,odom=False,epoch=3))
+    cleared(send(12_500_000_000,15,absence=True,odom=False,epoch=3))
+    before=len(results);publish_odom(12_400_000_000);spin(.04)
+    assert all(m.status!=M.STATUS_CANDIDATE_BUILT for m in results[before:])
+    # A scope transition discards all pending confirmation evidence.
+    cleared(send(12_600_000_000,16,odom=False,epoch=3))
+    clock(13_000_000_000);ep.publish(UInt32(data=4));spin(.06)
+    before=len(results);publish_odom(12_600_000_000);spin(.04)
+    assert all(m.status!=M.STATUS_CANDIDATE_BUILT for m in results[before:])
+    for i in (17,18):cleared(send(13_100_000_000+(i-17)*100_000_000,i,epoch=4))
+    assert send(13_300_000_000,19,epoch=4).status==M.STATUS_CANDIDATE_BUILT
+    # Duplicate pending input must not accumulate confirmation support.
+    clock(14_000_000_000);ep.publish(UInt32(data=5));spin(.06)
+    cleared(send(14_100_000_000,20,odom=False,epoch=5))
+    duplicate=send(14_100_000_000,20,odom=False,epoch=5)
+    assert duplicate.status==M.STATUS_REJECTED
+    before=len(results);publish_odom(14_100_000_000)
+    assert all(m.status!=M.STATUS_CANDIDATE_BUILT for m in results[before:])
+    # Expiry applies to a backlog too; late VIO cannot revive cleared history.
+    for i in (21,22):cleared(send(14_200_000_000+(i-21)*100_000_000,i,odom=False,epoch=5))
+    wait(lambda:results[-1].status==M.STATUS_STALE);cleared(results[-1])
+    before=len(results)
+    for ns in (14_200_000_000,14_300_000_000):publish_odom(ns)
+    spin(.04)
+    assert all(m.status!=M.STATUS_CANDIDATE_BUILT for m in results[before:])
+    # A fast, acknowledged burst exceeds the bounded wait queue. Keep ROS time
+    # fixed and finish inside its steady deadline so this tests capacity, not age.
+    clock(15_000_000_000);ep.publish(UInt32(data=6));spin(.06);clock(15_200_000_000)
+    burst_start=time.monotonic()
+    for offset in range(33):
+        a=A();set_message_fields(a,copy.deepcopy(original))
+        a.header.stamp.sec,a.header.stamp.nanosec=divmod(15_100_000_000+offset*1_000_000,10**9)
+        a.source_frame_index=23+offset;a.target_epoch=6
+        before=len(results);ap.publish(a)
+        while len(results)==before or results[-1].source_frame_index!=a.source_frame_index:
+            assert time.monotonic()-burst_start<.45, 'capacity fixture exceeded steady deadline'
+            rclpy.spin_once(node,timeout_sec=.001)
+        expected=M.STATUS_AWAITING_ODOMETRY if offset<32 else M.STATUS_REJECTED
+        assert results[-1].status==expected, 'bounded queue did not reject overflow'
+        cleared(results[-1])
+    before=len(results)
+    for offset in range(33):publish_odom(15_100_000_000+offset*1_000_000)
+    assert all(m.status!=M.STATUS_CANDIDATE_BUILT for m in results[before:])
     assert not node.count_publishers('/fmu/in/trajectory_setpoint')
     process.terminate();process.wait(timeout=5);spin(.08)
     config['partial_passage_minco_enabled']=False
@@ -107,6 +168,10 @@ try:
         three_observation_confirmation=True,no_region_clears_candidate=True,short_gap_recovers=True,
         missing_odometry_clears_and_expires=True,late_subscriber_cleared=True,
         epoch_reset_and_duplicate_reject=True,disabled_has_no_partial_interfaces=True,
+        delayed_vio_retains_three_observations=True,only_latest_geometry_published=True,
+        newest_absence_blocks_delayed_candidate=True,pending_scope_reset=True,
+        pending_duplicates_rejected=True,pending_backlog_expires=True,
+        queue_overflow_clears_without_resurrection=True,
         no_flight_output=True,path_clearance_checked=False)
     (out/'summary.json').write_text(json.dumps(report,indent=2));print(json.dumps(report,indent=2))
 finally:
