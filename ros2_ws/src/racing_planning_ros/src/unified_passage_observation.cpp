@@ -34,6 +34,16 @@ void choose_target(WorldPassageRegion & r) {
   r.target/=static_cast<double>(r.polygon.size()); // Convex combination, inside.
 }
 }
+std::optional<VerifiedRigidTransformAtBatch> full_passage_event_transform(
+    const racing_interfaces::msg::GateDetectionArray & full,
+    const SealedOpenVinsEventState & state) {
+  if(!state.valid() || ros_event_time_token(full.header.stamp)!=state.exact_camera_event_time_token() ||
+      full.header.frame_id!=state.global_from_camera().target_from_source.child_frame_id)return std::nullopt;
+  auto transform=state.global_from_camera();
+  // Same image/extrinsic/VIO event, separately admitted producer sequence.
+  transform.source_frame_index=full.source_frame_index;
+  return transform;
+}
 PassageObservationResult merge_passage_observations(const A & a,
     const GateObservationBatchConversionResult & full,const SealedOpenVinsEventState & state) {
   if(!state.valid() || !valid_partial_passage_profile(a) || !a.assessment_only ||
@@ -56,7 +66,6 @@ PassageObservationResult merge_passage_observations(const A & a,
   PassageObservationResult result;result.status=PassageObservationStatus::Accepted;
   if(full.accepted()) {
     if(full.exact_event_time_token()!=state.exact_camera_event_time_token() ||
-        full.source_frame_index()!=state.source_frame_index() ||
         full.converted_world_frame_id()!=state.world_header().frame_id ||
         full.apertures().size()!=full.batch()->observations.size())return {};
     for(size_t i=0;i<full.apertures().size();++i) {

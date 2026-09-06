@@ -78,4 +78,38 @@ TEST(UnifiedPassageObservation, WeakOrUnavailableFullProductDoesNotEraseValidPar
   ASSERT_EQ(r.status,PassageObservationStatus::Accepted);
   ASSERT_EQ(r.observations.size(),1U);EXPECT_EQ(r.observations[0].source_mask,2);
 }
+TEST(UnifiedPassageObservation, SameCameraEventAllowsIndependentProducerCounters) {
+  auto a=assessment();a.source_frame_index=98;
+  auto partial_state=state_for(a);
+  auto full_identity=a;full_identity.source_frame_index=100;
+  auto full_state=state_for(full_identity);
+  auto c=converted(batch(full_identity),full_state);
+  ASSERT_TRUE(c.accepted());
+  auto result=merge_passage_observations(a,c,partial_state);
+  ASSERT_EQ(result.status,PassageObservationStatus::Accepted);
+  ASSERT_EQ(result.observations.size(),1U);
+  EXPECT_EQ(result.observations[0].source_mask,3);
+  EXPECT_EQ(a.source_frame_index,98U);
+  EXPECT_EQ(c.source_frame_index(),100U);
+}
+TEST(UnifiedPassageObservation, DifferentCameraEventsCannotBeJoinedEvenWithSameCounter) {
+  auto a=assessment();auto s=state_for(a);
+  auto other=a;other.header.stamp.nanosec=1;
+  auto other_state=state_for(other);
+  auto c=converted(batch(other),other_state);
+  ASSERT_TRUE(c.accepted());
+  EXPECT_EQ(merge_passage_observations(a,c,s).status,PassageObservationStatus::InvalidInput);
+}
+TEST(UnifiedPassageObservation, BindsTransformByExactEventWithoutChangingEitherProducerCounter) {
+  auto a=assessment();a.source_frame_index=98;auto s=state_for(a);
+  auto b=batch(a);b.source_frame_index=100;
+  auto transform=full_passage_event_transform(b,s);
+  ASSERT_TRUE(transform);EXPECT_EQ(transform->source_frame_index,100U);
+  EXPECT_EQ(s.source_frame_index(),98U);EXPECT_EQ(b.source_frame_index,100U);
+  EXPECT_EQ(transform->target_from_source,s.global_from_camera().target_from_source);
+  b.header.stamp.nanosec+=1;EXPECT_FALSE(full_passage_event_transform(b,s));
+  b.header=a.header;b.header.frame_id="other_camera";EXPECT_FALSE(full_passage_event_transform(b,s));
+  b.header=a.header;auto moved=std::move(s);EXPECT_FALSE(full_passage_event_transform(b,s));
+  EXPECT_TRUE(full_passage_event_transform(b,moved));
+}
 } // namespace

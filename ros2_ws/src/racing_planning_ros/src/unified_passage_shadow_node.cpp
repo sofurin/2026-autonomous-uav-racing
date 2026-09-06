@@ -32,6 +32,8 @@ public:
         const auto status=parser_->ingest_openvins_odometry(*o);
         if(status==OpenVinsOdometryIngestStatus::Accepted)consume();
         else if(status!=OpenVinsOdometryIngestStatus::TimestampReplay) {
+          RCLCPP_ERROR(get_logger(),"OpenVINS input rejected: status=%u stamp=%d.%09u; restart the shadow after resolving the input fault",
+            static_cast<unsigned>(status),o->header.stamp.sec,o->header.stamp.nanosec);
           fault_=true;clear(M::STATUS_INVALID_INPUT);
         }
       });
@@ -70,7 +72,9 @@ public:
   }
 private:
   struct Entry {A::ConstSharedPtr partial;B::ConstSharedPtr full;double received=0.;uint64_t token=0;};
-  std::map<uint32_t,Entry> pending_;
+  // Image identity is its exact camera timestamp. Callback counters belong
+  // to separate producers and can diverge after a dropped callback.
+  std::map<uint64_t,Entry> pending_;
   UnifiedPassageStore store_;
   std::unique_ptr<OpenVinsEventStateParser> parser_;
   GateObservationAdapterConfig adapter_;
@@ -115,11 +119,12 @@ private:
     if(source<source_floor_ || current<source || current-source>500000000LL) {
       clear(M::STATUS_STALE);return false;
     }
-    last_token=token;last_index=index;latest_index_=std::max(latest_index_,index);
-    auto it=pending_.find(index);
+    last_token=token;last_index=index;
+    if(partial)latest_index_=index;
+    auto it=pending_.find(token);
     if(it==pending_.end()) {
       if(pending_.size()>=32) {clear(M::STATUS_INVALID_INPUT);return false;}
-      it=pending_.emplace(index,Entry{nullptr,nullptr,steady(),token}).first;
+      it=pending_.emplace(token,Entry{nullptr,nullptr,steady(),token}).first;
     }
     if(it->second.token!=token) {clear(M::STATUS_INVALID_INPUT);return false;}
     publish_empty(M::STATUS_AWAITING_INPUTS);return true;
@@ -130,26 +135,27 @@ private:
     }
     if(!epoch_ || a->target_epoch!=*epoch_) {clear(M::STATUS_INVALID_INPUT);return;}
     if(!admit(a->header,a->source_frame_index,true))return;
-    const auto index=a->source_frame_index;
-    pending_.at(index).partial=std::move(a);consume();
+    const auto token=ros_event_time_token(a->header.stamp);
+    pending_.at(token).partial=std::move(a);consume();
   }
   void receive_full(B::ConstSharedPtr b) {
     if(!admit(b->header,b->source_frame_index,false))return;
-    const auto index=b->source_frame_index;
-    pending_.at(index).full=std::move(b);consume();
+    const auto token=ros_event_time_token(b->header.stamp);
+    pending_.at(token).full=std::move(b);consume();
   }
   void consume() {
     if(fault_ || !parser_)return;
     while(!pending_.empty()) {
-      auto it=pending_.begin();auto & entry=it->second;const uint32_t index=it->first;
+      auto it=pending_.begin();auto & entry=it->second;const uint64_t token=it->first;
       // Stream watermarks prove a missing counterpart cannot arrive later in
       // that ordered stream. Skip it as unavailable, never as negative evidence.
-      if((!entry.partial && partial_index_>index) || (!entry.full && full_index_>index)) {
+      if((!entry.partial && partial_token_>token) || (!entry.full && full_token_>token)) {
         pending_.erase(it);continue;
       }
       if(steady()-entry.received>.5) {clear(M::STATUS_STALE);return;}
       if(!entry.partial || !entry.full) {publish_empty(M::STATUS_AWAITING_INPUTS);return;}
       const auto & a=*entry.partial;const auto & b=*entry.full;
+      const uint32_t index=a.source_frame_index;
       const double source=rclcpp::Time(a.header.stamp).seconds();
       if(!epoch_ || a.target_epoch!=*epoch_ || a.header!=b.header || now().seconds()<source ||
           now().seconds()-source>.5 || rclcpp::Time(a.header.stamp).nanoseconds()<source_floor_) {
@@ -163,7 +169,9 @@ private:
         }
         clear(M::STATUS_INVALID_INPUT);return;
       }
-      auto full=try_make_gate_observation_batch(b,state.event_state->global_from_camera(),provenance_,adapter_);
+      auto transform=full_passage_event_transform(b,*state.event_state);
+      if(!transform) {clear(M::STATUS_INVALID_INPUT);return;}
+      auto full=try_make_gate_observation_batch(b,*transform,provenance_,adapter_);
       auto observations=merge_passage_observations(a,full,*state.event_state);
       if(observations.status!=PassageObservationStatus::Accepted) {
         clear(observations.status==PassageObservationStatus::Ambiguous?M::STATUS_AMBIGUOUS:M::STATUS_INVALID_INPUT);return;
@@ -171,10 +179,10 @@ private:
       const auto & head=state.event_state->shadow_head().translation.position;
       last_records_=store_.observe(state.event_state->world_header(),index,*epoch_,observations.observations,
         Eigen::Vector3d(head.data()),now().seconds(),entry.received,expected_shape_);
-      const bool latest=pending_.size()==1 && index==latest_index_;
-      RCLCPP_INFO(get_logger(),"stage=unified_image epoch=%u source_frame=%u sec=%d nsec=%u full_reason=%u "
+      const bool latest=pending_.size()==1 && token==std::max(partial_token_,full_token_);
+      RCLCPP_INFO(get_logger(),"stage=unified_image epoch=%u source_frame=%u full_source_frame=%u sec=%d nsec=%u full_reason=%u "
         "observations=%zu target_id=%llu store_status=%u prefix=%zu latest=%u",
-        *epoch_,index,a.header.stamp.sec,a.header.stamp.nanosec,static_cast<unsigned>(full.rejection_reason()),
+        *epoch_,index,b.source_frame_index,a.header.stamp.sec,a.header.stamp.nanosec,static_cast<unsigned>(full.rejection_reason()),
         observations.observations.size(),static_cast<unsigned long long>(last_records_.target_id),
         static_cast<unsigned>(last_records_.status),last_records_.prefix.size(),latest?1U:0U);
       if(latest) {
