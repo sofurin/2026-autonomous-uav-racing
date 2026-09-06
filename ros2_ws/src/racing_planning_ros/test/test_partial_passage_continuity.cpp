@@ -120,6 +120,18 @@ Result feed(Continuity & continuity, double time, uint32_t index,
   return continuity.update(a, state, time, time + 100.0);
 }
 
+TEST(PartialPassageGeometry, ConvertsOneImageWithoutCreatingASeparateConfirmationHistory)
+{
+  auto a=assessment(10.,1);const auto state=state_for(a);
+  auto geometry=racing_planning_ros::convert_partial_passage_geometry(a,state);
+  ASSERT_TRUE(geometry);EXPECT_EQ(geometry->polygon.size(),4U);
+  EXPECT_NEAR((geometry->center-kCenter).norm(),0.,1e-12);
+  a.source_frame_index=2;
+  EXPECT_FALSE(racing_planning_ros::convert_partial_passage_geometry(a,state));
+  a.source_frame_index=1;a.feasible_polygon[0].z+=.01;
+  EXPECT_FALSE(racing_planning_ros::convert_partial_passage_geometry(a,state));
+}
+
 void expect_no_geometry(const Result & result)
 {
   EXPECT_FALSE(result.geometry.has_value());

@@ -230,6 +230,8 @@ add_library(partial_passage_minco_bridge src/partial_passage_minco_bridge.cpp)
 add_library(partial_full_association_probe src/partial_full_association_probe.cpp)
 add_library(conditional_region_overlap src/conditional_region_overlap.cpp)
 add_library(world_passage_region src/world_passage_region.cpp)
+add_library(unified_passage_store src/unified_passage_store.cpp)
+target_link_libraries(unified_passage_store world_passage_region)
 target_include_directories(world_passage_region PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include>)
@@ -260,6 +262,7 @@ install(
     partial_full_association_probe
     conditional_region_overlap
     world_passage_region
+    unified_passage_store
     partial_passage_continuity
     gate_observation_adapter
     gate_track_event_snapshot
@@ -307,6 +310,8 @@ if(BUILD_TESTING)
   ament_add_gtest(test_partial_full_association_probe test/test_partial_full_association_probe.cpp)
   ament_add_gtest(test_conditional_region_overlap test/test_conditional_region_overlap.cpp)
   ament_add_gtest(test_world_passage_region test/test_world_passage_region.cpp)
+  ament_add_gtest(test_unified_passage_store test/test_unified_passage_store.cpp)
+  target_link_libraries(test_unified_passage_store unified_passage_store)
   target_link_libraries(test_world_passage_region world_passage_region)
   target_link_libraries(test_conditional_region_overlap conditional_region_overlap)
   target_link_libraries(test_partial_full_association_probe partial_full_association_probe)

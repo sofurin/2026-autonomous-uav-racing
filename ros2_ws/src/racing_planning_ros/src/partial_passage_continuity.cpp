@@ -97,6 +97,33 @@ bool valid_geometry(const Assessment & a) {
 }
 }
 
+bool valid_partial_passage_profile(const Assessment & a) {return valid_profile(a);}
+bool valid_partial_passage_absence(const Assessment & a) {
+  return valid_profile(a) && a.status==Assessment::STATUS_NO_REGION && a.assessment_only &&
+    a.region_candidate_count==0 && cleared_geometry(a);
+}
+std::optional<WorldPassageRegion> convert_partial_passage_geometry(
+    const Assessment & a,const SealedOpenVinsEventState & state) {
+  if(!valid_profile(a) || !state.valid() || !a.assessment_only ||
+      a.status!=Assessment::STATUS_CONDITIONAL_REGION || a.region_candidate_count!=1 ||
+      ros_event_time_token(a.header.stamp)!=state.exact_camera_event_time_token() ||
+      a.source_frame_index!=state.source_frame_index() ||
+      a.header.frame_id!=state.global_from_camera().target_from_source.child_frame_id ||
+      !valid_geometry(a))return std::nullopt;
+  const auto & transform=state.global_from_camera().target_from_source.transform;
+  const auto rotation=quaternion(transform.rotation);
+  const Eigen::Vector3d translation(transform.translation.x,transform.translation.y,transform.translation.z);
+  WorldPassageRegion world;world.header=state.world_header();
+  world.center=rotation*point(a.plane_pose.position)+translation;
+  world.target=rotation*point(a.target_point)+translation;
+  world.orientation=(rotation*quaternion(a.plane_pose.orientation)).normalized();
+  for(const auto & p:a.feasible_polygon)world.polygon.push_back(rotation*point(p)+translation);
+  if(!world.center.allFinite() || !world.target.allFinite() || !world.orientation.coeffs().allFinite() ||
+      std::any_of(world.polygon.begin(),world.polygon.end(),[](const auto & p){return !p.allFinite();}))
+    return std::nullopt;
+  return world;
+}
+
 struct PartialPassageContinuity::Impl {
   explicit Impl(PartialPassageContinuityConfig c) : config(c) {}
   PartialPassageContinuityConfig config;
@@ -184,19 +211,9 @@ PartialPassageContinuityResult PartialPassageContinuity::update(
   if (a.status != Assessment::STATUS_CONDITIONAL_REGION || !a.assessment_only ||
       a.region_candidate_count != 1 || !valid_geometry(a)) return s.reject();
   if (s.identity_changed) return s.reject(Status::IdentityChanged);
-  const auto & transform = state.global_from_camera().target_from_source.transform;
-  const auto rotation = quaternion(transform.rotation);
-  const Eigen::Vector3d translation(transform.translation.x, transform.translation.y, transform.translation.z);
-  WorldPartialPassage world;
-  world.header = state.world_header();
-  world.center = rotation*point(a.plane_pose.position)+translation;
-  world.target = rotation*point(a.target_point)+translation;
-  world.orientation = (rotation*quaternion(a.plane_pose.orientation)).normalized();
-  for (const auto & p : a.feasible_polygon) world.polygon.push_back(rotation*point(p)+translation);
-  if (!world.center.allFinite() || !world.target.allFinite() ||
-      !world.orientation.coeffs().allFinite() ||
-      std::any_of(world.polygon.begin(), world.polygon.end(), [](const auto & p) { return !p.allFinite(); }))
-    return s.reject();
+  auto geometry=convert_partial_passage_geometry(a,state);
+  if(!geometry)return s.reject();
+  WorldPartialPassage world=std::move(*geometry);
   if (s.anchor) {
     if (assumptions(a) != assumptions(*s.anchor_assumptions) ||
         (world.center-s.anchor->center).norm() > s.config.maximum_anchor_shift_m ||

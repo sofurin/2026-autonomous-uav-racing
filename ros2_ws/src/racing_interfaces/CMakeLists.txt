@@ -14,6 +14,8 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/PartialPassageAssessment.msg"
   "msg/PartialPassageShadow.msg"
   "msg/PartialPassageMincoShadow.msg"
+  "msg/UnifiedPassageTrack.msg"
+  "msg/UnifiedPassageShadow.msg"
   "msg/PlannerShadowSelection.msg"
   "msg/PlannerPreviewScope.msg"
   "msg/RollingMincoShadowResult.msg"

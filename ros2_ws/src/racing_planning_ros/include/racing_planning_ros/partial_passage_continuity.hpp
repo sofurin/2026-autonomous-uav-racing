@@ -26,6 +26,13 @@ struct PartialPassageContinuityConfig {
 // Compatibility name while existing consumers migrate to the common model.
 using WorldPartialPassage=WorldPassageRegion;
 
+// Pure source/geometry conversion, with no target identity or confirmation state.
+bool valid_partial_passage_profile(const racing_interfaces::msg::PartialPassageAssessment & assessment);
+bool valid_partial_passage_absence(const racing_interfaces::msg::PartialPassageAssessment & assessment);
+std::optional<WorldPassageRegion> convert_partial_passage_geometry(
+    const racing_interfaces::msg::PartialPassageAssessment & assessment,
+    const SealedOpenVinsEventState & state);
+
 struct PartialPassageContinuityResult {
   PartialPassageContinuityStatus status = PartialPassageContinuityStatus::Rejected;
   // Valid support samples; confirmed support may span a bounded NO_REGION gap.

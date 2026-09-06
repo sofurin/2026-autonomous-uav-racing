@@ -1,0 +1,164 @@
+#include "racing_planning_ros/unified_passage_store.hpp"
+#include "racing_planning_ros/ros_event_time_token.hpp"
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <optional>
+
+namespace racing_planning_ros {
+namespace {
+double seconds(const std_msgs::msg::Header & h) {return h.stamp.sec+h.stamp.nanosec*1e-9;}
+Eigen::Vector3d normal(const PassageEvidence & e) {return e.region.orientation*Eigen::Vector3d::UnitZ();}
+bool nearby(const PassageEvidence & a,const PassageEvidence & b) {
+  return (a.region.center-b.region.center).norm()<=.3;
+}
+bool compatible(const PassageEvidence & a,const PassageEvidence & b) {
+  if(!nearby(a,b) || a.shape!=b.shape || a.model_key!=b.model_key ||
+      normal(a).dot(normal(b))<std::cos(.2)) return false;
+  if(a.shape==2)return true;
+  const Eigen::Quaterniond reverse(0.,0.,0.,1.);
+  return std::min(a.region.orientation.angularDistance(b.region.orientation),
+    a.region.orientation.angularDistance(b.region.orientation*reverse))<=.2;
+}
+bool valid(const PassageEvidence & e,const std_msgs::msg::Header & h) {
+  if(e.region.header!=h || (e.shape!=1 && e.shape!=2) || e.source_mask<1 || e.source_mask>3 ||
+      e.model_key.empty() || e.model_key.size()>2048 || !std::isfinite(e.quality) ||
+      e.quality<0. || e.quality>1. || !std::isfinite(e.center_error_m) ||
+      !std::isfinite(e.normal_error_rad) || !std::isfinite(e.in_plane_error_rad) ||
+      (e.error_region_nonempty && !e.error_region_checked))return false;
+  return common_nominal_passage_region(e.region,e.region).status==ConditionalRegionStatus::Nonempty;
+}
+}
+struct UnifiedPassageStore::Impl {
+  struct Track {
+    uint64_t id;
+    PassageEvidence anchor,latest;
+    unsigned count=0;
+    double first=0.,last=0.,steady=0.;
+    bool current=false,confirmed=false,seen=false;
+  };
+  std::vector<Track> tracks;
+  std::optional<uint32_t> epoch;
+  uint64_t token=0,next_id=1,target=0;
+  uint32_t index=0;
+  double last_source=0.,last_steady=0.;
+  std::string frame;
+  PassageStoreResult result;
+  PassageStoreResult withdraw(PassageStoreStatus status,bool clear_support=false) {
+    for(auto & t:tracks) {t.current=false;t.seen=false;if(clear_support){t.count=0;t.confirmed=false;}}
+    result={status,target,tracks.size(),{}};return result;
+  }
+};
+UnifiedPassageStore::UnifiedPassageStore():impl_(std::make_unique<Impl>()) {}
+UnifiedPassageStore::~UnifiedPassageStore()=default;
+void UnifiedPassageStore::reset(uint32_t epoch) {
+  auto & s=*impl_;s.epoch=epoch;s.tracks.clear();s.target=0;s.frame.clear();
+  s.result={}; // Exact source ordering and ID allocation survive mission resets.
+}
+void UnifiedPassageStore::invalidate() {impl_->withdraw(PassageStoreStatus::InvalidInput,true);}
+PassageStoreResult UnifiedPassageStore::observe(const std_msgs::msg::Header & header,
+    uint32_t index,uint32_t epoch,const std::vector<PassageEvidence> & observations,
+    const Eigen::Vector3d & head,double now,double steady,uint8_t expected_shape) {
+  auto & s=*impl_;
+  const auto token=ros_event_time_token(header.stamp);const double source=seconds(header);
+  if(!s.epoch || epoch!=*s.epoch || !token || token<=s.token || index<=s.index ||
+      header.frame_id.empty() || (!s.frame.empty() && s.frame!=header.frame_id) ||
+      !head.allFinite() || !std::isfinite(now) || !std::isfinite(steady) || steady<0. ||
+      (s.token && steady<s.last_steady) || now<source || now-source>.5 ||
+      observations.size()>8 || expected_shape>2)
+    return s.withdraw(PassageStoreStatus::InvalidInput,true);
+  s.token=token;s.index=index;s.last_source=source;s.last_steady=steady;s.frame=header.frame_id;
+  for(auto & t:s.tracks){t.current=false;t.seen=false;}
+  for(const auto & e:observations)if(!valid(e,header))
+    return s.withdraw(PassageStoreStatus::InvalidInput,true);
+  // Resolve every assignment before mutating records. Near duplicates/conflicts
+  // cannot be turned into a nearest-match or a second same-image confirmation.
+  std::vector<int> assignments(observations.size(),-1);
+  std::vector<bool> used(s.tracks.size(),false);
+  for(size_t i=0;i<observations.size();++i) {
+    const auto & e=observations[i];
+    for(size_t j=0;j<i;++j)if(nearby(e,observations[j]))
+      return s.withdraw(PassageStoreStatus::Ambiguous);
+    for(size_t j=0;j<s.tracks.size();++j)if(nearby(e,s.tracks[j].anchor)) {
+      if(!compatible(e,s.tracks[j].anchor) || assignments[i]>=0 || used[j])
+        return s.withdraw(PassageStoreStatus::Ambiguous);
+      assignments[i]=static_cast<int>(j);used[j]=true;
+    }
+  }
+  size_t new_count=std::count(assignments.begin(),assignments.end(),-1);
+  // At this small hard cap, reject overflow instead of silently evicting IDs.
+  if(s.tracks.size()+new_count>8 || s.next_id>std::numeric_limits<uint64_t>::max()-new_count)
+    return s.withdraw(PassageStoreStatus::InvalidInput,true);
+  for(size_t i=0;i<observations.size();++i) {
+    const auto & e=observations[i];
+    if(assignments[i]<0) {
+      assignments[i]=static_cast<int>(s.tracks.size());
+      s.tracks.push_back({s.next_id++,e,e});
+    }
+    auto & t=s.tracks[assignments[i]];
+    t.latest=e;t.seen=true;
+    if(e.quality<.5)continue;
+    if(source-t.last>.3+1e-9 || steady-t.steady>.5 || now-t.last>.5) {
+      t.count=0;t.confirmed=false;
+    }
+    if(t.count==0)t.first=source;
+    t.latest=e;t.last=source;t.steady=steady;t.current=true;
+    t.count=std::min(64U,t.count+1);
+    t.confirmed=t.count>=3 && source-t.first>=.15;
+  }
+  std::vector<size_t> current;
+  for(size_t i=0;i<s.tracks.size();++i)if(s.tracks[i].current && s.tracks[i].confirmed)
+    current.push_back(i);
+  if(!s.target) {
+    std::vector<std::pair<double,size_t>> eligible;
+    for(size_t i=0;i<s.tracks.size();++i)if(s.tracks[i].seen) {
+      const auto & e=s.tracks[i].latest;
+      if((!expected_shape || expected_shape==e.shape) && normal(e).dot(head-e.region.center)>1e-6)
+        eligible.push_back({(e.region.center-head).norm(),i});
+    }
+    std::sort(eligible.begin(),eligible.end());
+    if(eligible.empty())return s.withdraw(PassageStoreStatus::Waiting);
+    if(eligible.size()>1 && eligible[1].first-eligible[0].first<.3)
+      return s.withdraw(PassageStoreStatus::Ambiguous);
+    if(!s.tracks[eligible.front().second].confirmed || !s.tracks[eligible.front().second].current)
+      return s.withdraw(PassageStoreStatus::Waiting);
+    s.target=s.tracks[eligible.front().second].id;
+  }
+  auto active=std::find_if(current.begin(),current.end(),[&](size_t i){return s.tracks[i].id==s.target;});
+  if(active==current.end())return s.withdraw(PassageStoreStatus::Missing);
+  const auto & first=s.tracks[*active].latest;
+  if((expected_shape && expected_shape!=first.shape) || normal(first).dot(head-first.region.center)<=1e-6)
+    return s.withdraw(PassageStoreStatus::Missing);
+  std::vector<size_t> prefix{*active};
+  const Eigen::Vector3d forward=-normal(first);
+  const Eigen::Vector3d origin=first.region.center;
+  std::vector<std::pair<double,size_t>> following;
+  for(size_t i=0;i<s.tracks.size();++i)if(i!=*active && s.tracks[i].seen) {
+    const auto & e=s.tracks[i].latest;const Eigen::Vector3d delta=e.region.center-origin;
+    const double along=delta.dot(forward);
+    if(along>=.75 && along<=8. && (delta-along*forward).norm()<=.3 &&
+        normal(first).dot(normal(e))>=std::cos(.2))following.push_back({along,i});
+  }
+  std::sort(following.begin(),following.end());
+  double previous=0.;
+  for(size_t i=0;i<following.size() && prefix.size()<3;++i) {
+    const double along=following[i].first;
+    if(!s.tracks[following[i].second].confirmed || !s.tracks[following[i].second].current ||
+        along-previous<.75 || along-previous>4. ||
+        (i+1<following.size() && following[i+1].first-along<.75))break;
+    prefix.push_back(following[i].second);previous=along;
+  }
+  s.result={PassageStoreStatus::Ready,s.target,s.tracks.size(),{}};
+  for(size_t i:prefix) {
+    const auto & t=s.tracks[i];s.result.prefix.push_back({t.id,t.count,t.latest});
+  }
+  return s.result;
+}
+PassageStoreResult UnifiedPassageStore::poll(double now,double steady) {
+  auto & s=*impl_;
+  if(!s.token || !std::isfinite(now) || !std::isfinite(steady) || now<s.last_source ||
+      steady<s.last_steady || now-s.last_source>.5 || steady-s.last_steady>.5)
+    return s.withdraw(PassageStoreStatus::Stale,true);
+  return s.result;
+}
+} // namespace racing_planning_ros
