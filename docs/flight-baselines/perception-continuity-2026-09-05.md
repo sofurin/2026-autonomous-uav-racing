@@ -934,3 +934,38 @@ MINCO、不发布被后续图像取代的轨迹；只有最新收到的图像能
 `analyze_partial_full_handoff.py`、`plot_partial_full_handoff.py`，并复用
 `analyze_gate_association.py`。静态图已渲染并目视核对，图中短线为各次源观测，
 不是连续安全轨迹。本轮未部署或试飞，尺寸扰动仍暂停。
+
+## 2026-09-06 两条通路的范围与合并前误差核对
+
+此处“两路”指 shadow 内两种观测/规划通路，不是旧控制器与 shadow：
+
+| 通路 | 当前主要接口 | 建立目标的依据 | 目前输出 |
+| --- | --- | --- | --- |
+| 原门检测/跟踪通路 | square_gate_detector → GateDetectionArray → GateTrackManager/selector | 完整门观测稳定后建立完整目标；已有完整目标也可按规则接收部分观测 | 完整门前缀的数值 MINCO 候选 |
+| 独立条件区域通路 | partial_passage_assessment → PartialPassageContinuity → PartialPassageMincoBridge | 首次缺梁也可基于可见结构和全部尺寸假设求交集，随后确认一致性 | 单个条件通行区域的数值 MINCO 候选 |
+
+两者使用同一相机深度输入，并复用部分底层几何算法，但运行订阅、表示和确认
+历史不同。旧控制器仍接收公共 detector 的目标/引导输出，不使用这两个 shadow
+MINCO 输出。GateDetection 含测量外尺寸和名义开口尺寸，但当前 GateTrack 主要
+保留中心、法向、分类、确认信息及误差，没有保留完整开口/通行区域。因此“两路
+合并”不能仅把确认次数相加，也不能由中心位置相近直接获得可穿越区域。
+
+本轮继续审计 293 个部分数值候选：从原 assessment 的凸多边形计算目标到边界
+距离，并以线性规划独立求最大内切圆半径。名义区域内切半径均约 0.01 m，即最窄
+方向约 0.02 m；当前最近可行目标落在该区域边界（约 1e-16 m 数值误差）。这指
+已经扣除机体/假定姿态误差/跟踪误差/安全余量后的区域，不能解释为机体与真实
+障碍物仅剩零间距。窄区域来自当前未实测的尺寸假设交集，本轮未调整假设。
+
+若对整个区域再使用完整路形式的各向同性变换误差预算
+`0.02 m + max_vertex_camera_range * 0.035 rad`，额外预算约 0.0533–0.0727 m。
+293 项的均匀内缩区域均为空；多边形半平面两两求交与独立最大内切圆 LP 结果
+一致。这里只对名义区域顶点及其凸包做充分条件诊断，不覆盖整架机体、障碍物厚度
+或整条曲线。该保守内缩方法失败不证明物理上不可能穿过，也没有利用相机/机体/
+门相对误差的相关性；不能把它当成“必须看到完整门”的结论。
+
+这解释了为什么需要在混合规划前显式统一误差表达：保留现有数值候选作为诊断
+可以，但不能把较弱条件下成立的部分区域转成完整目标的安全凭证。本轮不改变
+`candidate_only=true`、`path_clearance_checked=false`，不放宽阈值、不部署或试飞。
+证据为 `partial_queue_0p4x/partial_region_margin_audit.json`、
+`partial_region_margin_frames.json`，脚本为主仓库
+`.codex_tmp/audit_partial_region_margin.py`。
