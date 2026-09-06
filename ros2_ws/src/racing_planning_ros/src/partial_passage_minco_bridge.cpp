@@ -1,10 +1,13 @@
 #include "racing_planning_ros/partial_passage_minco_bridge.hpp"
 #include "racing_planning_ros/ros_event_time_token.hpp"
 #include "racing_planning_ros/partial_full_association_probe.hpp"
+#include "racing_planning_ros/conditional_region_overlap.hpp"
 #include <std_msgs/msg/u_int32.hpp>
 #include <std_msgs/msg/string.hpp>
 #include <chrono>
+#include <cmath>
 #include <deque>
+#include <limits>
 
 namespace racing_planning_ros {
 struct PartialPassageMincoBridge::Impl {
@@ -24,8 +27,10 @@ struct PartialPassageMincoBridge::Impl {
     uint32_t epoch, index;
     double received, maximum_age;
     std::string calibration;
+    ConditionalRegionStatus budget_status;
   };
   std::optional<ProbeAnchor> probe_anchor;
+  bool current_partial_region=false;
   double source_floor=0.;
   uint64_t last_received_token=0;
   uint32_t last_received_index=0;
@@ -80,9 +85,11 @@ struct PartialPassageMincoBridge::Impl {
     last_status=status; output->publish(m);
   }
   void clear(uint8_t status) {
-    pending.clear();probe_anchor.reset();continuity.invalidate();publish_empty(status);
+    pending.clear();probe_anchor.reset();current_partial_region=false;
+    continuity.invalidate();publish_empty(status);
   }
   void receive(A::ConstSharedPtr a) {
+    current_partial_region=false;
     index=a->source_frame_index;
     const auto token=ros_event_time_token(a->header.stamp);
     if(!token || token<=last_received_token || index<=last_received_index) {
@@ -129,8 +136,38 @@ struct PartialPassageMincoBridge::Impl {
       }
       auto r=continuity.update(a,*state.event_state,now,entry.received);
       if(r.status==PartialPassageContinuityStatus::Consistent && r.geometry) {
+        // Evaluate the already body/model-eroded region in its own plane.
+        // Only the explicit extra transform envelope is added here. This does
+        // not infer relative-error cancellation or full-route aperture bounds.
+        const auto & pose=a.plane_pose;
+        const Eigen::Vector3d center(pose.position.x,pose.position.y,pose.position.z);
+        const Eigen::Quaterniond rotation(pose.orientation.w,pose.orientation.x,
+            pose.orientation.y,pose.orientation.z);
+        ConditionalPlaneRegion region;
+        double range=0.;
+        for(const auto & v:a.feasible_polygon) {
+          const Eigen::Vector3d camera(v.x,v.y,v.z);
+          const Eigen::Vector3d local=rotation.normalized().conjugate()*(camera-center);
+          region.vertices.push_back({local.x(),local.y()});
+          range=std::max(range,camera.norm());
+        }
+        const auto & transform=state.event_state->global_from_camera();
+        region.additional_error_m=transform.translation_uncertainty_m+
+            std::nextafter(range,std::numeric_limits<double>::infinity())*
+            transform.rotation_uncertainty_rad;
+        region.additional_error_m=std::nextafter(region.additional_error_m,
+            std::numeric_limits<double>::infinity());
+        const auto budget=intersect_conditional_regions({region});
         probe_anchor=ProbeAnchor{*r.geometry,a.target_epoch,a.source_frame_index,
-          entry.received,std::min(.5,a.max_source_age_s),state.event_state->calibration_id()};
+          entry.received,std::min(.5,a.max_source_age_s),state.event_state->calibration_id(),budget.status};
+        current_partial_region=pending.size()==1;
+        RCLCPP_INFO(node.get_logger(),
+            "stage=partial_region_budget status=%u epoch=%u source_frame=%u "
+            "source_sec=%d source_nsec=%u extra_transform_m=%.9f area_m2=%.9f "
+            "current_partial=%u full_region_checked=0 path_clearance_checked=0",
+            static_cast<unsigned>(budget.status),a.target_epoch,a.source_frame_index,
+            a.header.stamp.sec,a.header.stamp.nanosec,region.additional_error_m,budget.area_m2,
+            current_partial_region ? 1U : 0U);
       } else probe_anchor.reset();
       pending.pop_front();
       // Older observations contribute evidence only. Never solve/publish a
@@ -170,6 +207,12 @@ struct PartialPassageMincoBridge::Impl {
         result=probe_partial_full_geometry({a.world.center.x(),a.world.center.y(),a.world.center.z()},
             {n.x(),n.y(),n.z()},conversion.batch()->observations);
         partial_index=a.index;partial_stamp=a.world.header.stamp;
+        RCLCPP_INFO(node.get_logger(),
+            "stage=partial_full_region_precheck epoch=%u partial_frame=%u full_frame=%u "
+            "current_partial=%u partial_budget_status=%u full_region_checked=0 "
+            "identity_confirmed=0 path_clearance_checked=0",
+            *epoch,a.index,state.source_frame_index(),current_partial_region ? 1U : 0U,
+            static_cast<unsigned>(a.budget_status));
       }
     }
     RCLCPP_INFO(node.get_logger(),

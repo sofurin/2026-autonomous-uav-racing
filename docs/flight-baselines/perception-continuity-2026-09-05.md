@@ -1027,3 +1027,55 @@ sec / nanosec、距离和夹角。`uncertainty_checked=0 identity_confirmed=0` �
 `partial_source_comparison.json`。来源/几何验证脚本为主仓库
 `.codex_tmp/verify_association_probe_replay.py`；先失败记录另存
 `/tmp/association-probe-red.log`、`/tmp/association-runtime-red.log`。
+
+## 2026-09-06 继续：条件区域额外误差检查接入
+
+新增 `conditional_region_overlap`，接受同一二维平面中的一或两个已扣除机体/
+模型余量的凸多边形，对每个区域分别加入显式额外误差，再求交集。算法接受两种
+绕序、每区域最多 32 个顶点；拒绝非凸、非有限、负误差、重复相邻点和过量输入，
+线/点交集按空区域处理。计算先平移到局部原点，并向内加入浮点舍入余量。
+
+实际 partial bridge 对连续性确认后的每个源区域执行这一检查，追加该源图封装
+VIO 变换给出的平移界及 `max_camera_vertex_range * rotation_bound`。源区域已经
+扣除的机体/尺寸假设/pose/tracking/safety 余量不重复扣除。日志准确记录源图
+epoch/index/sec/nanosec、追加误差、剩余面积及状态（0 输入无效，1 空，2 非空）。
+完整框关联日志旁附带该历史源区域的检查结果，并区分当前部分观测与保留历史；
+新的部分输入立即撤销“当前”标记，等待 VIO 或 NO_REGION 不把历史恢复为当前。
+
+这一步仅接入部分区域预算诊断。通用计算器支持两区域，但完整检测进入 GateTrack
+后不保留已验证的门洞多边形，也缺少门洞平面内转角的误差界，当前没有构造或接入
+第二个运行时区域。日志保留 `full_region_checked=0`、`identity_confirmed=0` 和
+`path_clearance_checked=0`；两路确认历史、MINCO 请求和现有数值候选资格不变。
+均匀额外内缩失败不等于物理上无法穿过，尚未处理相机/机体/门相对误差的相关性，
+也不覆盖整架机体、厚度或轨迹扫掠。不能把本步当成混合规划已完成或必须看完整框。
+
+5 项新增单元测试覆盖两区域误差和交集、记录窄区域反例、绕序/坐标平移、非法输入、
+旋转菱形的法向内缩。新增头文件前编译失败记录为 `/tmp/region-overlap-red.log`；
+实际节点新增断言也先在旧二进制失败（`/tmp/region-budget-runtime-red.log`），之后
+通过。最终 CTest 13/13 通过；实际节点验证部分队列、关联歧义/过期/换门和默认关闭
+行为，并检查窄区域预算失败及 NO_REGION 后历史不再标为当前。实际节点证据为
+`region_budget_runtime_final/summary.json`；没有连接或修改硬件运行程序。
+
+### 原录像复核
+
+`region_budget_0p4x` 按原到达顺序处理 13633 个传感器事件及 2938 张深度图，耗时
+245.491 s，最大调度延迟 14.934 ms。与 `association_probe_0p4x` 比较，全部公共
+检测逐字段一致、三个旧控制布尔输出一致，2941 条按源配对的 assessment 字段也
+完全一致。完整路线 998 个事件/390 个数值候选（24+87+122+157），状态数量及各
+阶段首尾源时间不变。部分数值候选 295（86+209），上次 301；增加 2 源、减少 8 源，
+减少项均只有 AwaitingOdometry。没有改变部分求解资格，不能把这种异步时序差异
+当成提速或几何改进；约 3.035 s 的首阶段接续空档仍然存在。
+
+323 条已确认部分观测执行了预算检查（含队列中仅贡献历史的观测，故不等于 295
+个数值候选）。追加误差 0.0533023–0.0727090 m，而源多边形最大内切圆半径仅约
+0.01 m，323 项均返回空区域。新增可复现脚本
+`tools/verify_partial_region_budget_replay.py` 精确配对原 assessment 源图，通过
+独立 SciPy 最大内切圆 LP 逐项验证预算和空/非空判断，全部一致。7 次有新鲜历史
+可用的关联预检查中，6 次被明确标为历史、1 次为当前部分观测；这不是 7 次唯一
+身份确认，更不是 7 次通行许可。
+
+源图覆盖、公共输出比较、任务 scope、部分数值路径及非候选清空检查全部通过。
+证据在 `region_budget_0p4x/`：`partial_region_budget_verified.json`、
+`partial_region_budget_frames.json`、`frame_coverage_verified.json`、
+`annular_replay_comparison.json`、`mission_preview_summary.json`、
+`partial_minco_verified.json`、`partial_source_comparison.json`。

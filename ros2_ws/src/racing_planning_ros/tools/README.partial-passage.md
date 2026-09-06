@@ -171,6 +171,43 @@ the C++ tests also cover the next gate, reversed normals, circle conflicts and
 malformed inputs. A missing match can reflect callback availability as well as
 geometry; logs are not a complete offline search over all past observations.
 
+## Conditional-region error precheck
+
+`conditional_region_overlap` intersects one or two convex polygons already in
+the same 2-D plane, after adding each polygon's explicit isotropic error bound.
+It accepts either winding and at most 32 vertices per polygon; invalid,
+nonconvex and degenerate inputs cannot return usable geometry. Caller-owned
+identity, source age, plane alignment and physical/error assumptions remain
+required. It does not infer cancellation of correlated errors.
+
+The partial bridge now applies this helper to each confirmed partial region,
+adding the sealed event's translation bound plus maximum camera-vertex range
+times rotation bound. Existing body/model/pose/tracking/safety erosion is already
+in the source polygon and is not repeated. `stage=partial_region_budget` records
+exact source stamp/index, added budget, remaining area and status (0 invalid,
+1 empty, 2 nonempty). This is a sufficient diagnostic for the supplied polygon,
+not a whole-body/swept-trajectory clearance check or impossibility result.
+
+`stage=partial_full_region_precheck` attaches that cached result to a fresh
+association probe and distinguishes current partial geometry from retained
+history. Every new partial input withdraws current eligibility until its exact
+event is confirmed; NO_REGION or waiting VIO cannot relabel history as current.
+Existing epoch, calibration, source/steady expiry and ambiguity checks remain.
+
+**Integration boundary:** the helper supports two polygons, but the runtime
+currently supplies only the partial polygon. `full_region_checked=0` remains
+explicit: full GateTrack observations do not preserve a validated aperture
+polygon or bound on its in-plane rotation. Completing that representation and
+relative-error accounting is still necessary before planning from a shared
+region. Neither this precheck nor a nominal association transfers confirmation
+or changes MINCO output eligibility. All existing numerical candidates remain
+`candidate_only=true`, `path_clearance_checked=false`.
+
+`verify_partial_region_budget_replay.py REPLAY_DIRECTORY` pairs runtime logs to
+exact assessment sources and independently checks erosion feasibility via
+SciPy's maximum-inscribed-circle LP. The actual-node runtime test also checks
+the narrow recorded region and withdrawal of current eligibility on absence.
+
 ## Mission-scoped complete-gate previews
 
 `mission_epoch_preview_enabled` (default false) fixes a separate integration

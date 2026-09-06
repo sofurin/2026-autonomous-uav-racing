@@ -175,15 +175,19 @@ try:
         b.detections=[copy.deepcopy(d) for _ in range(count)]
         fp.publish(b);spin(.06)
     full_probe(16_400_000_000,59,1)
-    full_probe(16_450_000_000,60,2)
-    full_probe(16_950_000_000,61,1)
+    cleared(send(16_425_000_000,60,absence=True,odom=False,epoch=7))
+    full_probe(16_450_000_000,61,2)
+    full_probe(16_950_000_000,62,1)
     clock(17_000_000_000);ep.publish(UInt32(data=8));spin(.04)
-    full_probe(17_100_000_000,62,1)
+    full_probe(17_100_000_000,63,1)
     logged=(out/'node.log').read_text()
     assert 'stage=partial_full_association status=2 epoch=7 partial_frame=58 full_frame=59' in logged, 'cross-stream unique probe missing'
-    assert 'stage=partial_full_association status=3 epoch=7 partial_frame=58 full_frame=60' in logged, 'two full candidates not ambiguous'
-    assert 'stage=partial_full_association status=0 epoch=7 partial_frame=0 full_frame=61' in logged, 'expired probe anchor was reused'
-    assert 'stage=partial_full_association status=0 epoch=8 partial_frame=0 full_frame=62' in logged, 'probe anchor survived scope reset'
+    assert 'stage=partial_full_association status=3 epoch=7 partial_frame=58 full_frame=61' in logged, 'two full candidates not ambiguous'
+    assert 'stage=partial_full_association status=0 epoch=7 partial_frame=0 full_frame=62' in logged, 'expired probe anchor was reused'
+    assert 'stage=partial_full_association status=0 epoch=8 partial_frame=0 full_frame=63' in logged, 'probe anchor survived scope reset'
+    assert 'stage=partial_region_budget status=1 epoch=7 source_frame=58' in logged, 'narrow region budget check missing'
+    assert 'full_frame=59 current_partial=1 partial_budget_status=1' in logged, 'current-region budget not tied to association'
+    assert 'full_frame=61 current_partial=0 partial_budget_status=1' in logged, 'historical polygon reported as current'
     assert 'uncertainty_checked=0 identity_confirmed=0' in logged
     assert not node.count_publishers('/fmu/in/trajectory_setpoint')
     process.terminate();process.wait(timeout=5);spin(.08)
@@ -204,6 +208,8 @@ try:
         queue_overflow_clears_without_resurrection=True,
         actual_cross_stream_nominal_probe=True,probe_ambiguity_and_scope_reset=True,
         probe_expiry=True,
+        partial_transform_budget_rejects_narrow_region=True,
+        historical_region_not_reported_current=True,
         no_flight_output=True,path_clearance_checked=False)
     (out/'summary.json').write_text(json.dumps(report,indent=2));print(json.dumps(report,indent=2))
 finally:
