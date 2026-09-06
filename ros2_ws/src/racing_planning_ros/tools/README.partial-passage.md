@@ -551,3 +551,26 @@ gap remain visible. The assumed opening dimensions and all model limitations
 remain; no continuous clearance is asserted. Output `recorded_crossing_audit.json`
 and `*_frames.json` separate measured geometry, position budgets, attitude scenario
 and the expanded body box on the identical recorded trajectory.
+
+## Directional normal position uncertainty
+
+`check_gate_envelope` accepts `extra_normal_position_error_m` separately from
+its unchanged edge error budget. Omission exactly preserves the previous model.
+For complete single-source gates, `RecordedGateEnvelopes.context_for` can replace
+the rotation-only part of normal uncertainty with its spherical-cap projection;
+the original rotation angle, base/RMS/translation terms and all edge margins stay.
+Partial-source uncertainty remains unchanged.
+
+```bash
+python3 -s tools/test_directional_rotation_error.py
+python3 -s tools/audit_body_padding_replay.py DATASET_ROOT rectangle_score_0p4x \
+  --directional-normal-error
+python3 -s tools/alignment_gate_candidate_search.py DATASET_ROOT rectangle_score_0p4x \
+  PATH_TO/offline_minco_resolve --directional-normal-error
+```
+
+Both require their existing nondirectional reports as regression references.
+They write separate `directional_normal_*` reports and verify that previously
+enclosed source cases are retained. This is a tighter directional calculation
+under the same nominal-plane assumptions, not an uncertainty calibration or an
+online activation. See the directional-normal-budget baseline report for derivation.

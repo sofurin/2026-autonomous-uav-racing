@@ -69,7 +69,7 @@ class RecordedGateEnvelopes:
         self.ep = np.array([self.params[prefix+'translation.'+k] for k in 'xyz'])
         self.er = rotation({k: self.params[prefix+'rotation.'+k] for k in 'xyzw'})
 
-    def context_for(self, message, angular_error_rad, half_thickness_m):
+    def context_for(self, message, angular_error_rad, half_thickness_m, *, directional_normal_error=False):
         if message['crossing_authorized'] or message['path_clearance_checked'] or len(message['planned_gates']) != 1:
             raise ValueError('one-gate uncertified replay required')
         gate = message['planned_gates'][0]
@@ -93,11 +93,23 @@ class RecordedGateEnvelopes:
             camera = (r*self.er).inv().apply(world-(head+r.apply(self.ep)))
             extra = max(extra, self.params['openvins.transform_translation_uncertainty_m'] +
                         self.params['openvins.transform_rotation_uncertainty_rad']*np.linalg.norm(camera, axis=1).max())
-        return dict(gate_rotation=q.as_matrix(), gate_center=center, opening_polygon=opening,
+        context = dict(gate_rotation=q.as_matrix(), gate_center=center, opening_polygon=opening,
                     extra_position_error_m=float(extra), center_offset_body_m=[0, 0, 0],
                     attitude_error_rad=angular_error_rad,
                     normal_padding_m=float(a['assumed_tracking_error_m']+a['assumed_safety_margin_m']+local_pose+half_thickness_m),
                     yaw=yaw)
+        if directional_normal_error and gate['source_mask'] == 1:
+            from directional_rotation_error import rotation_projection_displacement
+            camera_to_center = center-(head+r.apply(self.ep))
+            theta = self.params['openvins.transform_rotation_uncertainty_rad']
+            isotropic_rotation = np.linalg.norm(camera_to_center)*theta
+            remaining = extra-isotropic_rotation
+            if remaining < self.params['openvins.transform_translation_uncertainty_m']-1e-8:
+                raise ValueError('full-source error decomposition inconsistent')
+            directional_rotation = rotation_projection_displacement(camera_to_center, q.as_matrix()[:, 2], theta)
+            guard = 1e-9*max(1., abs(extra), float(np.linalg.norm(camera_to_center)))
+            context['extra_normal_position_error_m'] = float(min(extra, remaining+directional_rotation+guard))
+        return context
 
 
 def main():

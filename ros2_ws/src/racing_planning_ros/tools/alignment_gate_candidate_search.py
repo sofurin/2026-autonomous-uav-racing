@@ -61,6 +61,7 @@ def main():
     parser.add_argument('run')
     parser.add_argument('binary', type=Path)
     parser.add_argument('--baseline-tag', default='5deg_0m')
+    parser.add_argument('--directional-normal-error', action='store_true')
     args = parser.parse_args()
     run = args.dataset_root/args.run
     prior_report = json.loads((run/f'joint_gate_search_{args.baseline_tag}.json').read_text())
@@ -72,6 +73,13 @@ def main():
     prior_rows = json.loads((run/f'joint_gate_search_{args.baseline_tag}_frames.json').read_text())
     previous = {(r['epoch'], r['frame']): r for r in prior_rows}
     if len(previous) != len(prior_rows): raise ValueError('duplicate baseline keys')
+    previous_alignment = None
+    previous_alignment_count = None
+    if args.directional_normal_error:
+        alignment_rows = json.loads((run/f'alignment_gate_search_{args.baseline_tag}_frames.json').read_text())
+        previous_alignment = {(r['epoch'], r['frame']): r['selected'] is not None for r in alignment_rows}
+        if len(previous_alignment) != len(alignment_rows): raise ValueError('duplicate alignment reference keys')
+        previous_alignment_count = sum(previous_alignment.values())
     messages = [r['message'] for r in json.loads((run/'unified_plan_replay.json').read_text()) if r['message']['status'] == 1]
     if not 1 <= len(messages) <= 2000: raise ValueError('bounded recorded dataset required')
     contexts = RecordedGateEnvelopes(args.dataset_root)
@@ -84,7 +92,8 @@ def main():
         key = (message['target_epoch'], message['source_frame_index'])
         old = previous.pop(key)
         base = request_from_message(message)
-        context = contexts.context_for(message, np.deg2rad(policy['attitude_error_deg']), policy['gate_half_thickness_m'])
+        context = contexts.context_for(message, np.deg2rad(policy['attitude_error_deg']), policy['gate_half_thickness_m'],
+                                       directional_normal_error=args.directional_normal_error)
         selected = None; trials = []; reason = None
         if old['selected'] is not None:
             # Revalidate retained samples against the current source geometry.
@@ -115,12 +124,15 @@ def main():
                     selected = dict(**trial, samples=result['samples'], gate_knot_indices=option['gate_knot_indices'],
                                     request=option['request'], source='pre_gate_alignment')
                     break
+        if previous_alignment is not None and previous_alignment.pop(key) and selected is None:
+            raise ValueError('directional search lost a previous alignment enclosure')
         rows.append(dict(epoch=key[0], frame=key[1], shape=gate['shape'], mask=gate['source_mask'],
                          selected=selected, trials=trials, search_skip_reason=reason,
                          original_durations_s=base['durations']))
         if image_index % 100 == 0:
             print(f'checked {image_index+1}/{len(messages)}, selected {sum(r["selected"] is not None for r in rows)}', flush=True)
     if previous: raise ValueError('unmatched baseline rows')
+    if previous_alignment: raise ValueError('unmatched previous alignment rows')
     selected = [r for r in rows if r['selected'] is not None]
     added = [r for r in selected if r['selected']['source'] == 'pre_gate_alignment']
     retained = len(selected)-len(added)
@@ -140,10 +152,14 @@ def main():
                   policy=policy, alignment_search=dict(lead_distances_m=[.65, .5, .35], approach_scales=[1, 1.25, 1.5, 2],
                       terminal_scales=[1.5, 2, 3], minimum_piece_duration_s=.25, maximum_trials_per_source=36,
                       order='crossing time, then total duration; preserve existing enclosed candidates'),
+                  directional_normal_error=args.directional_normal_error,
+                  previous_alignment_enclosed=previous_alignment_count,
+                  added_over_previous_alignment=len(selected)-previous_alignment_count if previous_alignment_count is not None else None,
                   path_clearance_checked=False, crossing_authorized=False,
                   scope='Offline single-gate pre-alignment fallback; whole-body gate envelope under the unchanged baseline assumptions, not full-path clearance.')
-    (run/f'alignment_gate_search_{args.baseline_tag}.json').write_text(json.dumps(report, indent=2))
-    (run/f'alignment_gate_search_{args.baseline_tag}_frames.json').write_text(json.dumps(rows, indent=2))
+    prefix = 'directional_normal_alignment_gate_search' if args.directional_normal_error else 'alignment_gate_search'
+    (run/f'{prefix}_{args.baseline_tag}.json').write_text(json.dumps(report, indent=2))
+    (run/f'{prefix}_{args.baseline_tag}_frames.json').write_text(json.dumps(rows, indent=2))
     print(json.dumps(report, indent=2))
 
 
