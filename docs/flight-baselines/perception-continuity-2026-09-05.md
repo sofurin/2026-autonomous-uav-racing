@@ -870,3 +870,67 @@ MINCO、不发布被后续图像取代的轨迹；只有最新收到的图像能
 `partial_queue_0p4x/` 下的 `replay_transport.json`、`frame_coverage_verified.json`、
 `annular_replay_comparison.json`、`mission_preview_summary.json`、
 `partial_minco_verified.json` 和 `partial_source_comparison.json`。
+
+## 2026-09-06 继续：VIO 等待量化与部分/完整框衔接定位
+
+本轮为只读诊断，不修改运行算法或参数。使用原 bag 中深度/VIO 的源时间与记录
+到达时间，结合 `partial_queue_0p4x` 的 assessment 回放观察器时间，重建获得
+`camera_time + 0.031627365 s` 插值括号的最早记录时刻。保留原 0.1 s 括号间隔；
+时间偏移计算使用 Decimal 避免在约 1.8e18 ns 时间戳上直接做浮点加法。
+这只是基于 bag/观察器的可用时刻估计，不是 rolling 回调时间探针或实时性能测量。
+
+2938 张深度中，2933 张有准确源时间相同的 assessment；另 5 张位于开始/换门附近，
+未强行用状态清空发布时间配对。最后一张匹配 assessment 在子集外才有上括号，
+单独列为 unbracketed，不计入延迟统计。426 张 CONDITIONAL_REGION 全部可匹配：
+
+| 指标 | 中位数 | P95 | 最大值 |
+| --- | ---: | ---: | ---: |
+| 深度记录到达至 VIO 括号可用 | 25.385 ms | 41.512 ms | 50.208 ms |
+| assessment 观察器时刻至 VIO 括号可用 | 21.300 ms | 38.548 ms | 49.682 ms |
+
+426 张中有 38 张的括号可用时刻晚于下一张 assessment 的观察器时刻，均没有
+数值候选。但 133 张非候选不全是 VIO 原因：67 张最终 Waiting（支持未确认）、
+40 张仅 AwaitingOdometry、25 张 IdentityChanged、1 张 Rejected。源帧计数只计
+一次，避免把等待时重复发布状态当作多次识别失败。这里并未完全解释每一条 Waiting
+为何未确认；不能把 21 ms 或 38 张样本直接推断为旧控制器的主要慢因。
+
+### 秒级衔接缺口
+
+首阶段部分框最后候选 276.092674 s，完整框首次候选 279.127809 s，间隔
+3.035135 s。严格在此开区间内，公共输出有 48 条完整方框观测，其批次状态/有效
+深度比例通过原 adapter 条件。相对首个部分模型的离线世界中心偏差 0.0511–0.1036 m，
+沿原平面法向偏差 0.0273–0.0543 m；与已发布世界几何的重建位置核对最大差约
+1e-15 m。这支持继续做身份关联诊断，不能作为唯一身份或完整误差范围证明。
+
+该时段距离约 1.414–1.462 m，并不是距离突然增大。按当前欧氏距离误差公式，
+18 条观测即使反复输入完全相同中心，其两个误差球也无法满足 0.40 m 稳定门槛；
+16 条最低质量低于 0.5。两项计数可能重叠，且只是必要条件分析，不能相加解释
+全部 48 条或代替真实 tracker 内部拒绝原因。
+
+`assess_partial_cluster` 明确要求至少一个尺寸模型有当前传感器裁切证据；全部
+进入视野后，它不会继续输出缺梁模型。与此同时，完整框走另一套误差和确认链路，
+没有继承部分框身份/观测历史。首阶段出现这段衔接缺口；第二阶段则有部分与完整
+候选重叠。不能统一宣称所有门都会丢失 3 s，也不能承诺合并身份必然填上缺口。
+
+另一个反例必须保留：290.501158 s，任务仍处在 epoch 0，但部分模型世界中心已
+相对原门移动约 1.967 m，与后续第二门位置接近。其 IdentityChanged 拒绝是有
+必要的，不能为了增加候选解除锁定或仅按同一 epoch 继承确认历史。
+
+### 下一步实施边界
+
+优先建立部分/完整观测对同一通行目标的关联，再形成共同的当前通行区域表示：
+准确源时间/VIO、任务范围、平面方向与空间位置一致且无多目标歧义时才允许共享
+身份历史；后方另一门、法向翻转、参数假设变化和多候选冲突必须拒绝。共享历史
+不等于继承旧区域或缩减新观测的误差。每次候选仍须由当前证据和所有适用尺寸/
+机体/位姿假设重新求区域；若误差下交集为空，就只能报告身份相关而不可规划。
+两路现有误差表达不同，尤其部分区域尚未加世界变换不确定性，须在混合规划前
+显式处理，不能因部分路更宽松而用它绕过完整路的拒绝。之后才扩展混合多门前缀。
+
+证据在 `partial_queue_0p4x/partial_vio_latency_summary.json`、
+`partial_vio_latency_frames.json`、`partial_full_handoff_summary.json`、
+`partial_full_handoff_frames.json`、`half_second_windows.json` 和
+`partial_full_handoff.png`；世界重建在 `association_queue_probe/`。对应只读脚本为
+主仓库 `.codex_tmp/analyze_partial_vio_latency.py`、`summarize_passage_windows.py`、
+`analyze_partial_full_handoff.py`、`plot_partial_full_handoff.py`，并复用
+`analyze_gate_association.py`。静态图已渲染并目视核对，图中短线为各次源观测，
+不是连续安全轨迹。本轮未部署或试飞，尺寸扰动仍暂停。
