@@ -393,3 +393,24 @@ budget. Old-region results must first reproduce the published diagnostic flags.
 The output files `body_envelope_audit.json` and `body_envelope_audit_frames.json`
 are conditional plane-budget diagnostics, never swept-body or flight authority.
 No online parameters or planner messages are changed by this tool.
+
+The body audit also emits a source-matched error ledger. Full rectangles must
+reproduce the reviewed 0.08 m detector base plus RMS, translation, range/rotation
+and numerical terms. Partial regions retain their local error and all model
+height intersections; the ledger does not establish ground-truth error bounds.
+
+## Candidate acceleration and ideal tilt
+
+```bash
+python3 -s tools/test_candidate_dynamics.py
+python3 -s tools/audit_candidate_dynamics.py REPLAY_DIRECTORY
+```
+
+Seven tests cover physical derivative scaling, interior extrema, invalid upright
+thrust, full-sample quintic reconstruction and independent dense sampling.
+The audit evaluates numerical polynomial extrema across each whole piece and
+reports crossing-knot values separately. Its no-drag, world-Z-up gravity model
+is explicit in the source and output. Ideal tilt is not measured flight attitude,
+tracking performance or an allowable limit. It does not grant collision clearance.
+The JSON report is `candidate_dynamics_audit.json`, with per-source details in
+`candidate_dynamics_audit_frames.json`. No ROS graph or flight commands are used.

@@ -14,6 +14,7 @@ import numpy as np
 from scipy.spatial.transform import Rotation, Slerp
 
 from body_envelope import projected_intervals, rectangle_budget
+from audit_candidate_dynamics import statistics
 
 
 def xyz(value):
@@ -38,6 +39,8 @@ def main():
     verified = json.loads((run / 'unified_pipeline_verified.json').read_text())
     if not verified['deduplicated_source_candidates'] or not verified['one_target_id_per_epoch']:
         raise ValueError('independently verified replay required')
+    full_batches = {row['message']['source_frame_index']: row['message']
+                    for row in json.loads((run / 'unified_batch_replay.json').read_text())}
     from passage_subset import Subset, header_ns
     data = Subset(root / 'subset.tar')
     odom = [m for _, m in data.records('/ov_msckf/odomimu')]
@@ -108,6 +111,33 @@ def main():
                                     old_size / 2, extra, target)
         if not gate['error_region_checked'] or baseline['nonempty'] != gate['error_region_nonempty']:
             raise ValueError('baseline position budget failed to reproduce')
+        ledger = dict(tracking_per_side_m=assessment['assumed_tracking_error_m'],
+                      safety_per_side_m=assessment['assumed_safety_margin_m'],
+                      local_pose_already_applied_m=assessment['assumed_pose_error_m'] if gate['source_mask'] == 2 else 0.,
+                      total_extra_position_per_side_m=float(extra))
+        ledger['hypothesis_height_loss_m'] = float(assessment['assumed_opening_height_m'] - old_size[1] -
+            2 * (ledger['tracking_per_side_m'] + ledger['safety_per_side_m'] + ledger['local_pose_already_applied_m']) -
+            np.ptp(points[:, 1]))
+        if gate['source_mask'] == 1:
+            batch = full_batches[message['source_frame_index']]
+            if batch['header']['stamp'] != stamp:
+                raise ValueError('full batch source stamp mismatch')
+            camera_position = head + attitude.apply(ep)
+            matches = [d for d in batch['detections'] if d['shape'] == 1 and not d['is_partial'] and
+                       np.linalg.norm(camera_position + (attitude * er).apply(xyz(d['pose']['position'])) - center) < 1e-7]
+            if len(matches) != 1:
+                raise ValueError('unique source rectangle required for error ledger')
+            detection = matches[0]
+            rms = float(detection['plane_rms_m'])
+            range_error = float(np.linalg.norm(xyz(detection['pose']['position']))) * rotation_error
+            base_plus_roundoff = float(extra - rms - translation_error - range_error)
+            # This acceptance profile has an explicit 0.08 m rectangle base.
+            # Check rather than silently assuming the current data still use it.
+            if abs(base_plus_roundoff - .08) > 1e-7:
+                raise ValueError('recorded rectangle base does not match reviewed 0.08 m profile')
+            ledger.update(detector_base_and_roundoff_m=base_plus_roundoff,
+                          plane_rms_m=rms, transform_translation_m=translation_error,
+                          transform_range_rotation_m=range_error)
         scenarios = {}
         for name, degrees in scenario_angles.items():
             low, high = projected_intervals([.4, .4, .2], (q.inv() * attitude).as_matrix(),
@@ -131,12 +161,14 @@ def main():
                           extra_position_error_m=float(new_extra))
             scenarios[name] = result
         rows.append(dict(epoch=message['target_epoch'], frame=message['source_frame_index'],
-                         source_mask=gate['source_mask'], baseline=baseline, scenarios=scenarios))
+                         source_mask=gate['source_mask'], baseline=baseline, error_ledger=ledger, scenarios=scenarios))
     if candidates != verified['candidates'] or candidates != len(rows) + sum(skipped.values()):
         raise ValueError('incomplete candidate accounting')
 
     def summary(selected):
         return dict(count=len(selected), baseline_nonempty=sum(r['baseline']['nonempty'] for r in selected),
+                    error_ledger={key: statistics([r['error_ledger'][key] for r in selected if key in r['error_ledger']])
+                                  for key in sorted({k for r in selected for k in r['error_ledger']})},
                     scenarios={name: dict(
                         nonempty=sum(r['scenarios'][name]['nonempty'] for r in selected),
                         existing_target_inside=sum(r['scenarios'][name]['target_margin_m'] > 1e-9 for r in selected),
