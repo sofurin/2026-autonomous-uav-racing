@@ -282,6 +282,37 @@ TEST(GateObservationAdapter, MovedFromAcceptedConversionIsNotReusable)
   EXPECT_FALSE(source.accepted());
 }
 
+TEST(GateObservationAdapter, ApertureGeometryStaysPairedAfterObservationSort)
+{
+  auto batch=valid_rectangle_batch();
+  auto second=batch.detections.front();
+  second.pose.position.y=4.;second.nominal_opening_width_m=.9F;
+  batch.detections.push_back(second);
+  batch.detections.push_back(valid_circle_detection());
+  auto result=try_make_gate_observation_batch(batch,valid_transform(),valid_provenance(),valid_config());
+  ASSERT_TRUE(result.accepted());
+  ASSERT_EQ(result.apertures().size(),result.batch()->observations.size());
+  EXPECT_EQ(result.apertures()[0].source_detection_index,1U);
+  for(size_t i=0;i<result.apertures().size();++i) {
+    const auto & a=result.apertures()[i];
+    const auto & original=batch.detections[a.source_detection_index];
+    const auto & o=result.batch()->observations[i];
+    EXPECT_DOUBLE_EQ(a.nominal_opening_width_m,original.nominal_opening_width_m);
+    EXPECT_DOUBLE_EQ(a.nominal_opening_height_m,original.nominal_opening_height_m);
+    EXPECT_NEAR(o.center[0],10.-original.pose.position.y,1e-12);
+    EXPECT_NEAR(a.world_width_axis[1],1.,1e-12);
+    EXPECT_NEAR(a.world_height_axis[0],1.,1e-12);
+    EXPECT_GT(a.source_center_uncertainty_m,original.plane_rms_m);
+    EXPECT_LT(a.in_plane_angle_uncertainty_rad,0.); // Missing is never perfect.
+  }
+  auto moved=std::move(result);
+  EXPECT_TRUE(result.apertures().empty());
+  EXPECT_EQ(moved.apertures().size(),3U);
+  batch.detections.back().pose.orientation.w=42.;
+  auto rejected=try_make_gate_observation_batch(batch,valid_transform(),valid_provenance(),valid_config());
+  EXPECT_FALSE(rejected.accepted());EXPECT_TRUE(rejected.apertures().empty());
+}
+
 TEST(GateObservationAdapter, RejectsGateNormalPointingAwayFromObservingSensor)
 {
   auto batch = valid_rectangle_batch();

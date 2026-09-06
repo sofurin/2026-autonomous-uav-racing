@@ -258,6 +258,7 @@ GateTrackEventSnapshotBuildResult try_make_gate_track_event_snapshot(
       std::move(conversion.converted_world_frame_id_);
     auto batch = std::move(*conversion.batch_);
     conversion.batch_.reset();
+    conversion.apertures_.clear();
     conversion.exact_event_time_token_ = 0U;
     conversion.source_frame_index_ = 0U;
     conversion.converted_world_frame_id_.clear();

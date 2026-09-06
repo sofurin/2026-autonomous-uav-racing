@@ -28,6 +28,8 @@ struct PartialPassageMincoBridge::Impl {
     double received, maximum_age;
     std::string calibration;
     ConditionalRegionStatus budget_status;
+    A assessment;
+    VerifiedRigidTransformAtBatch transform;
   };
   std::optional<ProbeAnchor> probe_anchor;
   bool current_partial_region=false;
@@ -159,7 +161,8 @@ struct PartialPassageMincoBridge::Impl {
             std::numeric_limits<double>::infinity());
         const auto budget=intersect_conditional_regions({region});
         probe_anchor=ProbeAnchor{*r.geometry,a.target_epoch,a.source_frame_index,
-          entry.received,std::min(.5,a.max_source_age_s),state.event_state->calibration_id(),budget.status};
+          entry.received,std::min(.5,a.max_source_age_s),state.event_state->calibration_id(),budget.status,
+          a,state.event_state->global_from_camera()};
         current_partial_region=pending.size()==1;
         RCLCPP_INFO(node.get_logger(),
             "stage=partial_region_budget status=%u epoch=%u source_frame=%u "
@@ -182,6 +185,56 @@ struct PartialPassageMincoBridge::Impl {
     const auto status=parser.ingest_openvins_odometry(odometry);
     if(status==OpenVinsOdometryIngestStatus::Accepted) consume();
     else if(status!=OpenVinsOdometryIngestStatus::TimestampReplay) clear(M::STATUS_REJECTED);
+  }
+  void inspect_common_region(const ProbeAnchor & anchor,
+      const GateObservationBatchConversionResult & conversion,
+      const SealedOpenVinsEventState & state,size_t observation_index) {
+    if(conversion.apertures().size()!=conversion.batch()->observations.size() ||
+        observation_index>=conversion.apertures().size()) return;
+    const auto & geometry=conversion.apertures()[observation_index];
+    const auto & observation=conversion.batch()->observations[observation_index];
+    const auto & assumptions=anchor.assessment;
+    // Both regions use the SAME declared plane footprint. This is a nominal
+    // model comparison, not a measured attitude-dependent whole-body envelope.
+    const bool same_dimensions=
+      std::abs(geometry.nominal_opening_width_m-assumptions.assumed_opening_width_m)<1e-6 &&
+      std::abs(geometry.nominal_opening_height_m-assumptions.assumed_opening_height_m)<1e-6;
+    const double half_width=.5*(geometry.nominal_opening_width_m-assumptions.assumed_plane_body_width_m)-
+      assumptions.assumed_tracking_error_m-assumptions.assumed_safety_margin_m;
+    const double half_height=.5*(geometry.nominal_opening_height_m-assumptions.assumed_plane_body_height_m)-
+      assumptions.assumed_tracking_error_m-assumptions.assumed_safety_margin_m;
+    ConditionalRegionOverlap common;
+    if(same_dimensions && half_width>0. && half_height>0.) {
+      WorldPassageRegion full;
+      full.header=state.world_header();full.complete_frame=true;
+      full.center=Eigen::Vector3d(observation.center.data());full.target=full.center;
+      Eigen::Matrix3d axes;
+      axes.col(0)=Eigen::Vector3d(geometry.world_width_axis.data());
+      axes.col(1)=Eigen::Vector3d(geometry.world_height_axis.data());
+      axes.col(2)=Eigen::Vector3d(observation.normal.data());
+      full.orientation=Eigen::Quaterniond(axes).normalized();
+      for(const auto & point:std::vector<Eigen::Vector3d>{
+          {-half_width,-half_height,0.},{half_width,-half_height,0.},
+          {half_width,half_height,0.},{-half_width,half_height,0.}})
+        full.polygon.push_back(full.center+full.orientation*point);
+      common=common_nominal_passage_region(anchor.world,full);
+    }
+    const auto & transform=state.global_from_camera();
+    const bool common_transform=anchor.index==state.source_frame_index() &&
+      ros_event_time_token(anchor.world.header.stamp)==state.exact_camera_event_time_token() &&
+      anchor.transform.target_from_source==transform.target_from_source &&
+      anchor.transform.translation_uncertainty_m==transform.translation_uncertainty_m &&
+      anchor.transform.rotation_uncertainty_rad==transform.rotation_uncertainty_rad;
+    RCLCPP_INFO(node.get_logger(),
+      "stage=unified_passage_region epoch=%u partial_frame=%u full_frame=%u nominal_status=%u "
+      "common_rigid_transform=%u full_source_detection=%zu area_m2=%.9f same_dimensions=%u "
+      "full_source_center_error_m=%.9f full_world_center_error_m=%.9f "
+      "full_normal_error_rad=%.9f full_in_plane_error_rad=%.9f "
+      "orientation_bounds_complete=0 crossing_authorized=0",
+      *epoch,anchor.index,state.source_frame_index(),static_cast<unsigned>(common.status),
+      common_transform ? 1U : 0U,geometry.source_detection_index,common.area_m2,same_dimensions ? 1U : 0U,
+      geometry.source_center_uncertainty_m,observation.center_uncertainty_m,
+      observation.normal_angle_uncertainty_rad,geometry.in_plane_angle_uncertainty_rad);
   }
   void inspect_full(const GateObservationBatchConversionResult & conversion,
       const SealedOpenVinsEventState & state) {
@@ -207,6 +260,8 @@ struct PartialPassageMincoBridge::Impl {
         result=probe_partial_full_geometry({a.world.center.x(),a.world.center.y(),a.world.center.z()},
             {n.x(),n.y(),n.z()},conversion.batch()->observations);
         partial_index=a.index;partial_stamp=a.world.header.stamp;
+        if(result.status==PartialFullProbeStatus::UniqueNominalMatch)
+          inspect_common_region(a,conversion,state,result.observation_index);
         RCLCPP_INFO(node.get_logger(),
             "stage=partial_full_region_precheck epoch=%u partial_frame=%u full_frame=%u "
             "current_partial=%u partial_budget_status=%u full_region_checked=0 "

@@ -194,19 +194,52 @@ history. Every new partial input withdraws current eligibility until its exact
 event is confirmed; NO_REGION or waiting VIO cannot relabel history as current.
 Existing epoch, calibration, source/steady expiry and ambiguity checks remain.
 
-**Integration boundary:** the helper supports two polygons, but the runtime
-currently supplies only the partial polygon. `full_region_checked=0` remains
-explicit: full GateTrack observations do not preserve a validated aperture
-polygon or bound on its in-plane rotation. Completing that representation and
-relative-error accounting is still necessary before planning from a shared
-region. Neither this precheck nor a nominal association transfers confirmation
-or changes MINCO output eligibility. All existing numerical candidates remain
-`candidate_only=true`, `path_clearance_checked=false`.
+**Integration boundary:** this error precheck still evaluates the partial
+polygon only. The common nominal comparison below now uses both polygons, but
+does not establish complete uncertainty coverage. `full_region_checked=0` here
+continues to mean the full region has not passed the required error checks.
+Neither precheck transfers confirmation or changes MINCO output eligibility.
+All numerical candidates remain `candidate_only=true`,
+`path_clearance_checked=false`.
 
 `verify_partial_region_budget_replay.py REPLAY_DIRECTORY` pairs runtime logs to
 exact assessment sources and independently checks erosion feasibility via
 SciPy's maximum-inscribed-circle LP. The actual-node runtime test also checks
 the narrow recorded region and withdrawal of current eligibility on absence.
+
+## Common full/partial region representation
+
+`WorldPassageRegion` now represents both kinds of region; `complete_frame` is
+an observation attribute. `WorldPartialPassage` is a compatibility alias to this
+same type. The sealed full-observation adapter retains nominal opening sizes,
+world width/height axes, raw source-detection ordinal and source-frame error
+bounds alongside the sorted core observations. Sorting keeps each pair together;
+rejection, move and snapshot consumption clear the extra geometry. Existing
+GateTrack values, ordering and uncertainty bounds are unchanged. No unavailable
+in-plane angle bound is filled in: its sentinel remains negative.
+
+On a unique fresh nominal match, the bridge creates a full rectangle in this
+same representation, using matching nominal opening dimensions and the partial
+assessment's declared plane body/tracking/safety footprint. It compares the two
+polygons with `common_nominal_passage_region`, mapping full-plane vertices along
+the reference crossing direction into reference plane coordinates. This is a
+nominal conditional comparison: the partial input already includes its model
+and pose erosion, while the full polygon here has **not** had its detector and
+orientation uncertainty removed. Its nonempty overlap is not robust free space.
+
+`stage=unified_passage_region` reports the raw full-detection ordinal, nominal
+intersection area and full source/world error bounds. `common_rigid_transform`
+is true only for the exact same source frame/token and equal sealed transforms
+and bounds in the already validated calibration/scope. A common rigid coordinate
+change leaves this relative geometry unchanged; cross-frame transforms are not
+treated as shared. This flag does not remove camera/body extrinsic or trajectory
+errors or change the existing partial world-error precheck.
+
+`orientation_bounds_complete=0 crossing_authorized=0` remain explicit. Geometry
+is now shared, but persistent identity, confirmation history, assessment input
+processing and the two MINCO entry paths are **not yet merged**. The intended
+next layer is one obstacle record updated by full/partial evidence, preserving
+constraint provenance and uncertainty before a common planner consumes it.
 
 ## Mission-scoped complete-gate previews
 

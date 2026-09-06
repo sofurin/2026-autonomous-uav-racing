@@ -1,6 +1,7 @@
 #pragma once
 
 #include "racing_planning_ros/openvins_event_state_parser.hpp"
+#include "racing_planning_ros/world_passage_region.hpp"
 #include <racing_interfaces/msg/partial_passage_assessment.hpp>
 #include <Eigen/Geometry>
 #include <memory>
@@ -22,12 +23,8 @@ struct PartialPassageContinuityConfig {
   double maximum_anchor_rotation_rad = 0.2;
 };
 
-struct WorldPartialPassage {
-  std_msgs::msg::Header header;
-  Eigen::Vector3d center, target;
-  Eigen::Quaterniond orientation;
-  std::vector<Eigen::Vector3d> polygon;
-};
+// Compatibility name while existing consumers migrate to the common model.
+using WorldPartialPassage=WorldPassageRegion;
 
 struct PartialPassageContinuityResult {
   PartialPassageContinuityStatus status = PartialPassageContinuityStatus::Rejected;

@@ -149,6 +149,7 @@ TEST(GateTrackEventSnapshot, RunsConversionUpdateSelectionAndShadowEndToEnd)
   ASSERT_TRUE(event.event.has_value());
   EXPECT_EQ(event.event->source_frame_index(), 19U);
   EXPECT_FALSE(conversion.accepted());
+  EXPECT_TRUE(conversion.apertures().empty());
   auto selector = one_gate_selector();
   auto selected = try_select_gate_track_event(
     std::move(*event.event), selector);

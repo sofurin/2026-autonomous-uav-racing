@@ -354,7 +354,7 @@ ObservationBuildStatus make_observation(
   const VerifiedRigidTransformAtBatch & transform,
   const GateObservationAdapterConfig & config,
   const double transform_translation_magnitude_upper, const double stamp_s,
-  racing_planning::GateObservation & observation) noexcept
+  racing_planning::GateObservation & observation, GateApertureGeometry & aperture) noexcept
 {
   const std::array<double, 3> source_center{
     detection.pose.position.x,
@@ -467,6 +467,18 @@ ObservationBuildStatus make_observation(
   observation.stamp_s = stamp_s;
   observation.center_uncertainty_m = center_uncertainty;
   observation.normal_angle_uncertainty_rad = normal_uncertainty;
+  aperture.world_width_axis=rotate(world_from_source,rotate(source_gate_orientation,{1.,0.,0.}));
+  aperture.world_height_axis=rotate(world_from_source,rotate(source_gate_orientation,{0.,1.,0.}));
+  if(!normalize_vector(aperture.world_width_axis) || !normalize_vector(aperture.world_height_axis))
+    return ObservationBuildStatus::InvalidDetection;
+  aperture.nominal_opening_width_m=detection.nominal_opening_width_m;
+  aperture.nominal_opening_height_m=detection.nominal_opening_height_m;
+  aperture.nominal_opening_radius_m=detection.nominal_opening_radius_m;
+  aperture.source_center_uncertainty_m=add_upper(
+    add_upper(detection_uncertainty.center_m,static_cast<double>(detection.plane_rms_m)),
+    multiply_upper(add_upper(source_l1,1.),kNumericRoundoffRelative));
+  aperture.source_normal_uncertainty_rad=add_upper(
+    detection_uncertainty.normal_angle_rad,numeric_normal_roundoff);
   return ObservationBuildStatus::Success;
 }
 
@@ -482,6 +494,7 @@ GateObservationBatchConversionResult::GateObservationBatchConversionResult(
   GateObservationBatchConversionResult && source) noexcept
 : rejection_reason_(source.rejection_reason_),
   batch_(std::move(source.batch_)),
+  apertures_(std::move(source.apertures_)),
   exact_event_time_token_(
     std::exchange(source.exact_event_time_token_, 0U)),
   source_frame_index_(source.source_frame_index_),
@@ -490,6 +503,7 @@ GateObservationBatchConversionResult::GateObservationBatchConversionResult(
   source.rejection_reason_ =
     GateObservationBatchRejectionReason::InternalFailure;
   source.batch_.reset();
+  source.apertures_.clear();
   source.source_frame_index_ = 0U;
   source.converted_world_frame_id_.clear();
 }
@@ -505,6 +519,9 @@ GateObservationBatchConversionResult::batch() const noexcept
 {
   return batch_;
 }
+
+const std::vector<GateApertureGeometry> &
+GateObservationBatchConversionResult::apertures() const noexcept {return apertures_;}
 
 std::uint64_t
 GateObservationBatchConversionResult::exact_event_time_token() const noexcept
@@ -650,6 +667,8 @@ GateObservationBatchConversionResult try_make_gate_observation_batch(
     output.monotonic_clock_epoch = provenance.monotonic_clock_epoch;
     output.snapshot_time_s = batch_stamp_s;
     output.observations.reserve(detections.detections.size());
+    std::vector<std::pair<racing_planning::GateObservation,GateApertureGeometry>> paired;
+    paired.reserve(detections.detections.size());
     for (const auto & detection : detections.detections) {
       const std::uint8_t shape_bit =
         detection.shape == DetectionMessage::SHAPE_RECTANGLE ?
@@ -662,22 +681,25 @@ GateObservationBatchConversionResult try_make_gate_observation_batch(
         return rejected(Reason::InvalidDetection);
       }
       racing_planning::GateObservation observation;
+      GateApertureGeometry aperture;
+      aperture.source_detection_index=paired.size();
       const ObservationBuildStatus build_status = make_observation(
         detection, world_from_source, transform, config,
-        transform_translation_magnitude_upper, batch_stamp_s, observation);
+        transform_translation_magnitude_upper, batch_stamp_s, observation, aperture);
       if (build_status == ObservationBuildStatus::InvalidUncertainty) {
         return rejected(Reason::InvalidUncertainty);
       }
       if (build_status != ObservationBuildStatus::Success) {
         return rejected(Reason::InvalidDetection);
       }
-      output.observations.push_back(observation);
+      paired.emplace_back(observation,aperture);
     }
     std::sort(
-      output.observations.begin(), output.observations.end(),
-      [](const racing_planning::GateObservation & left,
-        const racing_planning::GateObservation & right)
+      paired.begin(), paired.end(),
+      [](const auto & left_pair, const auto & right_pair)
       {
+        const auto & left=left_pair.first;
+        const auto & right=right_pair.first;
         const auto left_key = std::tie(
           left.shape, left.center, left.normal, left.quality, left.partial,
           left.stamp_s, left.center_uncertainty_m,
@@ -690,6 +712,11 @@ GateObservationBatchConversionResult try_make_gate_observation_batch(
       });
 
     GateObservationBatchConversionResult result{Reason::None};
+    result.apertures_.reserve(paired.size());
+    for(const auto & entry:paired) {
+      output.observations.push_back(entry.first);
+      result.apertures_.push_back(entry.second);
+    }
     result.batch_.emplace(std::move(output));
     result.exact_event_time_token_ = ros_event_time_token(detections.header.stamp);
     result.source_frame_index_ = detections.source_frame_index;

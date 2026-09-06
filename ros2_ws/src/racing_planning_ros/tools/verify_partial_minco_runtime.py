@@ -174,6 +174,7 @@ try:
         d.detection_quality=.9;d.geometry_confidence=.9;d.plane_rms_m=.01
         b.detections=[copy.deepcopy(d) for _ in range(count)]
         fp.publish(b);spin(.06)
+    full_probe(16_300_000_000,58,1)
     full_probe(16_400_000_000,59,1)
     cleared(send(16_425_000_000,60,absence=True,odom=False,epoch=7))
     full_probe(16_450_000_000,61,2)
@@ -188,6 +189,9 @@ try:
     assert 'stage=partial_region_budget status=1 epoch=7 source_frame=58' in logged, 'narrow region budget check missing'
     assert 'full_frame=59 current_partial=1 partial_budget_status=1' in logged, 'current-region budget not tied to association'
     assert 'full_frame=61 current_partial=0 partial_budget_status=1' in logged, 'historical polygon reported as current'
+    assert 'stage=unified_passage_region epoch=7 partial_frame=58 full_frame=58 nominal_status=2 common_rigid_transform=1' in logged, 'same-event common representation missing'
+    assert 'stage=unified_passage_region epoch=7 partial_frame=58 full_frame=59 nominal_status=2 common_rigid_transform=0' in logged, 'cross-event transform incorrectly shared'
+    assert 'orientation_bounds_complete=0 crossing_authorized=0' in logged
     assert 'uncertainty_checked=0 identity_confirmed=0' in logged
     assert not node.count_publishers('/fmu/in/trajectory_setpoint')
     process.terminate();process.wait(timeout=5);spin(.08)
@@ -210,6 +214,8 @@ try:
         probe_expiry=True,
         partial_transform_budget_rejects_narrow_region=True,
         historical_region_not_reported_current=True,
+        common_nominal_region_for_full_and_partial=True,
+        same_event_transform_distinguished_from_cross_event=True,
         no_flight_output=True,path_clearance_checked=False)
     (out/'summary.json').write_text(json.dumps(report,indent=2));print(json.dumps(report,indent=2))
 finally:

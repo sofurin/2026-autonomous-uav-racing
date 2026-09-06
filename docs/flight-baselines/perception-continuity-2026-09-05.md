@@ -1079,3 +1079,61 @@ epoch/index/sec/nanosec、追加误差、剩余面积及状态（0 输入无效�
 `partial_region_budget_frames.json`、`frame_coverage_verified.json`、
 `annular_replay_comparison.json`、`mission_preview_summary.json`、
 `partial_minco_verified.json`、`partial_source_comparison.json`。
+
+## 2026-09-06 继续：完整/部分区域使用同一几何表示
+
+用户提出两者应统一。最终方向明确为一份障碍物记录、一套目标关联和观测历史、
+一套带来源/误差的区域计算及规划入口；完整/部分只是观测完整度，不能在互相切换
+时重建另一套身份。当前本轮完成的是**区域几何层**，尚未合并持久身份、确认历史、
+感知回调或 MINCO 入口，不把几何类型统一称作整套系统已统一。
+
+新增 `WorldPassageRegion`，原 `WorldPartialPassage` 成为同一类型的兼容别名，
+`complete_frame` 保留观测完整度。完整检测转换时保留名义门洞尺寸、世界宽/高轴、
+原检测数组下标及相机坐标中的中心/法向误差界；这些信息与核心观测成对排序，
+不能通过排序后下标直接索引原始检测数组。拒绝、移动和 snapshot 消费均清空
+附加几何。原 GateTrack 的数值、排序键和既有世界误差计算保持不变；门洞平面内
+方向误差缺失仍以负值表示，不能拿法向误差冒充完整姿态误差。
+
+唯一新鲜名义关联后，完整框使用与部分 assessment 一致的名义门洞尺寸，以及
+同一份机体平面尺寸/tracking/safety 假设构造统一类型的区域。公共函数沿部分
+区域法向的穿越直线，把两个平面上的区域表达在同一参考平面中求交。这里只扣除
+完整框的声明机体/tracking/safety 余量，尚未扣除其中心/方向误差；部分区域保留
+已有模型/pose 余量。因此这是**名义交集**，不能当作统一误差后的稳健通行区域。
+
+`common_rigid_transform` 仅在两路源 index/token、标定范围以及封装变换/误差界
+全部相同时为真。共同刚体坐标变化不改变相对区域几何，但这不是跨帧 VIO 消去，
+也没有消去相机到机体外参、整机或轨迹误差；上轮部分世界误差检查仍然保留。
+日志新增 `stage=unified_passage_region`，记录原 full 检测下标、名义交集面积和
+误差来源，保持 `orientation_bounds_complete=0 crossing_authorized=0`。
+
+新增测试先失败后通过：成对排序及移动/拒绝清空；snapshot 消费后清空；完整/部分
+共用区域、倾斜平面的穿越方向映射、共同刚体变换不改变交集、异 frame/下一门/
+反法向/非共面顶点拒绝。CTest 14/14 通过；实际 rolling 节点验证同源帧共同区域、
+跨帧不共用变换、窄区域预算仍为空，以及原队列/生命周期/默认禁用行为。
+先失败证据在 `/tmp/aperture-envelope-red.log`、`/tmp/world-region-red.log`、
+`/tmp/unified-region-runtime-red.log`、`/tmp/aperture-consumed-red.log`。
+
+### 原录像结果与验证范围
+
+`unified_region_0p4x` 回放 13633 事件及 2938 深度图，耗时 245.497 s，最大调度延迟
+38.487 ms。公共检测及旧控制三个布尔输出与 `region_budget_0p4x` 完全一致；完整
+路线仍为 998 事件/390 候选，状态数量和各阶段首尾时间不变。部分候选 282（78+204），
+上次 295；增加 3 源、减少 16 源，减少项均只有 AwaitingOdometry。assessment 仅
+两个换门清空事件的发布时间有差异。回放期间另有离线编译/校验，且队列受异步
+VIO 到达影响，本次计数不作为速度或实时性能对比；原 3.035 s 接续空档仍未消除。
+
+6 次唯一名义关联均进入公共区域计算，名义交集面积约 0.0124 m²，其中 1 次来自
+完全相同源帧/变换，其余 5 次跨帧。独立脚本从原 VIO/标定及检测重建两路平面，
+按保留的原检测下标核对尺寸/误差，以半平面两两交点和 SciPy ConvexHull 面积
+计算复核 C++ 裁剪结果，6 项均一致。323 次部分额外误差检查仍全部为空，不能
+把名义交集非空解释为已取得安全通行区域。
+
+原录像覆盖了几何统一、排序及共同区域计算；之后仅补充 snapshot 消费后清空
+已移交几何及显式头文件依赖，最终版本再做完整 CTest/构建和实际节点验证。
+证据在 `unified_region_0p4x/` 的 `unified_region_verified.json`、
+`unified_region_frames.json`、`partial_region_budget_verified.json`、
+`frame_coverage_verified.json`、`annular_replay_comparison.json`、
+`mission_preview_summary.json`、`partial_minco_verified.json` 和
+`partial_source_comparison.json`。独立脚本为主仓库
+`.codex_tmp/verify_unified_region_replay.py`；最终实际节点报告为
+`unified_region_runtime_final/summary.json`。没有硬件部署或试飞。

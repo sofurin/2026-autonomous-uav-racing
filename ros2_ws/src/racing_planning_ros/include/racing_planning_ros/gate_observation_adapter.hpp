@@ -6,15 +6,31 @@
 #include <std_msgs/msg/header.hpp>
 
 #include <cstddef>
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace racing_planning_ros
 {
 
 class GateTrackEventAdmission;
 struct GateTrackEventSnapshotBuildResult;
+
+// Geometry retained alongside each sorted core observation. Nominal opening
+// dimensions are course assumptions, not measured free space. Circle roll has
+// no physical meaning. A negative in-plane bound explicitly means unavailable.
+struct GateApertureGeometry final
+{
+  std::size_t source_detection_index{0U};
+  std::array<double,3> world_width_axis{}, world_height_axis{};
+  double nominal_opening_width_m{0.0}, nominal_opening_height_m{0.0};
+  double nominal_opening_radius_m{0.0};
+  double source_center_uncertainty_m{-1.0};
+  double source_normal_uncertainty_rad{-1.0};
+  double in_plane_angle_uncertainty_rad{-1.0};
+};
 
 // A transform lookup result tied to one detector callback. The adapter still
 // verifies the raw batch index, source frame, target frame, and timestamp; the
@@ -94,6 +110,8 @@ public:
   std::uint64_t exact_event_time_token() const noexcept;
   std::uint32_t source_frame_index() const noexcept;
   const std::string & converted_world_frame_id() const noexcept;
+  // Same length/order as batch()->observations; empty for rejected/moved input.
+  const std::vector<GateApertureGeometry> & apertures() const noexcept;
 
   bool accepted() const noexcept
   {
@@ -120,6 +138,7 @@ private:
   GateObservationBatchRejectionReason rejection_reason_{
     GateObservationBatchRejectionReason::InternalFailure};
   std::optional<racing_planning::GateObservationBatch> batch_{};
+  std::vector<GateApertureGeometry> apertures_{};
   // Reversible ROS sec/nsec identity for the accepted event. It stays in the
   // ROS boundary envelope so the ROS-independent GateTrackSnapshot ABI does
   // not change. Zero means unavailable/rejected.
