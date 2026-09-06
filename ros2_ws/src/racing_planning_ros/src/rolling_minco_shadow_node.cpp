@@ -289,6 +289,7 @@ private:
     selector_.reset();
     admission_.reset();
     course_heading_rad_ = std::numeric_limits<double>::quiet_NaN();
+    preview_target_latched_ = false;
     if (preview_scope_->status() == MissionPreviewScope::Status::Active) {
       runtime_provenance_.tracker_source_instance = preview_scope_->source_instance();
       admission_ = std::make_unique<GateTrackEventAdmission>(
@@ -787,6 +788,28 @@ private:
         static_cast<unsigned long long>(track.geometry_revision));
     }
 
+    // A local preview has no course-start heading authority before acquiring
+    // its first target. Empty images during search must not freeze that frame.
+    // Retain all tracker evidence; refresh only the uncommitted selector frame
+    // on current, confirmed full geometry. After acquisition it stays fixed.
+    const double snapshot_time = snapshot_result.event->snapshot().snapshot_time_s();
+    if (preview_scope_ && !preview_target_latched_ &&
+      std::any_of(tracks.begin(), tracks.end(), [this, snapshot_time](const auto & track) {
+        return track.confirmed && !track.last_observation_partial &&
+               !track.geometry_held_from_prior_full_observation &&
+               track.last_seen_s == snapshot_time &&
+               track.quality >= configuration_.course.minimum_track_quality;
+      }))
+    {
+      selector_.reset();
+      try {
+        initialize_selector(event_state);
+      } catch (const std::exception & error) {
+        RCLCPP_ERROR(get_logger(), "local preview frame rejected: %s", error.what());
+        return PendingDetectionProcessStatus::Consumed;
+      }
+    }
+
     auto selected_result = try_select_gate_track_event(
       std::move(*snapshot_result.event), *selector_);
     if (!selected_result.accepted()) {
@@ -803,6 +826,9 @@ private:
         "shadow_selection_adapter", selection_message.rejection_reason,
         detections.source_frame_index, detections.header.stamp);
       return PendingDetectionProcessStatus::Consumed;
+    }
+    if (preview_scope_ && selection_message.message->has_active_target) {
+      preview_target_latched_ = true;
     }
 
     auto build_result = try_build_uncertified_rolling_minco_shadow_event(
@@ -835,6 +861,7 @@ private:
   racing_planning::GateTrackManagerProvenance runtime_provenance_{};
   std::unique_ptr<MissionPreviewScope> preview_scope_{};
   std::string mission_state_{};
+  bool preview_target_latched_{false};
   rclcpp::Publisher<racing_interfaces::msg::PlannerPreviewScope>::SharedPtr scope_publisher_{};
   rclcpp::Subscription<std_msgs::msg::UInt32>::SharedPtr epoch_subscription_{};
   rclcpp::Subscription<std_msgs::msg::String>::SharedPtr state_subscription_{};

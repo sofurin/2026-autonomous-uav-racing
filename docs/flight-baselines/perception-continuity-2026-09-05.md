@@ -762,3 +762,60 @@ centered 分别仍为 1524、1504、1123 次真值，逐帧全部相同。因此
 `estimates.csv`、`frames.json`；`annular_heading_0p4x/annular_replay_comparison.json`
 及 `frame_coverage_verified.json`。图中橙点是实际选中前景簇，后方环单独显示在
 原深度图中，不据此断言所有帧都没有前后环关联问题。
+
+## 2026-09-06 继续：搜索转向后的本地预览方向
+
+只修复评分时第四环虽然出现合格轨迹，仍有 256 个事件因 NoRobustHypothesis
+未形成目标。定位发现，局部预览在换门后的空图像时就固定了位置/朝向。随后飞机
+转向搜索，337.695876 s 观测相对旧方向横向约 -2.884 m，相对当时朝向仅 -0.470 m。
+旧局部方向使其不满足已有 0.75 m 初始横向约束。这是原录像 VIO/标定离线重建的
+几何诊断；不将离线重建说成运行时精确绑定见证。
+
+当且仅当可选 mission_epoch_preview_enabled 模式已启用、尚未取得首个目标，
+当前源帧有已确认且质量达标的完整几何时，使用该事件已封装 VIO 状态刷新局部
+selector 位置/朝向。保留 tracker/admission 证据。首次选择到 active target 后
+固定该坐标，直到下一 scope；缺证据或再转向不重新锚定已取得目标。默认关闭的
+全局模式不变，不生成穿越回执，也不把局部 slot 当作全局赛程进度。
+
+真实 ROS 节点测试新增“换门空图→90°搜索转向→确认目标”，在修复前失败，修复后
+可生成正确朝向的 MINCO；再次转动相机并表达同一世界门，目标和终点保持不变。
+原 1→2→3 合成前缀、scope 队列清理、重复事件、晚订阅、时间回退及默认关闭检查
+均通过。完整 planning_ros CTest 11/11 通过。合成小误差夹具不能代替硬件误差验证。
+
+### 最终同录像结果
+
+最终安装二进制的 `annular_heading_0p4x` 原到达顺序回放：13633 传感器事件、2938
+深度图、耗时 245.493 s、最大调度延迟 12.361 ms。源图序列完整，998 对完整框
+选择/规划结果的 scope、准确源时间和出处验证通过；慢速回放不证明实时性能。
+
+| 完整框数值候选 | 上轮欧氏距离修复 | 本轮 | 本轮首次—末次源时间 |
+| --- | ---: | ---: | --- |
+| 首阶段 | 24 | 24 | 279.127809—288.600052 s |
+| 第二阶段 | 87 | 87 | 299.940071—305.743551 s |
+| 第三阶段 | 122 | 122 | 307.878164—316.216444 s |
+| 第四阶段 | 0 | 157 | 337.762580—356.640508 s |
+| 合计 | 233 | 390 | 全部仍为单门前缀 |
+
+第四阶段现在可建立局部目标，但不连续，不能将首次/末次时间之间视为持续可用。
+全段仍有 273 次 RebindNoCandidate 和 112 次 RebindUncertainCandidate；保留拒绝，
+没有为增加候选降低位置误差、关联歧义或几何一致性门槛。
+
+部分框候选本次 300（85+215），原为 314：按准确 epoch/index 配对损失 16 个源帧、
+新增 2 个。损失帧在本次均只有 STATUS_AWAITING_ODOMETRY。2941 个 assessment 键
+相同，其中唯一字段差异为换门清空事件 (2,1221) 的发布时间；实际部分框几何没有
+变化。现有 bridge 只保存一个 pending assessment，新图会覆盖尚在等待 VIO 的图，
+因此同步等待/覆盖是下一项需用确定性到达顺序测试处理的问题；不将次数差归因于
+识别评分退化。部分框源假设、数值起点/过门点/终点及非候选清空检查通过。
+
+尚未完成：部分/完整表示统一关联、部分框 VIO 等待处理、真实混合多门前缀、机体
+连续净空与后方停止空间验证。未部署、未试飞、未调整旧控制速度或硬件参数；结构
+尺寸扰动试验仍暂停。旧控制穿越速度的下一步诊断需针对其实际状态转换与几何有效
+窗口，不能拿本轮 shadow 候选增长代替。
+
+证据：主仓库分析根目录下 `annular_support_0p5x/preview_heading_diagnosis.json`、
+`preview_heading_runtime_final/summary.json`，以及 `annular_heading_0p4x/` 的
+`replay_transport.json`、`mission_preview_summary.json`、`partial_minco_verified.json`、
+`partial_source_comparison.json`。完整回放和逐帧验证脚本保存在主仓库 `.codex_tmp/`
+的 `replay_real_passage.py`、`verify_replay_frame_coverage.py`、`verify_annular_replay.py`、
+`verify_mission_preview_replay.py`、`verify_partial_minco_replay.py` 和
+`compare_annular_partial_sources.py`。

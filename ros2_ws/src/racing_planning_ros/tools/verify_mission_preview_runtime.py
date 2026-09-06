@@ -93,12 +93,13 @@ def clock(ns):
     spin(.03)
 
 
-def odom(ns, x=0.):
+def odom(ns, x=0., yaw=0.):
     o = Odometry()
     o.header.stamp.sec, o.header.stamp.nanosec = divmod(ns, 10**9)
     o.header.frame_id, o.child_frame_id = 'global', 'imu'
     o.pose.pose.position.x, o.pose.pose.position.z = x, 1.
-    o.pose.pose.orientation.w = 1.
+    o.pose.pose.orientation.z = math.sin(yaw/2)
+    o.pose.pose.orientation.w = math.cos(yaw/2)
     op.publish(o)
     spin(.02)
 
@@ -123,9 +124,9 @@ def batch(ns, index, positions):
     return b
 
 
-def send(ns, index, positions, x=0.):
+def send(ns, index, positions, x=0., yaw=0.):
     clock(ns)
-    odom(ns, x)
+    odom(ns, x, yaw)
     before = len(results)
     dp.publish(batch(ns, index, positions))
     wait(lambda: len(results) > before)
@@ -179,8 +180,35 @@ try:
     second_source = result.tracker_source_instance
     assert second_source != first_source
     assert abs(result.terminal_stop_position_m.x - 4.) < 1e-9
-    # A takeoff transition also invalidates without inventing completion.
+    # Empty imagery at the epoch boundary must not permanently freeze the
+    # heading before the vehicle turns to find its first local preview target.
+    clock(12_500_000_000)
+    ep.publish(UInt32(data=2))
+    wait(lambda: scopes[-1].target_epoch == 2)
+    result = send(12_600_000_000, 15, [], x=2.5)
+    assert result.prefix_gate_count == 0
+    for i in (16, 17, 18):
+        result = send(12_700_000_000+(i-16)*100_000_000, i, [1.], x=2.5, yaw=math.pi/2)
+    assert result.prefix_gate_count == 1, 'search turn still uses empty-frame heading'
+    assert result.builder_status == 0
+    assert abs(result.terminal_stop_position_m.x - 2.5) < 1e-9
+    assert abs(result.terminal_stop_position_m.y - 1.5) < 1e-9
+    second_source = result.tracker_source_instance
+    # Once acquired, rotating the camera must not rotate the local course.
+    # Express the SAME world gate under the new camera heading (yaw zero).
     clock(13_000_000_000)
+    odom(13_000_000_000, x=2.5)
+    turned = batch(13_000_000_000, 19, [0.])
+    turned.detections[0].pose.position.y = 1.
+    turned.detections[0].pose.orientation.x = math.sqrt(.5)
+    turned.detections[0].pose.orientation.y = 0.
+    before = len(results)
+    dp.publish(turned)
+    wait(lambda: len(results) > before)
+    assert results[-1].prefix_gate_count == 1
+    assert abs(results[-1].terminal_stop_position_m.y - 1.5) < 1e-9
+    # A takeoff transition also invalidates without inventing completion.
+    clock(13_100_000_000)
     sp.publish(String(data='takeoff'))
     wait(lambda: scopes[-1].tracker_source_instance != second_source)
     count = len(scopes)
@@ -193,9 +221,9 @@ try:
     assert scopes[-1].tracker_source_instance == 0
     before = len(results)
     clock(14_000_000_000)
-    ep.publish(UInt32(data=2))
+    ep.publish(UInt32(data=3))
     odom(14_000_000_000)
-    dp.publish(batch(14_000_000_000, 15, [1.]))
+    dp.publish(batch(14_000_000_000, 20, [1.]))
     spin()
     assert len(results) == before
     assert not node.count_publishers('/fmu/in/trajectory_setpoint')
@@ -212,6 +240,8 @@ try:
                   synthetic_uncertainty_fixture_only=True,
                   incremental_prefix_counts=prefix_counts,
                   next_epoch_reconfirms_new_target=True, old_pending_and_source_rejected=True,
+                  empty_frame_search_turn_uses_current_heading=True,
+                  acquired_preview_frame_survives_later_camera_turn=True,
                   duplicate_epoch_and_takeoff_stable=True, late_subscriber_receives_scope=True,
                   clock_rollback_latches_closed=True, disabled_contract_preserved=True,
                   crossing_receipt_produced=False, path_clearance_checked=False)

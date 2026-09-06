@@ -135,7 +135,12 @@ so after latching its first target it kept trying to rebind that same target whe
 the mission moved to another gate. In this optional diagnostic mode, every
 changed target epoch or transition into `takeoff` starts a **new local preview**.
 It clears the selector, tracker and pending images, uses a fresh tracker source
-instance, and latches the next exact event's current VIO position/heading.
+instance, and initializes a provisional frame from an exact event's VIO state.
+Before first target acquisition, current confirmed full observations refresh
+that local position/heading, so empty imagery at the epoch boundary cannot freeze
+the heading before a search turn. Track evidence is retained during this frame
+refresh. Once the first target is acquired the frame stays fixed until the next
+scope; missing or ambiguous observations after acquisition cannot reanchor it.
 Source-order validation and the VIO buffer persist. Images before the reset time
 cannot establish the new scope. Repeated epoch/state values do not reset it.
 
@@ -161,6 +166,7 @@ epoch/lifecycle contract, and the two geometry representations are not yet merge
 synthetic gates/VIO with explicitly small synthetic uncertainty bounds. It
 checks actual MINCO prefix growth 1 → 2 → 3, new-target reconfirmation after an
 epoch boundary, withdrawal of queued/old source images, repeat/late-subscriber
-behavior, clock rollback without odometry, and absence of these new interfaces
+behavior, acquisition after an empty-frame search turn, a fixed acquired frame
+under a later camera turn, clock rollback without odometry, and absence of these new interfaces
 when disabled. Its synthetic bounds do not change the hardware profile or prove
 multi-gate recognition in recorded/live images.
