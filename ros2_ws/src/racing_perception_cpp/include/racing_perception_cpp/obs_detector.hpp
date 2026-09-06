@@ -217,11 +217,13 @@ detect_circular_ring(const std::vector<Eigen::Vector3d> &points,
     }
   }
 
+  // Use the stronger measured shape support, retaining the raw thin-band fit
+  // gate above. Neither score is a calibrated pose probability or clearance.
   Obstacle result{ObstacleKind::CircularRing,
                   estimate->center,
                   estimate->normal,
                   estimate->plane_rms,
-                  estimate->frame_score,
+                  std::max(estimate->frame_score, estimate->annular_support_score),
                   static_cast<int>(points.size()),
                   0.0,
                   0.0,

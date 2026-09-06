@@ -55,6 +55,10 @@ struct CircularRingEstimate {
   bool has_consistent_angular_radius = false;
   // NaN means too few well-sampled sectors to assess angular variation.
   double angular_radius_spread_ratio = std::numeric_limits<double>::quiet_NaN();
+  // Fraction of 36 sectors with enough points and consistent median radius,
+  // available only with strong circularity and no central return in this
+  // cluster. Zero means unavailable. This is shape evidence, not clearance.
+  double annular_support_score = 0.0;
 };
 
 // ============================================================
@@ -125,7 +129,7 @@ struct Obstacle {
   Eigen::Vector3d center{Eigen::Vector3d::Zero()};
   Eigen::Vector3d normal{Eigen::Vector3d::UnitZ()};
   double plane_rms = 0.0;
-  double quality = 0.0; // frame_score (square) or frame_score (ring)
+  double quality = 0.0; // frame_score (square); strongest supported ring score
   int cluster_size = 0;
   double width = 0.0;  // SquareFrame only
   double height = 0.0; // SquareFrame only

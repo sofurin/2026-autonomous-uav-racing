@@ -1283,6 +1283,49 @@ TEST(ObsDetector, RecordedFourthRingRemainsUsableAcrossClippedDepthFrames) {
   }
 }
 
+TEST(ObsDetector, RecordedWideRingQualityUsesMeasuredAnnularSupport) {
+  const auto config = rectangular_course_prior();
+  for (const char *file : {"fourth_ring_20260905_t345_768.txt",
+                           "fourth_ring_20260905_t351_095.txt"}) {
+    SCOPED_TRACE(file);
+    const auto points = load_recorded_depth_cluster(file);
+    const auto raw = estimate_circular_ring(
+        points, config.min_ring_points, config.min_ring_radius_m, config.max_ring_radius_m,
+        config.min_ring_score, config.max_plane_rms_m, config.max_ring_radial_rms_m,
+        config.min_ring_angular_coverage, config.max_ring_kurtosis);
+    ASSERT_TRUE(raw);
+    EXPECT_LT(raw->frame_score, .5);  // Reproduces the thin-band under-scoring.
+    const auto ring = detect_circular_ring(points, config);
+    ASSERT_TRUE(ring);
+    EXPECT_GE(ring->quality, .5);
+    EXPECT_NEAR((ring->center - raw->center).norm(), 0., 1e-12);
+    EXPECT_DOUBLE_EQ(ring->radius, raw->radius);
+    EXPECT_DOUBLE_EQ(ring->plane_rms, raw->plane_rms);
+    // Positive shape evidence does not bypass the existing low-level fit gate.
+    EXPECT_FALSE(estimate_circular_ring(
+        points, config.min_ring_points, config.min_ring_radius_m, config.max_ring_radius_m,
+        .65, config.max_plane_rms_m, config.max_ring_radial_rms_m,
+        config.min_ring_angular_coverage, config.max_ring_kurtosis));
+  }
+}
+
+TEST(ObsDetector, CentralClusterReturnPreventsAnnularQualityPromotion) {
+  auto points = load_recorded_depth_cluster("fourth_ring_20260905_t345_768.txt");
+  const auto config = rectangular_course_prior();
+  const auto before = detect_circular_ring(points, config);
+  ASSERT_TRUE(before);
+  points.push_back(before->center);  // No empty central part in this cluster.
+  const auto raw = estimate_circular_ring(
+      points, config.min_ring_points, config.min_ring_radius_m, config.max_ring_radius_m,
+      config.min_ring_score, config.max_plane_rms_m, config.max_ring_radial_rms_m,
+      config.min_ring_angular_coverage, config.max_ring_kurtosis);
+  ASSERT_TRUE(raw);
+  const auto ring = detect_circular_ring(points, config);
+  ASSERT_TRUE(ring);
+  EXPECT_DOUBLE_EQ(ring->quality, raw->frame_score);
+  EXPECT_LT(ring->quality, .5);
+}
+
 TEST(ObsDetector, RecordedFourthRingIsNotReclassifiedBySquareHypothesis) {
   // IR shows the same circular foreground at the depth where the flight
   // detector published a square. Exercise the normal shared-shape channel.

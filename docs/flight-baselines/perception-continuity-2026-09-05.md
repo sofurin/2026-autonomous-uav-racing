@@ -729,3 +729,36 @@ ROS 时间倒退和 source ID 耗尽会关闭预览；50 ms 墙钟检查保证�
 `euclidean_range_0p5x/mission_preview_summary.json`、`full_source_comparison.json`、
 `partial_minco_verified.json`、`frame_coverage_verified.json`，以及
 `mission_preview_0p5x/epoch_detection_quality.json`、`fourth_gate_probe/frames.json`。
+
+## 2026-09-06 继续：宽布圆环的公共形状评分
+
+第四阶段原始深度 339.997 s 的前景点簇有 2615 点，深度 1.120–1.776 m。
+拟合半径 0.7744 m、平面 RMS 0.03382 m、径向 RMS 0.10238 m，角覆盖 0.9167；
+窄环带分数只有 0.4371。原图与点簇投影表明，该次选中点簇没有包含后方圆环。
+宽布点分布在一个环带内，不能仅靠“点离零宽圆周很近”衡量形状支持。
+
+公共 detector 保留原 frame_score 及全部接纳/排除条件，追加 annular_support_score：
+已有圆形一致性通过（至少 24 个各有至少 8 点的扇区，扇区中位半径的 10–90%
+跨度不超过 0.18R），且此点簇没有半径 0.5R 内的回波，才统计中位半径相对全局
+中位值偏差不超过 0.18R 的扇区；至少 24 个时，以数量/36 作为额外形状支持分数。
+输出 quality 使用两种分数较大值；不改变拟合位置、法向、半径及误差界。
+这不是标定后的位姿概率；一个点簇的中心无回波也不证明其他障碍物或机体净空。
+
+使用已有两个真实宽环点簇新增先失败后通过的回归，并验证原始更严格窄环带门槛
+仍可拒绝它们；加入中心回波后不得提升评分。检测器 180 项、公共批次 10 项全部
+通过，已有方框/实心面板/裁切误判反例保持通过。未新增结构尺寸扰动测试。
+
+与下节搜索方向修复共同进行的最终 `annular_heading_0p4x` 回放包含 2938 张源图，
+准确源序列完整。相对 `euclidean_range_0p5x`，898 个公共批次只有圆环 quality /
+geometry_confidence 提升，几何及其他元数据变化为零。旧控制所用 valid、guidance、
+centered 分别仍为 1524、1504、1123 次真值，逐帧全部相同。因此公共形状评分已
+修正，但本轮不能声称旧控制器实际穿越提速。
+
+单独评分修复的中间回放 `annular_support_0p5x` 只收到 2925 个公共输出，存在 13
+张处理遗漏，不用于完整逐帧验收；它用于定位搜索方向问题。最终按 0.4 倍速重新
+回放，未修改相机源时间、到达顺序、算法处理频率门槛或硬件参数。
+
+证据：主仓库分析根目录下 `fourth_cluster_probe/annular_evidence.png`、
+`estimates.csv`、`frames.json`；`annular_heading_0p4x/annular_replay_comparison.json`
+及 `frame_coverage_verified.json`。图中橙点是实际选中前景簇，后方环单独显示在
+原深度图中，不据此断言所有帧都没有前后环关联问题。

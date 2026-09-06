@@ -19,6 +19,9 @@
 ///   6. shape evidence  — radial kurtosis rejects flat rectangular borders;
 ///                         a broad annulus can also be flat, so independently
 ///                         consistent sector radii can establish circularity.
+/// The raw thin-band frame score above remains an admission gate. An accepted
+/// hollow annulus can additionally report well-sampled sector support for the
+/// detector's overall shape score; this does not change its fitted geometry.
 
 #include "racing_perception_cpp/types.hpp"
 
@@ -195,6 +198,25 @@ inline std::optional<CircularRingEstimate> estimate_circular_ring(
                                 angular_radius_spread_ratio <= 0.18;
   }
 
+  // A broad fabric annulus need not concentrate its points on a thin
+  // circumference. Preserve the raw frame score and all admission gates;
+  // additionally count independently sampled, mutually consistent sectors.
+  // Empty center here concerns this cluster only, not free passage space.
+  double annular_support_score = 0.0;
+  const bool central_return_absent = std::all_of(
+      radial_error.begin(), radial_error.end(),
+      [radius](double error) { return error + radius > 0.5 * radius; });
+  if (consistent_angular_radius && central_return_absent) {
+    const size_t count = median_radii.size();
+    const double median = 0.5 * (median_radii[(count - 1) / 2] + median_radii[count / 2]);
+    const size_t supported = std::count_if(
+        median_radii.begin(), median_radii.end(), [median, radius](double value) {
+          return std::abs(value - median) <= 0.18 * radius;
+        });
+    if (supported >= 24)
+      annular_support_score = static_cast<double>(supported) / 36.0;
+  }
+
   // --- Rectangular-frame exclusion via radial-error kurtosis ------------
   // A near-square frame's border points pass every ring gate above (thin plane,
   // plausible radius, ring-band occupancy, angular coverage) because its border
@@ -257,7 +279,7 @@ inline std::optional<CircularRingEstimate> estimate_circular_ring(
   return CircularRingEstimate{center,          normal.normalized(), radius,
                               plane_rms,       radial_rms,          frame_score,
                               angular_coverage, consistent_angular_radius,
-                              angular_radius_spread_ratio};
+                              angular_radius_spread_ratio, annular_support_score};
 }
 
 } // namespace racing_perception_cpp
