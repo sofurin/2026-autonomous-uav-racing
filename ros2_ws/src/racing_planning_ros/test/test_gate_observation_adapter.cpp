@@ -222,6 +222,54 @@ TEST(GateObservationAdapter, ConvertsFullThreeDimensionalGeometryAndBounds)
   EXPECT_GE(observation.normal_angle_uncertainty_rad, 0.04 + 0.01);
 }
 
+TEST(GateObservationAdapter, EqualEuclideanRangesHaveEqualRotationalEnvelopes)
+{
+  auto axis = valid_rectangle_batch();
+  axis.detections.front().pose.position.x = 0.;
+  axis.detections.front().pose.position.y = 0.;
+  axis.detections.front().pose.position.z = 5.;
+  auto diagonal = axis;
+  diagonal.detections.front().pose.position.x = 3.;
+  diagonal.detections.front().pose.position.z = 4.;
+  auto a = try_make_gate_observation_batch(
+    axis, valid_transform(), valid_provenance(), valid_config());
+  auto b = try_make_gate_observation_batch(
+    diagonal, valid_transform(), valid_provenance(), valid_config());
+  ASSERT_TRUE(a.accepted());
+  ASSERT_TRUE(b.accepted());
+  // Direction can change arithmetic roundoff, not the geometric 5 m radius.
+  EXPECT_NEAR(a.batch()->observations.front().center_uncertainty_m,
+    b.batch()->observations.front().center_uncertainty_m, 1e-10);
+}
+
+TEST(GateObservationAdapter, TighterRangeStillEnclosesRotationAcrossScales)
+{
+  for (const double scale : {1e-150, 1e-5, 1., 1e6, 1e100}) {
+    for (const double angle : {1e-10, .035, 1., 3.141592653589793}) {
+      auto batch = valid_rectangle_batch();
+      auto & p = batch.detections.front().pose.position;
+      p.x = 3. * scale; p.y = -4. * scale; p.z = 12. * scale;
+      auto transform = valid_transform();
+      transform.rotation_uncertainty_rad = angle;
+      auto result = try_make_gate_observation_batch(
+        batch, transform, valid_provenance(), valid_config());
+      ASSERT_TRUE(result.accepted());
+      const long double norm = std::sqrt(
+        static_cast<long double>(p.x)*p.x + static_cast<long double>(p.y)*p.y +
+        static_cast<long double>(p.z)*p.z);
+      const long double geometric_bound = .08L +
+        static_cast<long double>(batch.detections.front().plane_rms_m) +
+        static_cast<long double>(transform.translation_uncertainty_m) + norm*angle;
+      const auto radius = result.batch()->observations.front().center_uncertainty_m;
+      EXPECT_GE(static_cast<long double>(radius), geometric_bound);
+      // Tightness regression prevents accidentally retaining the L1 envelope.
+      EXPECT_LE(static_cast<long double>(radius), geometric_bound +
+        1e-10L * std::max(1.L, norm));
+      EXPECT_GE(static_cast<long double>(radius), 2.L*norm*std::sin(angle/2.L));
+    }
+  }
+}
+
 TEST(GateObservationAdapter, MovedFromAcceptedConversionIsNotReusable)
 {
   auto source = try_make_gate_observation_batch(

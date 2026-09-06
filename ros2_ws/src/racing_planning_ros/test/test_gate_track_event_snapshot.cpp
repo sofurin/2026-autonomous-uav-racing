@@ -167,6 +167,44 @@ TEST(GateTrackEventSnapshot, RunsConversionUpdateSelectionAndShadowEndToEnd)
   EXPECT_TRUE(shadow.message->has_active_target);
 }
 
+TEST(GateTrackEventSnapshot, ConfirmsOffAxisGateWithoutRelaxingUncertaintyOrStability)
+{
+  // Same production error/stability limits as the NUC profile. The diagonal
+  // stationary gate is confirmable; a more distant or moving one is not.
+  for (int scenario = 0; scenario < 3; ++scenario) {
+    racing_planning::GateTrackConfig config;
+    config.confirmations_required = 3U;
+    config.association_distance_m = .75;
+    config.maximum_stable_center_deviation_m = .4;
+    config.maximum_stable_normal_angle_rad = .2;
+    config.maximum_identity_center_deviation_m = .75;
+    config.maximum_identity_normal_angle_rad = .35;
+    GateTrackEventAdmission admission{provenance(), config};
+    for (uint32_t i = 0; i < 3; ++i) {
+      auto batch = detection_batch(20, i*100000000U);
+      auto transform = transform_at(20, i*100000000U);
+      batch.source_frame_index = transform.source_frame_index = 19U+i;
+      transform.translation_uncertainty_m = .02;
+      transform.rotation_uncertainty_rad = .035;
+      auto & p = batch.detections.front().pose.position;
+      p.x = scenario == 1 ? 1.8 : .8;
+      p.y = scenario == 1 ? 1.8 : .8;
+      p.z = scenario == 1 ? 3. : 1.5;
+      if (scenario == 2 && i == 1) p.x += .2;
+      auto converted = try_make_gate_observation_batch(
+        batch, transform, provenance(), adapter_config());
+      ASSERT_TRUE(converted.accepted());
+      auto event = try_make_gate_track_event_snapshot(
+        "map", world_header(20, i*100000000U), std::move(converted), admission);
+      ASSERT_TRUE(event.accepted());
+      ASSERT_EQ(event.event->snapshot().tracks().size(), 1U);
+      const auto & track = event.event->snapshot().tracks().front();
+      EXPECT_EQ(track.confirmed, scenario == 0 && i == 2) << scenario << ":" << i;
+      EXPECT_GT(track.center_error_radius_m, .18);
+    }
+  }
+}
+
 TEST(GateTrackEventSnapshot, MovedFromSelectedResultIsNotAccepted)
 {
   auto conversion = try_make_gate_observation_batch(

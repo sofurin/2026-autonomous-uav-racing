@@ -284,6 +284,30 @@ double l1_magnitude_upper(const std::array<double, 3> & vector) noexcept
   return magnitude;
 }
 
+double euclidean_magnitude_upper(
+  const std::array<double, 3> & vector, const double l1_upper) noexcept
+{
+  const double scale = std::max({std::abs(vector[0]), std::abs(vector[1]),
+    std::abs(vector[2])});
+  if (scale == 0.0) return 0.0;
+  // Scaling avoids squared-distance overflow/underflow. Every ratio, square
+  // and sum is rounded outward under the adapter's checked binary64 profile.
+  double squared_upper = 0.0;
+  for (const double component : vector) {
+    const double ratio_upper = std::nextafter(
+      std::abs(component) / scale, std::numeric_limits<double>::infinity());
+    squared_upper = add_upper(squared_upper, multiply_upper(ratio_upper, ratio_upper));
+  }
+  const double root = std::nextafter(
+    std::sqrt(squared_upper), std::numeric_limits<double>::infinity());
+  // Check a downward bound on root^2 rather than assuming a libm error bound.
+  // If this cannot establish root >= sqrt(squared_upper), retain the L1 bound.
+  const double squared_lower = std::nextafter(
+    root * root, -std::numeric_limits<double>::infinity());
+  if (!std::isfinite(root) || !(squared_lower >= squared_upper)) return l1_upper;
+  return std::min(l1_upper, multiply_upper(scale, root));
+}
+
 bool finite_in_unit_interval(const double value) noexcept
 {
   return std::isfinite(value) && value >= 0.0 && value <= 1.0;
@@ -400,14 +424,19 @@ ObservationBuildStatus make_observation(
     return ObservationBuildStatus::InvalidDetection;
   }
 
-  const double source_range = l1_magnitude_upper(source_center);
-  if (!std::isfinite(source_range)) {
+  const double source_l1 = l1_magnitude_upper(source_center);
+  if (!std::isfinite(source_l1)) {
     return ObservationBuildStatus::InvalidUncertainty;
   }
+  // For relative rotation <= theta, displacement is bounded by
+  // 2*||p||_2*sin(theta/2) <= ||p||_2*theta. L1 adds orientation-dependent
+  // inflation without additional geometric coverage. Keep L1 for arithmetic
+  // roundoff below, whose operation-count proof uses component magnitudes.
+  const double source_range = euclidean_magnitude_upper(source_center, source_l1);
   const double rotation_center_error =
     multiply_upper(source_range, transform.rotation_uncertainty_rad);
   double numeric_scale = add_upper(
-    source_range, transform_translation_magnitude_upper);
+    source_l1, transform_translation_magnitude_upper);
   numeric_scale = add_upper(numeric_scale, 1.0);
   const double numeric_center_roundoff =
     multiply_upper(numeric_scale, kNumericRoundoffRelative);
