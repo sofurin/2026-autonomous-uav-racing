@@ -96,6 +96,7 @@ def evaluate(message, result, durations):
 
 def meets_policy(metrics, maximum_acceleration, maximum_tilt):
     return (metrics['nominal_contacts_inside'] and
+            1 <= len(metrics['contact_counts']) <= 3 and
             all(n == 1 for n in metrics['contact_counts']) and
             metrics['maximum_acceleration_m_s2'] <= maximum_acceleration and
             metrics['maximum_ideal_tilt_deg'] is not None and

@@ -53,6 +53,53 @@ def crossing_margin(coefficients, duration, gate_q, opening, yaw, extra, angular
     return normals, lower_support(corners, np.column_stack([normals, np.zeros(len(normals))]), angular_error) - np.sum(normals*opening, axis=1)-extra
 
 
+class RecordedGateEnvelopes:
+    """One event-time geometry/error source shared by audit and joint search."""
+    def __init__(self, root):
+        from passage_subset import Subset, header_ns
+        data = Subset(Path(root)/'subset.tar')
+        self.odom = [m for _, m in data.records('/ov_msckf/odomimu')]
+        data.tar.close()
+        self.times = [header_ns(m) for m in self.odom]
+        if not self.times or any(b <= a for a, b in zip(self.times, self.times[1:])):
+            raise ValueError('ordered VIO required')
+        self.params = json.loads((Path(root)/'recorded_openvins_parameters.json').read_text())
+        self.time_offset = round(self.params['openvins.camera_to_imu_offset_s']*1e9)
+        prefix = 'openvins.imu_from_camera_depth_optical.'
+        self.ep = np.array([self.params[prefix+'translation.'+k] for k in 'xyz'])
+        self.er = rotation({k: self.params[prefix+'rotation.'+k] for k in 'xyzw'})
+
+    def context_for(self, message, angular_error_rad, half_thickness_m):
+        if message['crossing_authorized'] or message['path_clearance_checked'] or len(message['planned_gates']) != 1:
+            raise ValueError('one-gate uncertified replay required')
+        gate = message['planned_gates'][0]
+        a = message['source_assessment']; stamp = message['header']['stamp']
+        query = stamp['sec']*10**9+stamp['nanosec']+self.time_offset
+        i = bisect.bisect_left(self.times, query)
+        if not 0 < i < len(self.times) or self.times[i]-self.times[i-1] > round(self.params['openvins.maximum_bracket_gap_s']*1e9):
+            raise ValueError('missing event-time VIO bracket')
+        fraction = (query-self.times[i-1])/(self.times[i]-self.times[i-1])
+        poses = [self.odom[j].pose.pose for j in (i-1, i)]
+        r = Slerp([0, 1], Rotation.concatenate([rotation({k: getattr(p.orientation, k) for k in 'xyzw'}) for p in poses]))(fraction)
+        head = sum(w*np.array([getattr(p.position, k) for k in 'xyz']) for w, p in zip((1-fraction, fraction), poses))
+        if np.linalg.norm(head-xyz(message['start_position'])) > 1e-7: raise ValueError('source head mismatch')
+        rm = r.as_matrix(); yaw = float(np.arctan2(rm[1, 0], rm[0, 0]))
+        opening = opening_without_body(message, gate)
+        q = rotation(gate['plane_pose']['orientation']); center = xyz(gate['plane_pose']['position'])
+        extra = gate['center_error_m']; local_pose = 0.
+        if gate['source_mask'] == 2:
+            local_pose = a['assumed_pose_error_m']; extra -= local_pose
+            world = center + q.apply(np.column_stack([opening, np.zeros(len(opening))]))
+            camera = (r*self.er).inv().apply(world-(head+r.apply(self.ep)))
+            extra = max(extra, self.params['openvins.transform_translation_uncertainty_m'] +
+                        self.params['openvins.transform_rotation_uncertainty_rad']*np.linalg.norm(camera, axis=1).max())
+        return dict(gate_rotation=q.as_matrix(), gate_center=center, opening_polygon=opening,
+                    extra_position_error_m=float(extra), center_offset_body_m=[0, 0, 0],
+                    attitude_error_rad=angular_error_rad,
+                    normal_padding_m=float(a['assumed_tracking_error_m']+a['assumed_safety_margin_m']+local_pose+half_thickness_m),
+                    yaw=yaw)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('dataset_root', type=Path)
@@ -67,16 +114,7 @@ def main():
     retimed = {(r['epoch'], r['frame']): r for r in json.loads((run/'retiming_audit_frames.json').read_text())}
     messages = [r['message'] for r in json.loads((run/'unified_plan_replay.json').read_text()) if r['message']['status'] == 1]
     if len(retimed) != len(messages): raise ValueError('retiming/source coverage mismatch')
-    from passage_subset import Subset, header_ns
-    data = Subset(args.dataset_root/'subset.tar')
-    odom = [m for _, m in data.records('/ov_msckf/odomimu')]
-    times = [header_ns(m) for m in odom]
-    if any(b <= a for a, b in zip(times, times[1:])): raise ValueError('ordered VIO required')
-    params = json.loads((args.dataset_root/'recorded_openvins_parameters.json').read_text())
-    time_offset = round(params['openvins.camera_to_imu_offset_s']*1e9)
-    prefix = 'openvins.imu_from_camera_depth_optical.'
-    ep = np.array([params[prefix+'translation.'+k] for k in 'xyz'])
-    er = rotation({k: params[prefix+'rotation.'+k] for k in 'xyzw'})
+    contexts = RecordedGateEnvelopes(args.dataset_root)
     rows, skipped = [], Counter()
     for index, m in enumerate(messages):
         if m['crossing_authorized'] or m['path_clearance_checked'] or len(m['planned_gates']) != 1:
@@ -87,30 +125,9 @@ def main():
         selected = retimed[(m['target_epoch'], m['source_frame_index'])]['selected']
         if selected is None:
             skipped['no_retimed_candidate'] += 1; continue
-        a = m['source_assessment']; stamp = m['header']['stamp']
-        query = stamp['sec']*10**9+stamp['nanosec']+time_offset
-        i = bisect.bisect_left(times, query)
-        if not 0 < i < len(times) or times[i]-times[i-1] > round(params['openvins.maximum_bracket_gap_s']*1e9):
-            raise ValueError('missing event-time VIO bracket')
-        fraction = (query-times[i-1])/(times[i]-times[i-1])
-        poses = [odom[j].pose.pose for j in (i-1, i)]
-        r = Slerp([0, 1], Rotation.concatenate([rotation({k: getattr(p.orientation, k) for k in 'xyzw'}) for p in poses]))(fraction)
-        head = sum(w*np.array([getattr(p.position, k) for k in 'xyz']) for w, p in zip((1-fraction, fraction), poses))
-        if np.linalg.norm(head-xyz(m['start_position'])) > 1e-7: raise ValueError('source head mismatch')
-        rm = r.as_matrix(); yaw = float(np.arctan2(rm[1, 0], rm[0, 0]))
-        opening = opening_without_body(m, gate)
-        q = rotation(gate['plane_pose']['orientation']); center = xyz(gate['plane_pose']['position'])
-        extra = gate['center_error_m']
-        local_pose = 0.
-        if gate['source_mask'] == 2:
-            local_pose = a['assumed_pose_error_m']; extra -= local_pose
-            # The recovered aperture encloses all possible body-eroded center
-            # regions. Its farthest vertex bounds the expanded region's range.
-            world = center + q.apply(np.column_stack([opening, np.zeros(len(opening))]))
-            camera = (r*er).inv().apply(world-(head+r.apply(ep)))
-            extra = max(extra, params['openvins.transform_translation_uncertainty_m'] +
-                        params['openvins.transform_rotation_uncertainty_rad']*np.linalg.norm(camera, axis=1).max())
-        normal_padding = a['assumed_tracking_error_m']+a['assumed_safety_margin_m']+local_pose+args.gate_half_thickness_m
+        context = contexts.context_for(m, angular, args.gate_half_thickness_m)
+        q = Rotation.from_matrix(context['gate_rotation']); center = context['gate_center']
+        opening = context['opening_polygon']; yaw = context['yaw']; extra = context['extra_position_error_m']
         variants = {}
         original_start_velocity = None
         for name, samples, durations in [('original', [xyz(p) for p in m['trajectory_samples']], m['piece_durations_s']),
@@ -122,8 +139,7 @@ def main():
             expected = np.array([xyz(m['start_position']), xyz(gate['crossing_target']), xyz(m['terminal_position'])])
             if np.max(np.linalg.norm(np.array(samples)[[0, 32, 64]]-expected, axis=1)) > 1e-7:
                 raise ValueError('re-timed source waypoints mismatch')
-            result = check_gate_envelope(pieces, durations, q.as_matrix(), center, opening, float(extra),
-                                         [0, 0, 0], angular, float(normal_padding), yaw)
+            result = check_gate_envelope(pieces, durations, **context)
             normals, supports = crossing_margin(pieces[0], durations[0], q, opening, yaw, float(extra), angular)
             target = q.inv().apply(xyz(gate['crossing_target'])-center)[:2]
             result['center_crossing_margin_m'] = float(np.min(normals @ target + supports))

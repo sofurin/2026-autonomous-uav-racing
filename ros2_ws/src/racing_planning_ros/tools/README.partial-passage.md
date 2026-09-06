@@ -466,3 +466,26 @@ geometry is explicitly unsupported. Existing position/error budgets stay applied
 Seven tests include a rear-body counterexample where center passage alone looks
 acceptable. Results are `swept_gate_ANGLEdeg_THICKNESSm.json` and `*_frames.json`.
 All outputs remain detached diagnostics with no flight or path-clearance authority.
+
+## Joint conditional time selection
+
+```bash
+python3 -s tools/test_joint_gate_search.py
+python3 -s tools/joint_gate_candidate_search.py DATASET_ROOT rectangle_score_0p4x \
+  PATH_TO/offline_minco_resolve --maximum-acceleration 3 --maximum-ideal-tilt-deg 15 \
+  --attitude-error-deg 5 --gate-half-thickness-m 0
+```
+
+Use the matching prior swept-gate audit as a regression baseline. The search
+shares `RecordedGateEnvelopes` with that audit and continues past candidates
+that satisfy dynamics but fail the whole-body condition. Only `enclosed`, with
+all dynamic/nominal contact conditions satisfied, can be selected. Missing or
+empty contact records and unresolved interval work never pass.
+
+The bounded search order preserves approach times first; remaining cases may
+extend the approach as documented. This is a one-gate recorded-data prototype,
+not validated multi-gate online planning or a globally fastest route. Outputs
+`joint_gate_search_ANGLEdeg_THICKNESSm.json` / `*_frames.json` are detached
+conditional diagnostics. General algorithms and synthetic tests do not establish
+cross-dataset or real-flight robustness; keep independent validation separate
+from repeated improvement on this same bag.
