@@ -1137,3 +1137,10 @@ VIO 到达影响，本次计数不作为速度或实时性能对比；原 3.035 
 `partial_source_comparison.json`。独立脚本为主仓库
 `.codex_tmp/verify_unified_region_replay.py`；最终实际节点报告为
 `unified_region_runtime_final/summary.json`。没有硬件部署或试飞。
+## 2026-09-06: unified full/partial shadow acceptance
+
+The successor pipeline, completed offline verification, exact-source replay
+measurements, and remaining confidence/clearance limits are documented in
+[unified-passage-shadow-2026-09-06.md](unified-passage-shadow-2026-09-06.md).
+This replaces the earlier two-planner preview only in the optional unified
+shadow path; hardware launch and the old controller remain unchanged.

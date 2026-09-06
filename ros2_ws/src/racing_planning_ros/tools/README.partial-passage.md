@@ -284,3 +284,67 @@ behavior, acquisition after an empty-frame search turn, a fixed acquired frame
 under a later camera turn, clock rollback without odometry, and absence of these new interfaces
 when disabled. Its synthetic bounds do not change the hardware profile or prove
 multi-gate recognition in recorded/live images.
+# Unified full/partial shadow pipeline (2026-09-06)
+
+`unified_passage_shadow_node` is the optional replacement for the separate full
+and partial shadow planning paths. It joins `GateDetectionArray` and
+`PartialPassageAssessment` by exact source stamp/index, obtains one event-time
+OpenVINS transform, merges same-image evidence, updates one obstacle store, and
+calls one MINCO builder for a currently confirmed prefix of one to three gates.
+Full → partial → full changes evidence fields, not the target ID or confirmation
+counter. Two products from one image supply only one support sample.
+
+The detector producers remain separate because complete apertures and partial
+regions carry different evidence. Neither producer owns the new target history
+or chooses a planner. The legacy shadow executables remain available for baseline
+comparison; do not start them as additional planners in a unified replay. The old
+controller continues using its existing public detector topics.
+
+The node publishes only `/planning/shadow/unified_passage_result`. Every output
+has `shadow_only=true`, `candidate_only=true`, `crossing_authorized=false`, and
+`path_clearance_checked=false`. Invalid/missing/ambiguous/stale input clears all
+trajectory and gate geometry, including the transient-local last message.
+`source_mask` is 1 for complete, 2 for partial, and 3 for same-image merged
+evidence. Unknown angular errors remain negative. `error_region_checked` checks
+only the additional isotropic positional erosion of the nominal plane region;
+it does not include all orientation/body/path uncertainty. A numerical candidate
+may still be emitted when that diagnostic region is empty, explicitly without
+crossing authorization.
+
+Association uses fixed 0.3 m / 0.2 rad nominal anchors, equivalent rectangular
+in-plane axes, three image samples spanning 0.15 s, a 0.3 s support gap, and 0.5 s
+source/steady freshness. At most eight records and 32 joined images are retained.
+Only current-image confirmed geometry enters the prefix. A missing active gate
+cannot be replaced by the next gate. Mission epoch/takeoff resets the scope;
+these events are diagnostic boundaries, not verified crossing receipts.
+
+An unavailable/rejected full conversion cannot provide negative evidence about
+the independently valid partial region. Conversely, a valid same-image conflicting
+full observation makes the merged image ambiguous. Missing topic counterparts
+wait for pairing or expire; they never confirm anything.
+
+The shipped `config/unified_passage_shadow_recorded_20260905.yaml` defaults to
+`enabled: false`; it is not included in any hardware launch. Its extrinsics and
+error assumptions refer only to the recorded session. After building/installing
+the new interfaces and planning package, the offline tools are:
+
+```bash
+export ROS_LOCALHOST_ONLY=1 ROS_DOMAIN_ID=183
+python3 -s tools/replay_unified_passage.py DATASET_ROOT 0.4 unified_pipeline \
+  --perception-prefix /tmp/passage-runtime-install/racing_perception_cpp \
+  --planning-binary /tmp/passage-minco-build/racing_planning_ros/unified_passage_shadow_node
+python3 -s tools/verify_unified_passage_replay.py DATASET_ROOT unified_pipeline unified_region_0p4x
+
+export ROS_DOMAIN_ID=186
+python3 -s tools/verify_unified_passage_runtime.py \
+  /tmp/passage-minco-build/racing_planning_ros/unified_passage_shadow_node \
+  DATASET_ROOT/partial_queue_0p4x/assessment_replay.json DATASET_ROOT/unified_runtime
+```
+
+Run these commands from the package source directory after sourcing the isolated
+ROS install. The replay dataset includes `subset.tar`, recorded detector/OpenVINS
+parameter JSON, and the adjacent `passage_shadow_20260905/partial_passage_assessment.yaml`
+used by the earlier baseline. All sensor timestamps and arrival ordering are
+preserved. Host scheduling pauses shift the wall schedule instead of bursting
+through the detector rate limit; transport statistics include that shift. This
+replay does not establish real-time processing speed or flight readiness.

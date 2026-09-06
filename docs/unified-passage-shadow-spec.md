@@ -81,15 +81,21 @@ workspace. Runtime verification uses localhost-only ROS domains with no vehicle.
 
 ## Success criteria / boundaries
 
-- [ ] Partial → full → partial keeps ID, support and candidate availability when
+- [x] Partial → full → partial keeps ID, support and candidate availability when
   each current observation meets the same stated conditional admission rules.
-- [ ] Same source image on two streams never supplies two confirmations.
-- [ ] 1 → 2 → 3 observed-gate prefix uses one MINCO builder; ambiguity/missing
+- [x] Same source image on two streams never supplies two confirmations.
+- [x] 1 → 2 → 3 observed-gate prefix uses one MINCO builder; ambiguity/missing
   geometry truncates or withdraws the prefix without substituting another ID.
-- [ ] Late VIO, duplicates, absences, expiry, reset, shape conflicts and next-gate
+- [x] Late VIO, duplicates, absences, expiry, reset, shape conflicts and next-gate
   observations cannot revive old output or inherit an unrelated identity.
-- [ ] Actual-node integration and exact-source recorded replay pass; old detector
+- [x] Actual-node integration and exact-source recorded replay pass; old detector
   outputs are unchanged; measurements and unresolved constraints are documented.
+
+Accepted offline results and limitations are recorded in
+`docs/flight-baselines/unified-passage-shadow-2026-09-06.md`. The recording contains
+only one-gate eligible prefixes; the one/two/three-gate behavior is verified with
+synthetic actual-node fixtures. The remaining low-quality hold and physical error
+bounds are not declared solved by this architectural unification.
 
 Always test each increment and inspect the diff before committing. Continue the
 already authorized offline work without intermediate approval gates. Do not
