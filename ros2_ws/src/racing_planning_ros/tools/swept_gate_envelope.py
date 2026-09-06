@@ -64,11 +64,48 @@ def attitude_change_bound(acceleration, jerk, duration, lo, hi):
     return float(np.sqrt(kz*kz+kx*kx+kz*kx)*duration*(hi-lo)/2 + 1e-9)
 
 
+def slab_support_margin(local, lo, hi, corners, edge_normals, edge_bounds,
+                        edge_errors, angle, padding):
+    """Lower-bound edge clearance only for points with |gate-normal z|<=padding.
+
+    For every lambda, e.p >= (e+lambda*n).p - |lambda|*padding in
+    the slab. Support the WHOLE uncertain body/trajectory in the mixed direction,
+    then maximize these valid lower bounds. No fitted plane/uncertainty changes.
+    Finite multipliers can miss a certificate; they cannot enlarge free space.
+    """
+    local=np.asarray(local,dtype=float); corners=np.asarray(corners,dtype=float)
+    normals=np.asarray(edge_normals,dtype=float); bounds=np.asarray(edge_bounds,dtype=float)
+    errors=np.asarray(edge_errors,dtype=float)
+    if (local.shape!=(6,3) or corners.shape!=(8,3) or normals.ndim!=2 or
+            normals.shape[1]!=2 or not 1<=len(normals)<=32 or
+            bounds.shape!=(len(normals),) or errors.shape!=(len(normals),) or
+            not np.all(np.isfinite(np.r_[local.ravel(),corners.ravel(),normals.ravel(),bounds,errors])) or
+            np.any(abs(np.linalg.norm(normals,axis=1)-1)>1e-9) or np.any(errors<0) or
+            not 0<=lo<=hi<=1 or not 0<=angle<=np.pi or not np.isfinite(padding) or padding<0):
+        raise ValueError('finite bounded slab-support geometry required')
+    weights=np.array([-4.,-2.,-1.,-.75,-.5,-.375,-.25,-.125,-.0625,0.,
+                       .0625,.125,.25,.375,.5,.75,1.,2.,4.])
+    directions=np.concatenate([np.broadcast_to(normals[:,None,:],(len(normals),len(weights),2)),
+                               np.broadcast_to(weights[None,:,None],(len(normals),len(weights),1))],axis=2).reshape(-1,3)
+    lengths=np.linalg.norm(directions,axis=1)
+    coefficients=local@directions.T
+    if lo==hi:
+        position=poly.polyval(lo,coefficients)
+        position-=1e-9*max(1.,float(np.max(abs(position))))
+    else:
+        position,_=polynomial_bounds(coefficients,lo,hi)
+    support=lower_support(corners,directions/lengths[:,None],angle)*lengths
+    lower=(position+support).reshape(len(normals),len(weights))-abs(weights)*padding
+    per_edge=np.max(lower,axis=1)-bounds-errors
+    return float(min(per_edge)-1e-9*max(1.,float(np.max(abs(lower)))))
+
+
 def check_gate_envelope(pieces, durations, gate_rotation, gate_center, opening_polygon,
                         extra_position_error_m, center_offset_body_m, attitude_error_rad,
                         normal_padding_m, yaw, max_intervals=4096, *,
                         body_dimensions_m=(.4, .4, .2), body_padding_m=(0., 0., 0.),
-                        extra_normal_position_error_m=None, edge_position_errors_m=None):
+                        extra_normal_position_error_m=None, edge_position_errors_m=None,
+                        use_slab_clipped_support=False):
     """Require the whole body projection inside the opening while it may overlap.
 
     The polygon already includes tracking/safety/local error erosion, but NO body
@@ -80,6 +117,8 @@ def check_gate_envelope(pieces, durations, gate_rotation, gate_center, opening_p
     A separate normal error changes only the plane-interaction window; edge
     erosion still uses extra_position_error_m. None retains the isotropic model.
     Optional per-edge errors follow polygon edge order and override only erosion.
+    Slab-clipped support is opt-in; it retains all uncertainty and limits the
+    checked body points to those that may interact with the padded gate plane.
     """
     matrix = np.asarray(gate_rotation, dtype=float)
     center = np.asarray(gate_center, dtype=float)
@@ -150,6 +189,9 @@ def check_gate_envelope(pieces, durations, gate_rotation, gate_center, opening_p
             possible_intervals += 1
             along_min, _ = polynomial_bounds(local[:, :2] @ normals.T, lo, hi)
             margin = float(np.min(along_min + support[:-2] - bounds - edge_errors))
+            if use_slab_clipped_support and margin <= 1e-8:
+                margin=max(margin,slab_support_margin(local,lo,hi,corners,normals,
+                                                     bounds,edge_errors,angle,padding))
             if margin > 1e-8:
                 min_margin = margin if min_margin is None else min(min_margin, margin)
                 continue
@@ -157,6 +199,9 @@ def check_gate_envelope(pieces, durations, gate_rotation, gate_center, opening_p
             instantaneous = lower_support(corners, axes, attitude_error_rad)
             touches = position[2]+instantaneous[-2] <= padding and position[2]-instantaneous[-1] >= -padding
             mid_margin = float(np.min(normals @ position[:2]+instantaneous[:-2]-bounds-edge_errors))
+            if use_slab_clipped_support and touches and mid_margin < -1e-8:
+                mid_margin=max(mid_margin,slab_support_margin(local,mid,mid,corners,normals,
+                                                             bounds,edge_errors,attitude_error_rad,padding))
             if touches and mid_margin < -1e-8:
                 return report('envelope_condition_failed', witness_time_s=elapsed+mid*duration,
                               witness_margin_m=mid_margin)
