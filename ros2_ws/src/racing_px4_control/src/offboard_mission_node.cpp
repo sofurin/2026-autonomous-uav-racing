@@ -88,6 +88,8 @@ public:
       "gate_search_vertical_min_altitude_m", 0.0);
     config.gate_search_vertical_rate_m_s = declare_parameter(
       "gate_search_vertical_rate_m_s", 0.0);
+    config.gate_search_vertical_half_span_m = declare_parameter(
+      "gate_search_vertical_half_span_m", 0.25);
     config.gate_search_align_vertical_band_m = declare_parameter(
       "gate_search_align_vertical_band_m", 0.35);
     config.gate_search_vertical_step_m = declare_parameter(

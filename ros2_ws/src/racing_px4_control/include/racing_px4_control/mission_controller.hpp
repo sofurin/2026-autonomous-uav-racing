@@ -142,6 +142,8 @@ struct MissionConfig
   double gate_search_yaw_rate_rad_s{0.35};
   double gate_search_vertical_min_altitude_m{0.0};
   double gate_search_vertical_rate_m_s{0.0};
+  // Blind scans stay local to the search entry or latest measured correction.
+  double gate_search_vertical_half_span_m{0.25};
   // During acquisition, coarse vertical corrections move the vehicle into the
   // gate's height band before the anchored GateAlign controller takes over.
   double gate_search_align_vertical_band_m{0.35};
@@ -353,6 +355,7 @@ private:
   double search_vertical_direction_{1.0};
   bool search_is_reacquisition_{false};
   double search_vertical_min_altitude_m_{0.0};
+  double search_vertical_center_altitude_m_{0.0};
   double search_vertical_max_altitude_m_{0.0};
   bool gate_acquire_started_{false};
   // Result of the most recent acquisition evaluation.  This distinguishes a
