@@ -5,6 +5,7 @@
 
 #include "racing_perception_cpp/circular_ring_geometry.hpp"
 #include "racing_perception_cpp/clipped_frame_geometry.hpp"
+#include "racing_perception_cpp/clipped_ring_geometry.hpp"
 #include "racing_perception_cpp/depth_geometry.hpp"
 #include "racing_perception_cpp/euclidean_clustering.hpp"
 #include "racing_perception_cpp/obs_guidance.hpp"
@@ -420,7 +421,8 @@ inline std::vector<Obstacle> detect_obstacles(
         ObstacleKind::SquareFrame, ObstacleKind::CircularRing},
     DetectorTiming *timing = nullptr,
     std::vector<Obstacle> *ring_continuations = nullptr,
-    const FrameContinuationContext *frame_continuation = nullptr) {
+    const FrameContinuationContext *frame_continuation = nullptr,
+    const RingContinuationContext *ring_context = nullptr) {
   if (ring_continuations)
     ring_continuations->clear();
   using Clock = std::chrono::steady_clock;
@@ -490,6 +492,43 @@ inline std::vector<Obstacle> detect_obstacles(
   if (std::find(enabled_kinds.begin(), enabled_kinds.end(),
                 ObstacleKind::SquareFrame) != enabled_kinds.end())
     recover_fragmented_square_frames(points, clusters, config, observations, timing);
+
+  if (ring_context && std::find(enabled_kinds.begin(),enabled_kinds.end(),
+      ObstacleKind::CircularRing)!=enabled_kinds.end()) {
+    const auto started=Clock::now();
+    const auto& ref=ring_context->reference;
+    std::vector<Eigen::Vector3d> support;
+    std::vector<size_t> owners;
+    for(size_t i=0;i<clusters.size();++i) {
+      const auto& observation=observations[i];
+      // An independently measured complete rectangle or a different strong
+      // circle cannot donate points to a continuation hypothesis.
+      if(observation && !observation->partial &&
+          (observation->kind==ObstacleKind::SquareFrame ||
+           observation->has_consistent_angular_radius))continue;
+      size_t compatible=0;
+      for(int index:clusters[i]) {
+        const Eigen::Vector3d delta=points[index]-ref.center;
+        const double plane=delta.dot(ref.normal);
+        const double radius=(delta-plane*ref.normal).norm();
+        if(std::abs(plane)<.12 && radius>.5*ref.radius && radius<1.4*ref.radius)
+          ++compatible;
+      }
+      if(compatible<50 || compatible<.9*clusters[i].size())continue;
+      owners.push_back(i);
+      for(int index:clusters[i])support.push_back(points[index]);
+    }
+    if(auto continuation=continue_clipped_ring(support,ref,ring_context->camera,
+        ring_context->width,ring_context->height,config)) {
+      for(size_t i:owners)observations[i].reset();
+      if(!owners.empty())observations[owners.front()]=*continuation;
+      if(ring_continuations)ring_continuations->erase(std::remove_if(
+        ring_continuations->begin(),ring_continuations->end(),[&](const auto& o){
+          return (o.center-ref.center).norm()<ref.radius;
+        }),ring_continuations->end());
+    }
+    if(timing)timing->ring_ms+=1000.*std::chrono::duration<double>(Clock::now()-started).count();
+  }
 
   if (frame_continuation) {
     const auto continuation_started = Clock::now();

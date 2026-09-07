@@ -142,6 +142,14 @@ TEST(GateDetectionBatch, CircleUsesShapeSpecificRadiusAndFallbackConfidence) {
               1e-9);
 }
 
+TEST(GateDetectionBatch, CircleContinuationKeepsItsPartialMarker) {
+  auto obstacle=circle_obstacle();obstacle.partial=true;
+  obstacle.guidance_confidence=.6;
+  const auto detection=try_make_gate_detection(obstacle,test_config());
+  ASSERT_TRUE(detection);EXPECT_TRUE(detection->is_partial);
+  EXPECT_EQ(detection->shape,racing_interfaces::msg::GateDetection::SHAPE_CIRCLE);
+}
+
 TEST(GateDetectionBatch, InvalidCandidateIsDroppedAndMakesBatchDegraded) {
   auto invalid = rectangle_obstacle();
   invalid.center.x() = std::numeric_limits<double>::quiet_NaN();

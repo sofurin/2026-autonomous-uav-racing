@@ -26,6 +26,10 @@ parser.add_argument('rate',type=float)
 parser.add_argument('run')
 parser.add_argument('--perception-prefix',type=Path)
 parser.add_argument('--planning-binary',type=Path)
+parser.add_argument('--begin-offset-s',type=float,default=267.)
+parser.add_argument('--end-offset-s',type=float,default=365.)
+parser.add_argument('--partial-profile',type=Path)
+parser.add_argument('--shadow-profile',type=Path)
 parser.add_argument('--lookahead-detection-divisor',type=int,choices=range(1,31),
     help='Offline detector scheduling comparison; omit to preserve recorded parameters.')
 parser.add_argument('--full-frame-batch-every-frame',action='store_true',
@@ -38,7 +42,8 @@ perception=args.perception_prefix or Path(get_package_prefix('racing_perception_
 planning=args.planning_binary or Path(get_package_prefix('racing_planning_ros'))/'lib/racing_planning_ros/unified_passage_shadow_node'
 parameters=json.loads((root/'recorded_parameters.json').read_text())
 old=parameters['/square_gate_detector']
-profile=yaml.safe_load((root.parent/'passage_shadow_20260905/partial_passage_assessment.yaml').read_text())['partial_passage_assessment']['ros__parameters']
+profile_path=args.partial_profile or root.parent/'passage_shadow_20260905/partial_passage_assessment.yaml'
+profile=yaml.safe_load(profile_path.read_text())['partial_passage_assessment']['ros__parameters']
 camera_params={k:base+v for k,v in dict(depth_topic='depth',camera_info_topic='info',
     target_epoch_topic='epoch',mission_state_topic='state',expected_shape_topic='shape').items()}
 profile.update(camera_params,assessment_topic=base+'assessment',use_sim_time=True)
@@ -51,7 +56,7 @@ for key in list(old):
     if key.endswith('_topic') and key not in camera_params:old[key]=base+'unified/'+key
 configs=[('partial_passage_assessment',str(perception/'lib/racing_perception_cpp/partial_passage_assessment'),profile),
     ('square_gate_detector',str(perception/'lib/racing_perception_cpp/square_gate_detector'),old)]
-cfg=Path(__file__).resolve().parents[1]/'config/unified_passage_shadow_recorded_20260905.yaml'
+cfg=args.shadow_profile or Path(__file__).resolve().parents[1]/'config/unified_passage_shadow_recorded_20260905.yaml'
 unified=yaml.safe_load(cfg.read_text())['unified_passage_shadow']['ros__parameters']
 unified.update(json.loads((root/'recorded_openvins_parameters.json').read_text()))
 unified.update(enabled=True,use_sim_time=True)
@@ -68,7 +73,8 @@ input_topics={
     '/camera/realsense2_camera/depth/camera_info':'info','/ov_msckf/odomimu':'odom',
     '/offboard_mission/target_epoch':'epoch','/offboard_mission/state':'state',
     '/offboard_mission/expected_gate_shape':'shape'}
-begin=dataset.t0+267_000_000_000; end=dataset.t0+365_000_000_000
+assert 0<=args.begin_offset_s<args.end_offset_s
+begin=dataset.t0+round(args.begin_offset_s*1e9); end=dataset.t0+round(args.end_offset_s*1e9)
 events=[];preload=[]
 for name in input_topics:
     records=list(dataset.raw(name)); earlier=[r for r in records if r[0]<begin]

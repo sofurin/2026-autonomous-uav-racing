@@ -214,13 +214,13 @@ try_make_gate_detection(const Obstacle &obstacle,
         static_cast<float>(config.rectangle_opening_height_m);
     message.is_partial = obstacle.partial;
   } else if (obstacle.kind == ObstacleKind::CircularRing) {
-    if (obstacle.partial || !finite_positive(obstacle.radius))
+    if (!finite_positive(obstacle.radius))
       return std::nullopt;
     message.shape = racing_interfaces::msg::GateDetection::SHAPE_CIRCLE;
     message.measured_ring_radius_m = static_cast<float>(obstacle.radius);
     message.nominal_opening_radius_m =
         static_cast<float>(config.circle_opening_radius_m);
-    message.is_partial = false;
+    message.is_partial = obstacle.partial;
   } else {
     return std::nullopt;
   }

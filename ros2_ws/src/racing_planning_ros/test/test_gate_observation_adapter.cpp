@@ -576,7 +576,7 @@ TEST(GateObservationAdapter, OutputIsInvariantToDetectorCandidatePermutation)
   }
 }
 
-TEST(GateObservationAdapter, UsesCircleSpecificBoundsAndRejectsPartialCircle)
+TEST(GateObservationAdapter, UsesCircleSpecificBoundsAndPreservesPartialCircle)
 {
   auto circle_batch = valid_rectangle_batch();
   circle_batch.detections.clear();
@@ -591,9 +591,9 @@ TEST(GateObservationAdapter, UsesCircleSpecificBoundsAndRejectsPartialCircle)
   EXPECT_GE(observation.normal_angle_uncertainty_rad, 0.03 + 0.01);
 
   circle_batch.detections.front().is_partial = true;
-  expect_rejection(
-    circle_batch, valid_transform(), valid_provenance(), valid_config(),
-    GateObservationBatchRejectionReason::InvalidDetection);
+  const auto partial=try_make_gate_observation_batch(
+    circle_batch,valid_transform(),valid_provenance(),valid_config());
+  ASSERT_TRUE(partial.accepted());EXPECT_TRUE(partial.batch()->observations.front().partial);
 }
 
 TEST(GateObservationAdapter, AcceptsFittedCircleRadiusBelowNominalOpeningRadius)

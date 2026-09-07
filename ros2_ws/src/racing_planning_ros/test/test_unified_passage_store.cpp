@@ -76,4 +76,28 @@ TEST(UnifiedPassageStore, ResetExpiryAndBadGeometryCannotReuseCandidate) {
   auto bad=gate(1.);bad.region.polygon[0].z()+=.1;
   EXPECT_EQ(observe(s,16,{bad},2,1.7).status,PassageStoreStatus::InvalidInput);
 }
+TEST(UnifiedPassageStore, PartialCircleOnlyContinuesAConfirmedCircle) {
+  auto full=gate(1.,true);full.shape=2;full.model_key="circle-profile";
+  auto partial=full;partial.region.complete_frame=false;partial.source_mask=2;
+  UnifiedPassageStore s;s.reset(1);
+  for(uint32_t i=1;i<=4;++i)EXPECT_TRUE(observe(s,i,{partial}).prefix.empty());
+  for(uint32_t i=5;i<=7;++i)observe(s,i,{full});
+  auto r=observe(s,8,{partial});ASSERT_EQ(r.prefix.size(),1U);
+  EXPECT_FALSE(r.prefix[0].evidence.region.complete_frame);
+  EXPECT_EQ(r.prefix[0].support_samples,4U);
+  EXPECT_EQ(s.poll(11.5,1.5).status,PassageStoreStatus::Stale);
+  for(uint32_t i=16;i<=19;++i)EXPECT_TRUE(observe(s,i,{partial}).prefix.empty());
+}
+TEST(UnifiedPassageStore, ExpiredBackgroundHypothesesDoNotExhaustTrackCapacity) {
+  UnifiedPassageStore s;s.reset(1);
+  for(uint32_t i=1;i<=3;++i)observe(s,i,{gate(1.)});
+  const auto initial=observe(s,4,{gate(1.)});ASSERT_EQ(initial.prefix.size(),1U);
+  const auto id=initial.target_id;
+  for(uint32_t i=5;i<=30;++i) {
+    auto clutter=gate(4.+i,true);clutter.quality=.1;
+    auto r=observe(s,i,{gate(1.),clutter});
+    ASSERT_EQ(r.status,PassageStoreStatus::Ready);EXPECT_EQ(r.target_id,id);
+    EXPECT_LE(r.tracked_obstacles,8U);
+  }
+}
 } // namespace

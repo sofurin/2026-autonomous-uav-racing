@@ -143,10 +143,17 @@ public:
     return reference;
   }
 
+  std::optional<Obstacle> confirmed_ring_reference() const {
+    if(!locked_ || locked_kind_!=ObstacleKind::CircularRing ||
+        !full_ring_reference_ || !ref_center_)return std::nullopt;
+    auto reference=*full_ring_reference_;reference.center=*ref_center_;return reference;
+  }
+
   void reset() {
     ref_center_.reset();
     locked_kind_.reset();
     full_square_reference_.reset();
+    full_ring_reference_.reset();
     locked_ = false;
     shape_reclassification_eligible_ = false;
   }
@@ -158,6 +165,7 @@ public:
     // start a new provisional lifecycle through the fallback below.
     locked_ = false;
     full_square_reference_.reset();
+    full_ring_reference_.reset();
     shape_reclassification_eligible_ = true;
   }
 
@@ -172,6 +180,7 @@ public:
     ref_center_ = obstacle.center;
     locked_kind_ = obstacle.kind;
     full_square_reference_.reset();
+    full_ring_reference_.reset();
     locked_ = false;
     shape_reclassification_eligible_ = false;
   }
@@ -232,6 +241,9 @@ public:
     std::vector<Candidate> admissible;
 
     for (int i = 0; i < static_cast<int>(obstacles.size()); ++i) {
+      if(locked_ && full_ring_reference_ && obstacles[i].kind==ObstacleKind::CircularRing &&
+          std::abs(obstacles[i].radius-full_ring_reference_->radius)>
+            .15*full_ring_reference_->radius)continue;
       if (obstacles[i].partial &&
           !(obstacle_guidance_confidence(obstacles[i]) > 0.0))
         continue;
@@ -329,6 +341,11 @@ public:
       full_square_reference_ = obstacle;
     else if (confirmed && obstacle.kind != ObstacleKind::SquareFrame)
       full_square_reference_.reset();
+    if(confirmed && obstacle.kind==ObstacleKind::CircularRing && !obstacle.partial &&
+        obstacle.has_consistent_angular_radius && std::isfinite(obstacle.radius) &&
+        obstacle.radius>0. && obstacle.quality>=.5 && obstacle.normal.allFinite() &&
+        obstacle.normal.norm()>.9)full_ring_reference_=obstacle;
+    else if(confirmed && obstacle.kind!=ObstacleKind::CircularRing)full_ring_reference_.reset();
   }
 
 private:
@@ -411,6 +428,7 @@ private:
   std::optional<Eigen::Vector3d> ref_center_;
   std::optional<ObstacleKind> locked_kind_;
   std::optional<Obstacle> full_square_reference_;
+  std::optional<Obstacle> full_ring_reference_;
   bool locked_ = false;
   bool shape_reclassification_eligible_ = false;
 };

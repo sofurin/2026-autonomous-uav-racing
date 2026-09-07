@@ -180,8 +180,14 @@ inline std::optional<CircularRingEstimate> estimate_circular_ring(
   // radius variation into missing evidence. Both require enough samples per
   // sector that isolated edge flyers cannot establish the evidence.
   std::vector<double> median_radii;
+  // A distant annulus has fewer depth samples at the same pixel stride. Keep
+  // at least three samples per sector and all 24 independent sectors; asking
+  // every sector for eight points silently requires >288 total returns even
+  // though the detector admits 100-point rings. Dense near-field clouds keep
+  // the original eight-point requirement.
+  const size_t minimum_sector_samples=static_cast<size_t>(std::clamp(N/72,3,8));
   for (auto &sector : sector_radii) {
-    if (sector.size() < 8)
+    if (sector.size() < minimum_sector_samples)
       continue;
     std::sort(sector.begin(), sector.end());
     median_radii.push_back(

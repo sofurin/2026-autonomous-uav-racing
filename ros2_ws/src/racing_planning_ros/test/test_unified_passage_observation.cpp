@@ -60,6 +60,18 @@ TEST(UnifiedPassageObservation, FullOnlyAndPartialOnlyUseTheSameModelKey) {
   EXPECT_EQ(full.observations[0].model_key,partial.observations[0].model_key);
   EXPECT_EQ(full.observations[0].source_mask,1);EXPECT_EQ(partial.observations[0].source_mask,2);
 }
+TEST(UnifiedPassageObservation, CurrentCircleContinuationIsNotRelabeledComplete) {
+  auto a=assessment();auto s=state_for(a);auto b=batch(a);auto& d=b.detections.front();
+  d.shape=2;d.measured_outer_width_m=d.measured_outer_height_m=0.;
+  d.nominal_opening_width_m=d.nominal_opening_height_m=0.;
+  d.measured_ring_radius_m=.75;d.nominal_opening_radius_m=.5;d.is_partial=true;
+  d.pose.position.x=1.; // distinct from the rectangular partial assessment
+  auto c=converted(b,s);ASSERT_TRUE(c.accepted());
+  const auto r=merge_passage_observations(a,c,s);ASSERT_EQ(r.observations.size(),2U);
+  EXPECT_EQ(r.observations.front().shape,2);EXPECT_EQ(r.observations.front().source_mask,2);
+  EXPECT_FALSE(r.observations.front().region.complete_frame);
+  EXPECT_LT(r.observations.front().normal_error_rad,0.);
+}
 TEST(UnifiedPassageObservation, MultipleNearbyFullFramesAndWrongSourceFailClosed) {
   auto a=assessment();auto s=state_for(a);auto b=batch(a);b.detections.push_back(b.detections[0]);
   auto c=converted(b,s);

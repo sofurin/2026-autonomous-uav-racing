@@ -34,7 +34,7 @@ struct UnifiedPassageStore::Impl {
     uint64_t id;
     PassageEvidence anchor,latest;
     unsigned count=0;
-    double first=0.,last=0.,steady=0.;
+    double first=0.,last=0.,steady=0.,last_seen=0.;
     bool current=false,confirmed=false,seen=false;
   };
   std::vector<Track> tracks;
@@ -71,6 +71,11 @@ PassageStoreResult UnifiedPassageStore::observe(const std_msgs::msg::Header & he
   for(auto & t:s.tracks){t.current=false;t.seen=false;}
   for(const auto & e:observations)if(!valid(e,header))
     return s.withdraw(PassageStoreStatus::InvalidInput,true);
+  // Retain the active identity until explicit mission reset. Expired
+  // background hypotheses must not permanently consume the eight slots.
+  s.tracks.erase(std::remove_if(s.tracks.begin(),s.tracks.end(),[&](const auto& t){
+    return t.id!=s.target && source-t.last_seen>.5+1e-9;
+  }),s.tracks.end());
   // Resolve every assignment before mutating records. Near duplicates/conflicts
   // cannot be turned into a nearest-match or a second same-image confirmation.
   std::vector<int> assignments(observations.size(),-1);
@@ -84,6 +89,7 @@ PassageStoreResult UnifiedPassageStore::observe(const std_msgs::msg::Header & he
         return s.withdraw(PassageStoreStatus::Ambiguous);
       assignments[i]=static_cast<int>(j);used[j]=true;
     }
+    if(assignments[i]<0 && e.shape==2 && !e.region.complete_frame)assignments[i]=-2;
   }
   size_t new_count=std::count(assignments.begin(),assignments.end(),-1);
   // At this small hard cap, reject overflow instead of silently evicting IDs.
@@ -91,16 +97,18 @@ PassageStoreResult UnifiedPassageStore::observe(const std_msgs::msg::Header & he
     return s.withdraw(PassageStoreStatus::InvalidInput,true);
   for(size_t i=0;i<observations.size();++i) {
     const auto & e=observations[i];
+    if(assignments[i]==-2)continue;
     if(assignments[i]<0) {
       assignments[i]=static_cast<int>(s.tracks.size());
       s.tracks.push_back({s.next_id++,e,e});
     }
     auto & t=s.tracks[assignments[i]];
-    t.latest=e;t.seen=true;
+    t.latest=e;t.seen=true;t.last_seen=source;
     if(e.quality<.5)continue;
     if(source-t.last>.3+1e-9 || steady-t.steady>.5 || now-t.last>.5) {
       t.count=0;t.confirmed=false;
     }
+    if(e.shape==2 && !e.region.complete_frame && !t.confirmed)continue;
     if(t.count==0)t.first=source;
     t.latest=e;t.last=source;t.steady=steady;t.current=true;
     t.count=std::min(64U,t.count+1);

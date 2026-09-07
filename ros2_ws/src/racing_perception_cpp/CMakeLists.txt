@@ -39,7 +39,7 @@ install(DIRECTORY include/ DESTINATION include)
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
   ament_add_gtest(test_detector test/test_detector.cpp
-    test/test_partial_continuation.cpp test/test_ring_continuation.cpp
+    test/test_partial_continuation.cpp test/test_ring_continuation.cpp test/test_clipped_ring.cpp
     test/test_frame_components.cpp test/test_clipped_frame.cpp
       test/test_modeled_frame.cpp test/test_passage_region.cpp
       test/test_passage_freshness.cpp test/test_partial_passage_geometry.cpp

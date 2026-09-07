@@ -83,6 +83,9 @@ public:
 
     detector_cfg_.min_depth_m = declare_parameter<double>("min_depth_m", 0.5);
     detector_cfg_.max_depth_m = declare_parameter<double>("max_depth_m", 3.0);
+    scene_max_depth_m_ = declare_parameter<double>("full_frame_batch_max_depth_m", 4.5);
+    if(!std::isfinite(scene_max_depth_m_) || scene_max_depth_m_<=0.)
+      throw std::invalid_argument("full_frame_batch_max_depth_m must be positive");
     detector_cfg_.pixel_stride = declare_parameter<int>("pixel_stride", 4);
     detector_cfg_.cluster_tolerance_m =
         declare_parameter<double>("cluster_tolerance_m", 0.06);
@@ -361,7 +364,11 @@ private:
           locked_kind == ObstacleKind::SquareFrame;
       auto processing_roi = locked_roi_;
       std::optional<FrameContinuationContext> frame_context;
+      std::optional<RingContinuationContext> ring_context;
       if (tracker_.confirmed_at(stamp_s)) {
+        if(const auto reference=target_lock_.confirmed_ring_reference())
+          ring_context=RingContinuationContext{*reference,*intrinsics_,
+            static_cast<int>(msg->width),static_cast<int>(msg->height)};
         if (const auto reference = target_lock_.confirmed_square_reference()) {
           frame_context = FrameContinuationContext{
               *reference, *intrinsics_, static_cast<int>(msg->width),
@@ -371,6 +378,7 @@ private:
         }
       }
       const auto *frame_reference = frame_context ? &*frame_context : nullptr;
+      const auto *ring_reference = ring_context ? &*ring_context : nullptr;
       if (target_locked && square_locked) {
         auto [cropped, cropped_ci] =
             crop_depth_roi(depth_image_, *intrinsics_, processing_roi[0],
@@ -388,46 +396,49 @@ private:
       const auto pass_plan = detection_pass_plan(
           target_locked, target_locked ? locked_kind : std::nullopt,
           enable_circle_detection_, run_lookahead);
+      auto full_cfg=detector_cfg_;
+      if(full_frame_batch_every_frame_)
+        full_cfg.max_depth_m=std::max(full_cfg.max_depth_m,scene_max_depth_m_);
       if (!target_locked) {
         detections_ = (pass_plan.evaluated_shape_mask &
                        racing_interfaces::msg::GateDetectionArray::
                            EVALUATED_CIRCLE)
                           ? detect_obstacles(
-                                depth_image_, *intrinsics_, detector_cfg_,
+                                depth_image_, *intrinsics_, full_cfg,
                                 {ObstacleKind::SquareFrame,
                                  ObstacleKind::CircularRing},
-                                &frame_timing, &ring_continuations, frame_reference)
+                                &frame_timing, &ring_continuations, frame_reference, ring_reference)
                           : detect_obstacles(depth_image_, *intrinsics_,
-                                             detector_cfg_,
+                                             full_cfg,
                                              {ObstacleKind::SquareFrame},
                                              &frame_timing, &ring_continuations,
-                                             frame_reference);
+                                             frame_reference, ring_reference);
       } else if (square_locked) {
         detections_ = pass_plan.use_full_frame
                           ? detect_obstacles(
-                                depth_image_, *intrinsics_, detector_cfg_,
+                                depth_image_, *intrinsics_, full_cfg,
                                 {ObstacleKind::SquareFrame,
                                  ObstacleKind::CircularRing},
-                                &frame_timing, &ring_continuations, frame_reference)
+                                &frame_timing, &ring_continuations, frame_reference, ring_reference)
                           : detect_obstacles(proc_depth, proc_intrinsics,
                                              proc_cfg,
                                              {ObstacleKind::SquareFrame},
                                              &frame_timing, &ring_continuations,
-                                             frame_reference);
+                                             frame_reference, ring_reference);
       } else if (enable_circle_detection_) {
         detections_ =
             (pass_plan.evaluated_shape_mask &
              racing_interfaces::msg::GateDetectionArray::EVALUATED_RECTANGLE)
                           ? detect_obstacles(
-                                depth_image_, *intrinsics_, detector_cfg_,
+                                depth_image_, *intrinsics_, full_cfg,
                                 {ObstacleKind::SquareFrame,
                                  ObstacleKind::CircularRing},
-                                &frame_timing, &ring_continuations, frame_reference)
+                                &frame_timing, &ring_continuations, frame_reference, ring_reference)
                           : detect_obstacles(depth_image_, *intrinsics_,
-                                             detector_cfg_,
+                                             full_cfg,
                                              {ObstacleKind::CircularRing},
                                              &frame_timing, &ring_continuations,
-                                             frame_reference);
+                                             frame_reference, ring_reference);
       }
 
       pass_metadata.source_frame_index = source_frame_index;
@@ -462,7 +473,8 @@ private:
                                              target_lock_);
       obstacles_.erase(std::remove_if(obstacles_.begin(), obstacles_.end(),
                                       [this](const Obstacle &obstacle) {
-                                        return !gate_matches_expected_shape(
+                                        return obstacle.center.z()>detector_cfg_.max_depth_m ||
+                                            !gate_matches_expected_shape(
                                             obstacle.kind,
                                             expected_gate_shape_);
                                       }),
@@ -478,9 +490,9 @@ private:
         DetectorTiming batch_timing;
         try {
           full_frame_batch = detect_obstacles(
-              depth_image_, *intrinsics_, detector_cfg_,
+              depth_image_, *intrinsics_, full_cfg,
               {ObstacleKind::SquareFrame, ObstacleKind::CircularRing},
-              &batch_timing, nullptr, frame_reference);
+              &batch_timing, nullptr, frame_reference, ring_reference);
           pass_metadata.is_full_frame = true;
           pass_metadata.evaluated_shape_mask =
               racing_interfaces::msg::GateDetectionArray::EVALUATED_RECTANGLE |
@@ -865,6 +877,7 @@ private:
   int locked_pixel_stride_ = 4;
   int lookahead_detection_divisor_ = 2;
   bool full_frame_batch_every_frame_ = false;
+  double scene_max_depth_m_ = 4.5;
   std::array<double, 4> locked_roi_ = {0.15, 0.85, 0.0, 0.90};
 
   DetectorConfig detector_cfg_;

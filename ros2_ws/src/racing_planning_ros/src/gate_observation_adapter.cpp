@@ -377,7 +377,7 @@ ObservationBuildStatus make_observation(
     shape = racing_planning::GateShape::Rectangle;
     detection_uncertainty = config.rectangle;
   } else if (detection.shape == DetectionMessage::SHAPE_CIRCLE) {
-    if (detection.is_partial || !valid_circle_dimensions(detection)) {
+    if (!valid_circle_dimensions(detection)) {
       return ObservationBuildStatus::InvalidDetection;
     }
     shape = racing_planning::GateShape::Circle;

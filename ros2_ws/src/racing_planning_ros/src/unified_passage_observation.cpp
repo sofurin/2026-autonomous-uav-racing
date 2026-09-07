@@ -70,11 +70,15 @@ PassageObservationResult merge_passage_observations(const A & a,
         full.apertures().size()!=full.batch()->observations.size())return {};
     for(size_t i=0;i<full.apertures().size();++i) {
       const auto & o=full.batch()->observations[i];const auto & g=full.apertures()[i];
-      if(o.partial)continue; // Partial geometry is supplied by the assessed region.
-      PassageEvidence e;e.shape=static_cast<uint8_t>(o.shape);e.source_mask=1;e.quality=o.quality;
+      if(o.partial && o.shape!=racing_planning::GateShape::Circle)continue;
+      PassageEvidence e;e.shape=static_cast<uint8_t>(o.shape);e.source_mask=o.partial?2:1;e.quality=o.quality;
       e.center_error_m=o.center_uncertainty_m;e.normal_error_rad=o.normal_angle_uncertainty_rad;
       e.in_plane_error_rad=e.shape==2?0.:g.in_plane_angle_uncertainty_rad;
-      e.region.header=state.world_header();e.region.complete_frame=true;
+      if(o.partial) {
+        // The fitted continuation has no calibrated angular/position bound.
+        e.center_error_m=e.normal_error_rad=e.in_plane_error_rad=-1.;
+      }
+      e.region.header=state.world_header();e.region.complete_frame=!o.partial;
       e.region.center=Eigen::Vector3d(o.center.data());
       Eigen::Matrix3d axes;axes.col(0)=Eigen::Vector3d(g.world_width_axis.data());
       axes.col(1)=Eigen::Vector3d(g.world_height_axis.data());axes.col(2)=Eigen::Vector3d(o.normal.data());
@@ -99,7 +103,8 @@ PassageObservationResult merge_passage_observations(const A & a,
         e.model_key=model_key(a,2,g.nominal_opening_radius_m);
       } else return {};
       for(const auto & v:local)e.region.polygon.push_back(e.region.center+e.region.orientation*v);
-      choose_target(e.region);evaluate_position_budget(e,e.center_error_m);
+      choose_target(e.region);
+      if(!o.partial)evaluate_position_budget(e,e.center_error_m);
       result.observations.push_back(std::move(e));
     }
   }

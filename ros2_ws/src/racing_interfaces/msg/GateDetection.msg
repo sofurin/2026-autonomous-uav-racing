@@ -38,6 +38,7 @@ float32 plane_rms_m
 float32 detection_quality
 float32 geometry_confidence
 
-# True only for a rectangle whose aperture center was recovered from an
-# incomplete frame. Partial detections cannot create a new persistent track.
+# True for a rectangle recovered from an incomplete frame, or a clipped circle
+# continued from a confirmed identity using current opposed arc measurements.
+# A partial circle may continue an existing confirmed track, never create one.
 bool is_partial
