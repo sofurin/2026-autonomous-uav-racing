@@ -294,7 +294,11 @@ estimate_square_frame(const std::vector<Eigen::Vector3d> &points,
       const double x = local_x[i] - x_mid, y = local_y[i] - y_mid;
       if (std::abs(y) < height / 3.0 && std::abs(x) > width / 4.0)
         bars[x < 0.0 ? 0 : 1].push_back(local_x[i]);
-      if (std::abs(x) < width / 3.0 && std::abs(y) > height / 4.0)
+      // Rods beyond a crossbar can enlarge the enclosing height enough that
+      // the real bar lies inside its middle half. Restrict its horizontal
+      // span (excluding posts), not its distance from the enclosing center.
+      // The four-side support, hollow-aperture and ring guards still apply.
+      if (std::abs(x) < width / 3.0)
         bars[y < 0.0 ? 2 : 3].push_back(local_y[i]);
     }
     if (std::all_of(bars.begin(), bars.end(),

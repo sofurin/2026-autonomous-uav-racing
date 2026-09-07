@@ -1472,6 +1472,26 @@ TEST(ObsDetector, CornerExtensionsCannotTurnSolidPanelIntoAnAperture) {
   }
 }
 
+TEST(ObsDetector, RecordedCompleteFrameExcludesPostsBeyondBothCrossbars) {
+  for (const auto *file : {"first_frame_poles_20260907_1788757211.txt",
+                           "first_frame_poles_20260907_1788757215.txt"}) {
+    SCOPED_TRACE(file);
+    const auto points = load_recorded_depth_cluster(file);
+    ASSERT_GT(points.size(), 500U);
+    const auto square = detect_square_frame(points, rectangular_course_prior());
+    ASSERT_TRUE(square.has_value());
+    EXPECT_FALSE(square->partial);
+    EXPECT_TRUE(is_guidance_eligible(*square, 0.30));
+    // Both crossbars are visible in synchronized IR. Independent diagnostic
+    // crops gave an outer width near 1.6 m and height near 1.02 m; the full
+    // cloud includes rods beyond the crossbars and must recover the same gate.
+    EXPECT_NEAR(square->width, 1.60, 0.10);
+    EXPECT_NEAR(square->height, 1.02, 0.10);
+    EXPECT_NEAR(square->center.x(), 0.0, 0.10);
+    EXPECT_NEAR(square->center.z(), 1.46, 0.08);
+  }
+}
+
 TEST(ObsDetector, RecoveredThickFrameReportsOuterDimensionsNotBarSpacing) {
   std::vector<Eigen::Vector3d> points;
   for (int ix = 0; ix <= 100; ++ix)
@@ -1491,6 +1511,44 @@ TEST(ObsDetector, RecoveredThickFrameReportsOuterDimensionsNotBarSpacing) {
   EXPECT_NEAR(square->width, 2.0, 0.08);
   EXPECT_NEAR(square->height, 1.3, 0.08);
   EXPECT_NEAR(square->center.norm(), 2.0, 0.01);
+}
+
+TEST(ObsDetector, ExtendedPostsKeepFourMeasuredBarsUnderRotation) {
+  for (double extension : {.10, .20, .25}) {
+    for (double roll : {0.0, .35, 1.2}) {
+      SCOPED_TRACE(extension);
+      SCOPED_TRACE(roll);
+      const Eigen::Matrix3d rotation =
+          (Eigen::AngleAxisd(.20, Eigen::Vector3d::UnitY()) *
+           Eigen::AngleAxisd(roll, Eigen::Vector3d::UnitZ())).toRotationMatrix();
+      const Eigen::Vector3d center(.1, -.12, 2.0);
+      for (bool upper_bar : {true, false}) {
+        std::vector<Eigen::Vector3d> points;
+        for (int ix = -40; ix <= 40; ++ix) {
+          const double x = ix * .02;
+          for (int iy = -50; iy <= 50; ++iy) {
+            const double y = iy * .02;
+            const bool post = std::abs(x) >= .74 && std::abs(y) <= .5 + extension;
+            const bool bar = (y >= .40 && y <= .5) ||
+                             (upper_bar && y >= -.5 && y <= -.40);
+            if (post || bar)
+              points.push_back(center + rotation * Eigen::Vector3d(x, y, 0.0));
+          }
+        }
+        const auto square = detect_square_frame(points, rectangular_course_prior());
+        if (upper_bar) {
+          ASSERT_TRUE(square.has_value());
+          EXPECT_FALSE(square->partial);
+          EXPECT_TRUE(is_guidance_eligible(*square, .30));
+          EXPECT_NEAR((square->center - center).norm(), 0.0, .04);
+          EXPECT_NEAR(square->width, 1.6, .08);
+          EXPECT_NEAR(square->height, 1.0, .08);
+        } else if (square) {
+          EXPECT_TRUE(square->partial) << "Post extensions do not supply the missing bar";
+        }
+      }
+    }
+  }
 }
 
 TEST(ObsDetector, RecoveredOuterDimensionsKeepOriginalAspectLimit) {
