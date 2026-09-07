@@ -35,6 +35,7 @@ def generate_launch_description():
                 "vio_trajectory_min_speed_scale", default_value="0.25"
             ),
             DeclareLaunchArgument("gate_count", default_value="1"),
+            DeclareLaunchArgument("enable_planner_three_gate", default_value="false"),
             DeclareLaunchArgument("task_sequence", default_value=""),
             DeclareLaunchArgument("inter_gate_settle_s", default_value="0.5"),
             DeclareLaunchArgument("gate_cross_tolerance_m", default_value="0.10"),
@@ -172,6 +173,7 @@ def generate_launch_description():
                         "enable_gate_crossing": LaunchConfiguration(
                             "enable_gate_crossing"
                         ),
+                        "enable_planner_three_gate": LaunchConfiguration("enable_planner_three_gate"),
                         "enable_continuous_gate_trajectory": LaunchConfiguration(
                             "enable_continuous_gate_trajectory"
                         ),

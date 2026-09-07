@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "racing_planning/quintic_segment.hpp"
+#include "racing_px4_control/planner_crossing.hpp"
 #include "racing_px4_control/compact_u_turn.hpp"
 
 namespace racing_px4_control
@@ -132,6 +133,8 @@ struct MissionConfig
   double max_horizontal_distance_m{3.0};
   std::vector<ArenaVertex> arena_polygon{};
   bool enable_gate_crossing{false};
+  bool enable_planner_three_gate{false};
+  PlannerCrossingPolicy planner_policy{};
   bool enable_gate_alignment{false};
   bool gate_search_hold_mode{false};
   std::size_t gate_count{1};
@@ -285,6 +288,7 @@ struct MissionOutput
   bool request_arm{false};
   bool request_land{false};
   bool continuous_trajectory_active{false};
+  bool planner_trajectory_active{false};
   double continuous_trajectory_speed_scale{0.0};
   double target_x{0.0};
   double target_y{0.0};
@@ -309,10 +313,17 @@ public:
   GateShape expected_gate_shape() const;
   std::size_t target_epoch() const;
   GateTargetMemory target_memory() const;
+  void set_planner_observation(std::optional<PlannerObservation> observation);
+  const std::string & planner_status() const { return planner_status_; }
   bool within_flight_boundary(const Telemetry & telemetry) const;
   static const char * state_name(MissionState state);
 
 private:
+  bool begin_planner_crossing(double now_s, const Telemetry & telemetry);
+  std::optional<PlannerObservation> planner_observation_;
+  std::optional<racing_planning::GlobalSplineContinuousWitness> planner_witness_;
+  double planner_elapsed_s_{0.}, planner_last_update_s_{0.};
+  std::string planner_status_{"disabled"};
   bool position_is_fresh(const Telemetry & telemetry) const;
   bool target_reached(const Telemetry & telemetry, double x, double y, double z) const;
   bool gate_approach_reached(const Telemetry & telemetry) const;

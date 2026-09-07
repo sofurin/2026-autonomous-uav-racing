@@ -2,6 +2,8 @@ cmake_minimum_required(VERSION 3.8)
 project(racing_px4_control)
 
 find_package(ament_cmake REQUIRED)
+find_package(Eigen3 REQUIRED)
+find_package(racing_interfaces REQUIRED)
 find_package(geometry_msgs REQUIRED)
 find_package(nav_msgs REQUIRED)
 find_package(px4_msgs REQUIRED)
@@ -10,9 +12,10 @@ find_package(rclcpp REQUIRED)
 find_package(std_msgs REQUIRED)
 find_package(std_srvs REQUIRED)
 
-add_library(mission_controller src/mission_controller.cpp)
+add_library(mission_controller src/mission_controller.cpp src/planner_crossing.cpp)
 target_compile_features(mission_controller PUBLIC cxx_std_17)
 ament_target_dependencies(mission_controller racing_planning)
+target_link_libraries(mission_controller Eigen3::Eigen)
 target_include_directories(
   mission_controller
   PUBLIC
@@ -23,7 +26,7 @@ target_include_directories(
 add_executable(offboard_mission src/offboard_mission_node.cpp)
 target_compile_features(offboard_mission PUBLIC cxx_std_17)
 target_link_libraries(offboard_mission mission_controller)
-ament_target_dependencies(offboard_mission geometry_msgs nav_msgs px4_msgs rclcpp std_msgs std_srvs)
+ament_target_dependencies(offboard_mission geometry_msgs nav_msgs px4_msgs racing_interfaces rclcpp std_msgs std_srvs)
 
 install(DIRECTORY config launch DESTINATION share/${PROJECT_NAME})
 install(DIRECTORY include/ DESTINATION include)
@@ -46,6 +49,8 @@ if(BUILD_TESTING)
   target_link_libraries(test_mission_controller mission_controller)
   ament_add_gtest(test_six_gate_mission test/test_six_gate_mission.cpp)
   target_link_libraries(test_six_gate_mission mission_controller)
+  ament_add_gtest(test_planner_crossing test/test_planner_crossing.cpp)
+  target_link_libraries(test_planner_crossing mission_controller)
 endif()
 
 ament_package()

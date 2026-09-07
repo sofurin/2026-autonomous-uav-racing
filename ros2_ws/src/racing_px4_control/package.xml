@@ -10,6 +10,8 @@
 
   <depend>px4_msgs</depend>
   <depend>racing_planning</depend>
+  <depend>racing_interfaces</depend>
+  <depend>eigen</depend>
   <depend>geometry_msgs</depend>
   <depend>nav_msgs</depend>
   <depend>rclcpp</depend>

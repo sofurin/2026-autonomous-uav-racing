@@ -1,0 +1,39 @@
+#pragma once
+#include <racing_planning/global_spline_continuous_witness.hpp>
+#include <array>
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace racing_px4_control {
+// All geometry is in the PX4 controller's local frame. This is an observation,
+// not an execution command; the controller separately checks identity/alignment.
+struct PlannerObservation {
+  std::uint32_t epoch{0};
+  std::uint64_t track_id{0};
+  double source_time_s{0.};
+  bool complete_frame{false}, error_region_checked{false}, error_region_nonempty{false};
+  double center_error_m{-1.}, normal_error_rad{-1.}, in_plane_error_rad{-1.};
+  std::array<double,3> target{}, normal{};
+  std::vector<std::array<double,3>> polygon;
+};
+struct PlannerCrossingPolicy {
+  bool geometry_verified{false};
+  double maximum_age_s{.2};
+  double maximum_speed_m_s{.65};
+  double maximum_acceleration_m_s2{.6};
+  double maximum_duration_s{12.};
+  double post_distance_m{.5};
+  // Extra execution tracking allowance beyond the upstream nominal region.
+  double tracking_allowance_m{.08};
+};
+struct PlannerCrossingResult {
+  std::optional<racing_planning::GlobalSplineContinuousWitness> witness;
+  std::string reason;
+};
+PlannerCrossingResult build_planner_crossing(
+  const PlannerObservation & observation,
+  const racing_planning::TrajectoryState & start, double yaw,
+  std::uint32_t epoch, double now_s, const PlannerCrossingPolicy & policy);
+}

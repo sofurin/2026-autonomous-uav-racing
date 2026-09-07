@@ -4939,4 +4939,90 @@ TEST(MissionController, ContinuousGateTrajectoryRespectsDynamicLimits)
     EXPECT_LE(acceleration, config.gate_trajectory_max_acceleration_m_s2 + 1e-6);
   }
 }
+MissionConfig planner_trial_config() {
+  MissionConfig c;c.allow_mission_start=true;c.allow_arming_command=false;
+  c.enable_gate_alignment=true;c.enable_gate_crossing=true;c.enable_planner_three_gate=true;
+  c.planner_policy.geometry_verified=true;c.gate_count=3;c.max_horizontal_distance_m=10.;
+  c.preflight_stable_s=0.;c.warmup_duration_s=0.;c.hover_duration_s=0.;c.alignment_hold_s=0.;
+  c.inter_gate_settle_s=0.;c.post_gate_forward_acquire_s=0.;return c;
+}
+racing_px4_control::PlannerObservation trial_observation(unsigned epoch,double now) {
+  racing_px4_control::PlannerObservation o;
+  o.epoch=epoch;o.track_id=epoch+1;o.source_time_s=now;o.complete_frame=true;
+  o.error_region_checked=true;o.error_region_nonempty=true;
+  o.center_error_m=.02;o.normal_error_rad=.02;o.in_plane_error_rad=.02;
+  const double x=1.+2.*epoch;o.target={x,0.,-1.};o.normal={-1.,0.,0.};
+  o.polygon={{x,-.4,-1.4},{x,-.4,-.6},{x,.4,-.6},{x,.4,-1.4}};return o;
+}
+TEST(MissionController, PlannerTrialNeverSilentlyFallsBackToLegacyCrossing) {
+  MissionController m{planner_trial_config()};auto t=valid_telemetry();
+  advance_gate_alignment_to_align(m,t);
+  t.gate_guidance_valid=true;t.gate_centered=true;t.gate_forward_distance_m=1.;
+  for(double now=.6;now<1.5;now+=.02) {
+    auto out=m.update(now,t);EXPECT_FALSE(out.planner_trajectory_active);
+    EXPECT_EQ(m.state(),MissionState::GateAlign);
+  }
+  EXPECT_EQ(m.target_epoch(),0U);
+}
+TEST(MissionController, PlannerTrialExecutesThreeFrozenCrossingsThenDescends) {
+  MissionController m{planner_trial_config()};auto t=valid_telemetry();
+  advance_gate_alignment_to_align(m,t);
+  std::array<int,3> executed{};
+  for(double now=.6;now<100.;now+=.02) {
+    const auto epoch=m.target_epoch();
+    if(epoch>=3) break;
+    t.gate_guidance_valid=true;t.gate_centered=true;
+    t.gate_forward_distance_m=1.+2.*epoch-t.x;
+    t.gate_guidance_age_s=0.;t.gate_guidance_observation_sequence++;
+    if(m.state()!=MissionState::GateCross) m.set_planner_observation(trial_observation(epoch,now));
+    else m.set_planner_observation(std::nullopt); // Camera loses the frozen gate.
+    auto out=m.update(now,t);
+    ASSERT_FALSE(out.request_arm);
+    ASSERT_NE(m.state(),MissionState::AbortLanding) << m.reason();
+    if(out.planner_trajectory_active) executed[epoch]++;
+    if(out.publish_setpoint) {t.x=out.target_x;t.y=out.target_y;t.z=out.target_z;}
+  }
+  EXPECT_EQ(m.target_epoch(),3U);
+  EXPECT_EQ(m.state(),MissionState::SoftDescent);
+  for(int count:executed) EXPECT_GT(count,20);
+}
+TEST(MissionController, PlannerTrialTrackingFaultUsesExistingLandingPath) {
+  MissionController m{planner_trial_config()};auto t=valid_telemetry();
+  advance_gate_alignment_to_align(m,t);
+  t.gate_guidance_valid=true;t.gate_centered=true;t.gate_forward_distance_m=1.;
+  m.set_planner_observation(trial_observation(0,.6));m.update(.6,t);
+  m.set_planner_observation(trial_observation(0,.62));auto out=m.update(.62,t);
+  ASSERT_TRUE(out.planner_trajectory_active) << m.planner_status();
+  t.y=.5;out=m.update(.64,t);
+  EXPECT_EQ(m.state(),MissionState::AbortLanding);
+  EXPECT_FALSE(out.planner_trajectory_active);
+}
+TEST(MissionController, PlannerTrialRejectsSixGateAndAutomaticArmConfigurations) {
+  auto c=planner_trial_config();c.gate_count=6;EXPECT_THROW(MissionController{c},std::invalid_argument);
+  c=planner_trial_config();c.allow_arming_command=true;EXPECT_THROW(MissionController{c},std::invalid_argument);
+}
+TEST(MissionController, PlannerTrialVioHoldFreezesReferenceAndDisarmRacePublishesNothing) {
+  MissionController m{planner_trial_config()};auto t=valid_telemetry();
+  advance_gate_alignment_to_align(m,t);
+  t.gate_guidance_valid=true;t.gate_centered=true;t.gate_forward_distance_m=1.;
+  m.set_planner_observation(trial_observation(0,.6));m.update(.6,t);
+  m.set_planner_observation(trial_observation(0,.62));const auto first=m.update(.62,t);
+  ASSERT_TRUE(first.planner_trajectory_active);
+  t.vio_prediction_error_ratio=.9;
+  const auto held=m.update(.64,t);
+  EXPECT_EQ(held.target_x,first.target_x);
+  EXPECT_EQ(held.continuous_trajectory_speed_scale,0.);
+  t.armed=false;
+  EXPECT_FALSE(m.request_operator_land(.65,t).publish_setpoint);
+}
+TEST(MissionController, PlannerTrialRejectsStaleCandidateWithoutStartingCrossing) {
+  MissionController m{planner_trial_config()};auto t=valid_telemetry();
+  advance_gate_alignment_to_align(m,t);
+  t.gate_guidance_valid=true;t.gate_centered=true;t.gate_forward_distance_m=1.;
+  m.set_planner_observation(trial_observation(0,.2));m.update(.6,t);
+  const auto out=m.update(.62,t);
+  EXPECT_FALSE(out.planner_trajectory_active);
+  EXPECT_EQ(m.state(),MissionState::GateAlign);
+  EXPECT_EQ(m.planner_status(),"stale_observation");
+}
 }  // namespace

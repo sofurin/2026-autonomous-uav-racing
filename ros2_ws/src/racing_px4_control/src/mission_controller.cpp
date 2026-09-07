@@ -233,6 +233,17 @@ std::vector<ArenaVertex> parse_arena_polygon(const std::string & coordinates)
 MissionController::MissionController(MissionConfig config)
 : config_(std::move(config))
 {
+  if (config_.enable_planner_three_gate) {
+    if (config_.gate_count!=3U || effective_gate_count()!=3U ||
+      config_.enable_three_plus_three || config_.enable_compact_u_turn ||
+      config_.enable_continuous_gate_trajectory || !config_.enable_gate_crossing ||
+      !config_.enable_gate_alignment || config_.allow_arming_command || config_.use_landing_target)
+      throw std::invalid_argument("planner trial requires three gates, manual arm, alignment and terminal landing");
+    // Do not infer convexity from arbitrary user polygons.
+    if (!config_.arena_polygon.empty())
+      throw std::invalid_argument("planner trial currently supports the convex radius/altitude boundary only");
+    planner_status_="waiting_for_verified_observation";
+  }
   if (config_.enable_compact_u_turn) {
     if (!config_.enable_three_plus_three) {
       throw std::invalid_argument("compact U-turn requires the 3+3 mission");
@@ -1025,6 +1036,11 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
                   now_s, telemetry,
                   "gate crossing target exceeds mission safety boundary");
               }
+              if (config_.enable_planner_three_gate && !begin_planner_crossing(now_s,telemetry)) {
+                // Keep the aligned hold output. Never silently execute the
+                // legacy crossing and count it as a planner takeover.
+                break;
+              }
               transition(MissionState::GateCross, now_s);
             } else {
               soft_descent_x_ = alignment_target_x_;
@@ -1149,7 +1165,7 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
       // completion target identical to that frozen endpoint; otherwise a
       // newly visible next gate can move gate_cross_target_ while the vehicle
       // is still following the old trajectory and GateCross never completes.
-      if (!gate_trajectory_active_ && !row_cross_trajectory_ &&
+      if (!planner_witness_ && !gate_trajectory_active_ && !row_cross_trajectory_ &&
         gate_guidance_is_fresh(telemetry, now_s) &&
         telemetry.gate_forward_distance_m >
         std::max(0.0, config_.gate_cross_visual_servo_min_distance_m) &&
@@ -1158,7 +1174,8 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
         update_gate_cross_visual_target(telemetry);
       }
       }
-      if (gate_cross_reached(telemetry) && (!row_crossing() ||
+      if (gate_cross_reached(telemetry) &&
+        (!planner_witness_ || planner_elapsed_s_ >= planner_witness_->trajectory().duration_s()) && (!row_crossing() ||
         (row_cross_trajectory_ && row_cross_elapsed_s_ >= row_cross_trajectory_->duration())))
       {
         completed_gate_centers_.push_back(active_gate_center_);
@@ -1298,10 +1315,41 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
   {
     begin_takeoff_trajectory(telemetry, now_s);
   }
-  if (state_ == MissionState::GateCross && !row_crossing() && gate_trajectory_can_start(telemetry)) {
+  if (state_ == MissionState::GateCross && !planner_witness_ && !row_crossing() && gate_trajectory_can_start(telemetry)) {
     begin_gate_trajectory(telemetry, now_s);
   }
   auto output = output_for_state();
+  if (state_ == MissionState::GateCross && planner_witness_) {
+    const auto & path=planner_witness_->trajectory();
+    auto current=path.sample_at(planner_elapsed_s_);
+    if (!current) return fail(now_s,telemetry,"planner sampling failed");
+    const auto & p=current->translation.position;
+    const double error=std::sqrt(std::pow(p[0]-telemetry.x,2)+
+      std::pow(p[1]-telemetry.y,2)+std::pow(p[2]-telemetry.z,2));
+    if (!std::isfinite(error) || error>config_.planner_policy.tracking_allowance_m)
+      return fail(now_s,telemetry,"planner tracking error exceeded admitted allowance");
+    const double dt=now_s-planner_last_update_s_;
+    if (!std::isfinite(dt) || dt<0. || dt>.2)
+      return fail(now_s,telemetry,"planner command clock discontinuity");
+    // Position-only tracking, as used by the existing row-transfer controller.
+    // Stop advancing the reference before its lead exceeds the proof budget.
+    const double remaining=std::max(0.,config_.planner_policy.tracking_allowance_m-error);
+    const double advance=std::min(dt,remaining/config_.planner_policy.maximum_speed_m_s);
+    if (vio_trajectory_allows_gate_cross(telemetry))
+      planner_elapsed_s_=std::min(path.duration_s(),planner_elapsed_s_+advance);
+    planner_last_update_s_=now_s;
+    current=path.sample_at(planner_elapsed_s_);
+    if (!current) return fail(now_s,telemetry,"planner sampling failed");
+    output.target_x=current->translation.position[0];
+    output.target_y=current->translation.position[1];
+    output.target_z=current->translation.position[2];
+    output.target_yaw=current->yaw.unwrapped_yaw_rad;
+    output.publish_kinematic_feedforward=false;
+    output.continuous_trajectory_active=true;
+    output.planner_trajectory_active=true;
+    output.continuous_trajectory_speed_scale=dt>0. && vio_trajectory_allows_gate_cross(telemetry) ? advance/dt:0.;
+    return output;
+  }
   if (row_crossing()) {
     return row_cross_output(now_s, telemetry, output);
   }
@@ -1342,7 +1390,7 @@ MissionOutput MissionController::request_operator_land(
     // A pending RC request can race with status/land-detection callbacks.
     // In particular, the generic GateCross output is the distant endpoint,
     // not the gradual third-gate reference: never publish it on this bypass.
-    if (row_crossing() || state_ == MissionState::RowBrake ||
+    if (planner_witness_ || row_crossing() || state_ == MissionState::RowBrake ||
       state_ == MissionState::RowShift || state_ == MissionState::RowTurn)
     {
       return MissionOutput{};
@@ -1557,6 +1605,43 @@ bool MissionController::gate_trajectory_can_start(const Telemetry & telemetry) c
          std::isfinite(telemetry.gate_guidance_age_s) &&
          telemetry.gate_guidance_age_s >= 0.0 &&
          telemetry.gate_guidance_age_s <= config_.gate_guidance_timeout_s;
+}
+
+void MissionController::set_planner_observation(std::optional<PlannerObservation> observation)
+{
+  planner_observation_=std::move(observation);
+}
+
+bool MissionController::begin_planner_crossing(double now_s,const Telemetry & telemetry)
+{
+  if (!planner_observation_) { planner_status_="waiting_for_verified_observation"; return false; }
+  if (!vio_trajectory_allows_gate_cross(telemetry)) { planner_status_="waiting_for_vio"; return false; }
+  const auto & o=*planner_observation_;
+  const double center_difference=std::sqrt(std::pow(o.target[0]-active_gate_center_.x_m,2)+
+    std::pow(o.target[1]-active_gate_center_.y_m,2)+std::pow(o.target[2]-active_gate_center_z_,2));
+  if (!std::isfinite(center_difference) || center_difference>.15) {
+    planner_status_="controller_planner_target_disagreement"; return false;
+  }
+  racing_planning::TrajectoryState start;
+  start.position={telemetry.x,telemetry.y,telemetry.z};
+  start.velocity={telemetry.vx,telemetry.vy,telemetry.vz};
+  auto result=build_planner_crossing(o,start,active_gate_heading_,
+    static_cast<std::uint32_t>(completed_gate_count_),now_s,config_.planner_policy);
+  planner_status_=result.reason;
+  if (!result.witness) return false;
+  // Convex control hull inside the mission boundary; the trial requires a
+  // convex arena (or the default convex distance/altitude boundary).
+  for (const auto& p:result.witness->trajectory().translation_control_points_m()) {
+    if (!target_within_flight_boundary(p[0],p[1],p[2])) {
+      planner_status_="planner_path_outside_boundary"; return false;
+    }
+  }
+  const auto end=result.witness->trajectory().realized_terminal_knot().translation.position;
+  gate_cross_target_x_=end[0];gate_cross_target_y_=end[1];gate_cross_target_z_=end[2];
+  planner_witness_=std::move(result.witness);
+  planner_elapsed_s_=0.; planner_last_update_s_=now_s;
+  planner_status_="executing_gate_"+std::to_string(completed_gate_count_+1);
+  return true;
 }
 
 void MissionController::begin_takeoff_trajectory(
@@ -2861,6 +2946,12 @@ void MissionController::capture_home(const Telemetry & telemetry)
 
 void MissionController::transition(const MissionState next, const double now_s)
 {
+  if (state_==MissionState::GateCross && next!=MissionState::GateCross && planner_witness_) {
+    planner_witness_.reset();
+    planner_observation_.reset();
+    planner_status_=next==MissionState::PostGateAcquire || next==MissionState::SoftDescent ?
+      "planner_crossing_completed":"planner_crossing_stopped";
+  }
   if (next == MissionState::RowTurn) {
     row_turn_elapsed_s_ = 0.0;
   }

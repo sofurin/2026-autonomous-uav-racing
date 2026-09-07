@@ -1,5 +1,6 @@
 #include <geometry_msgs/msg/vector3_stamped.hpp>
 #include <nav_msgs/msg/odometry.hpp>
+#include <racing_interfaces/msg/unified_passage_shadow.hpp>
 #include <px4_msgs/msg/estimator_status_flags.hpp>
 #include <px4_msgs/msg/manual_control_setpoint.hpp>
 #include <px4_msgs/msg/offboard_control_mode.hpp>
@@ -57,6 +58,12 @@ public:
       declare_parameter("arena_polygon_forward_right_m", std::string{}));
     config.enable_gate_alignment = declare_parameter("enable_gate_alignment", false);
     config.enable_gate_crossing = declare_parameter("enable_gate_crossing", false);
+    config.enable_planner_three_gate = declare_parameter("enable_planner_three_gate", false);
+    // No parameter converts an assumed opening into measured free-space
+    // evidence. The current shadow message lacks that evidence: keep the
+    // physical admission gate closed until a verified producer is integrated.
+    config.planner_policy.geometry_verified = false;
+    const double planner_camera_offset = declare_parameter("planner_camera_to_imu_offset_s", 0.03162736502654512);
     config.gate_search_hold_mode = declare_parameter("gate_search_hold_mode", false);
     const auto gate_count = declare_parameter<int64_t>("gate_count", 1);
     if (gate_count < 1) {
@@ -456,6 +463,38 @@ public:
       "~/continuous_trajectory_active", rclcpp::QoS(10).reliable());
     continuous_trajectory_speed_scale_pub_ = create_publisher<std_msgs::msg::Float64>(
       "~/continuous_trajectory_speed_scale", rclcpp::QoS(10).reliable());
+    planner_active_pub_=create_publisher<std_msgs::msg::Bool>("~/planner_active",10);
+    planner_status_pub_=create_publisher<std_msgs::msg::String>("~/planner_status",rclcpp::QoS(1).transient_local());
+    if (config.enable_planner_three_gate) {
+      planner_sub_=create_subscription<racing_interfaces::msg::UnifiedPassageShadow>(
+        "/planning/shadow/unified_passage_result",rclcpp::QoS(1).reliable(),
+        [this,planner_camera_offset](racing_interfaces::msg::UnifiedPassageShadow::ConstSharedPtr m) {
+          // Waiting publications do not erase a previous image: its source
+          // age is checked at adoption. An invalid/new epoch cannot refresh it.
+          if (m->status!=m->STATUS_CANDIDATE_BUILT) return;
+          if (m->header.frame_id!="global" || m->planned_gates.size()!=1 ||
+            m->target_id!=m->planned_gates[0].track_id ||
+            m->target_epoch!=mission_->target_epoch() || !std::isfinite(planner_camera_offset)) {
+            mission_->set_planner_observation(std::nullopt); return;
+          }
+          const auto & g=m->planned_gates[0]; const auto & q=g.plane_pose.orientation;
+          const double q2=q.x*q.x+q.y*q.y+q.z*q.z+q.w*q.w;
+          if (!std::isfinite(q2) || std::abs(q2-1.)>1e-5) {
+            mission_->set_planner_observation(std::nullopt); return;
+          }
+          auto local=[](const auto& p) { return std::array<double,3>{p.y,p.x,-p.z}; };
+          PlannerObservation o;
+          o.epoch=m->target_epoch;o.track_id=m->target_id;
+          o.source_time_s=rclcpp::Time(m->header.stamp,get_clock()->get_clock_type()).seconds()+planner_camera_offset;
+          o.complete_frame=g.complete_frame; o.error_region_checked=g.error_region_checked;
+          o.error_region_nonempty=g.error_region_nonempty; o.center_error_m=g.center_error_m;
+          o.normal_error_rad=g.normal_error_rad;o.in_plane_error_rad=g.in_plane_error_rad;
+          o.target=local(g.crossing_target);
+          o.normal={2.*(q.y*q.z-q.x*q.w),2.*(q.x*q.z+q.y*q.w),-(1.-2.*(q.x*q.x+q.y*q.y))};
+          for(const auto & p:g.nominal_region) o.polygon.push_back(local(p));
+          mission_->set_planner_observation(std::move(o));
+        });
+    }
 
     start_service_ = create_service<std_srvs::srv::Trigger>(
       "~/start",
@@ -483,7 +522,8 @@ public:
 
     telemetry_.landed = false;
     timer_ = create_wall_timer(
-      std::chrono::milliseconds(100), std::bind(&OffboardMissionNode::timer_callback, this));
+      std::chrono::milliseconds(config.enable_planner_three_gate ? 20 : 100),
+      std::bind(&OffboardMissionNode::timer_callback, this));
     publish_task_contract();
     publish_state(true);
 
@@ -562,6 +602,13 @@ private:
 
   void handle_output(const MissionOutput & output)
   {
+    std_msgs::msg::Bool planner_active;planner_active.data=output.planner_trajectory_active;
+    planner_active_pub_->publish(planner_active);
+    const auto status=mission_->planner_status();
+    if(status!=last_planner_status_) {
+      std_msgs::msg::String message;message.data=status;planner_status_pub_->publish(message);
+      RCLCPP_INFO(get_logger(),"planner_status=%s",status.c_str());last_planner_status_=status;
+    }
     std_msgs::msg::Bool trajectory_active{};
     trajectory_active.data = output.continuous_trajectory_active;
     continuous_trajectory_active_pub_->publish(trajectory_active);
@@ -759,6 +806,10 @@ private:
   rclcpp::Subscription<geometry_msgs::msg::Vector3Stamped>::SharedPtr gate_normal_sub_;
   rclcpp::Publisher<px4_msgs::msg::OffboardControlMode>::SharedPtr offboard_mode_pub_;
   rclcpp::Publisher<px4_msgs::msg::TrajectorySetpoint>::SharedPtr trajectory_pub_;
+  rclcpp::Subscription<racing_interfaces::msg::UnifiedPassageShadow>::SharedPtr planner_sub_;
+  rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr planner_active_pub_;
+  rclcpp::Publisher<std_msgs::msg::String>::SharedPtr planner_status_pub_;
+  std::string last_planner_status_;
   rclcpp::Publisher<px4_msgs::msg::VehicleCommand>::SharedPtr vehicle_command_pub_;
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr state_pub_;
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr expected_gate_shape_pub_;
