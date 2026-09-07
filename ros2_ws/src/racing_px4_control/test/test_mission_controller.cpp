@@ -83,32 +83,6 @@ TEST(MissionController, DefaultsDoNotPermitArming)
   EXPECT_EQ(mission.state(), MissionState::Standby);
 }
 
-TEST(MissionController, BlindVerticalSearchReversesAroundEntryHeight)
-{
-  MissionConfig config{};
-  config.allow_mission_start = true;
-  config.enable_gate_alignment = true;
-  config.gate_search_hold_mode = true;
-  config.preflight_stable_s = 0.; config.warmup_duration_s = 0.;
-  config.takeoff_altitude_m = 1.5; config.max_altitude_m = 3.;
-  config.gate_search_vertical_rate_m_s = .15;
-  config.gate_search_timeout_s = 20.;
-  MissionController mission{config}; auto telemetry = valid_telemetry();
-  advance_gate_search_to_takeoff(mission,telemetry);
-  telemetry.z = -1.5; mission.update(.4,telemetry);
-  ASSERT_EQ(mission.state(),MissionState::GateSearchHold);
-  double minimum=1.5,maximum=1.5;
-  for(int i=1;i<=90;++i) {
-    const auto output=mission.update(.4+i*.1,telemetry);
-    ASSERT_EQ(mission.state(),MissionState::GateSearchHold);
-    const double altitude=-output.target_z;
-    minimum=std::min(minimum,altitude);maximum=std::max(maximum,altitude);
-    EXPECT_GE(altitude,1.25-1e-9);EXPECT_LE(altitude,1.75+1e-9);
-    telemetry.z=output.target_z;
-  }
-  EXPECT_LT(minimum,1.4);EXPECT_GT(maximum,1.6);
-}
-
 TEST(MissionController, ParsesQualificationTaskSequenceAliases)
 {
   const auto sequence = parse_gate_task_sequence("obs1, obs2, rectangle, circle");

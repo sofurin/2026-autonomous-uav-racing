@@ -234,7 +234,6 @@ MissionController::MissionController(MissionConfig config)
     throw std::invalid_argument("post-gate local search amplitude cannot be negative");
   }
   if (!std::isfinite(config_.gate_search_vertical_min_altitude_m) ||
-    !std::isfinite(config_.gate_search_vertical_half_span_m) ||
     !std::isfinite(config_.gate_search_vertical_rate_m_s) ||
     !std::isfinite(config_.gate_search_align_vertical_band_m) ||
     !std::isfinite(config_.gate_search_vertical_step_m) ||
@@ -245,7 +244,6 @@ MissionController::MissionController(MissionConfig config)
     !std::isfinite(config_.gate_alignment_reacquire_timeout_s) ||
     !std::isfinite(config_.gate_reacquire_vertical_half_span_m) ||
     config_.gate_search_vertical_min_altitude_m < 0.0 ||
-    config_.gate_search_vertical_half_span_m < 0.0 ||
     config_.gate_search_vertical_rate_m_s < 0.0 ||
     config_.gate_search_align_vertical_band_m < 0.0 ||
     config_.gate_search_vertical_step_m < 0.0 ||
@@ -1794,7 +1792,6 @@ void MissionController::update_gate_search_vertical_target(
     config_.alignment_gain * telemetry.gate_vertical_error_m, -step, step);
   gate_search_hold_z_ = std::clamp(
     telemetry.z + dz, home_z_ - maximum_altitude, home_z_ - minimum_altitude);
-  search_vertical_center_altitude_m_ = home_z_ - gate_search_hold_z_;
 }
 
 void MissionController::update_search_heading(
@@ -1818,13 +1815,9 @@ void MissionController::update_search_heading(
   const double global_maximum_altitude = std::max(
     global_minimum_altitude, config_.max_altitude_m);
   const double minimum_altitude = search_is_reacquisition_ ?
-    search_vertical_min_altitude_m_ : std::clamp(
-      search_vertical_center_altitude_m_ - config_.gate_search_vertical_half_span_m,
-      global_minimum_altitude, global_maximum_altitude);
+    search_vertical_min_altitude_m_ : global_minimum_altitude;
   const double maximum_altitude = search_is_reacquisition_ ?
-    search_vertical_max_altitude_m_ : std::clamp(
-      search_vertical_center_altitude_m_ + config_.gate_search_vertical_half_span_m,
-      global_minimum_altitude, global_maximum_altitude);
+    search_vertical_max_altitude_m_ : global_maximum_altitude;
   if (vertical_rate > 0.0 && maximum_altitude > minimum_altitude) {
     double altitude = std::clamp(
       home_z_ - gate_search_hold_z_, minimum_altitude, maximum_altitude);
@@ -2283,10 +2276,6 @@ void MissionController::transition(const MissionState next, const double now_s)
   if (next == MissionState::GateSearchHold) {
     search_progress_rad_ = 0.0;
     search_last_update_s_ = now_s;
-    if (!search_is_reacquisition_) {
-      search_vertical_center_altitude_m_ = home_z_ - gate_search_hold_z_;
-      search_vertical_direction_ = 1.0;
-    }
   }
 }
 

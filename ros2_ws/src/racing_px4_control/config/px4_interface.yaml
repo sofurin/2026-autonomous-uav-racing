@@ -37,7 +37,6 @@ offboard_mission:
     # of assuming the next frame is level with the takeoff hover.
     gate_search_vertical_min_altitude_m: 1.0
     gate_search_vertical_rate_m_s: 0.15
-    gate_search_vertical_half_span_m: 0.25
     # Once a gate is seen, move toward its height in bounded coarse steps
     # before handing off to the anchored GateAlign fine controller.
     gate_search_align_vertical_band_m: 0.35
