@@ -12,8 +12,10 @@ find_package(geometry_msgs REQUIRED)
 find_package(nav_msgs REQUIRED)
 find_package(racing_interfaces REQUIRED)
 find_package(racing_planning REQUIRED)
+find_package(racing_perception_cpp REQUIRED)
 find_package(rcl_interfaces REQUIRED)
 find_package(rclcpp REQUIRED)
+find_package(sensor_msgs REQUIRED)
 find_package(std_msgs REQUIRED)
 
 add_library(gate_observation_adapter src/gate_observation_adapter.cpp)
@@ -218,6 +220,12 @@ ament_target_dependencies(
   std_msgs
 )
 
+add_executable(frame_boundary_diagnostic src/frame_boundary_diagnostic_node.cpp)
+target_link_libraries(frame_boundary_diagnostic openvins_event_state_parser Eigen3::Eigen)
+ament_target_dependencies(frame_boundary_diagnostic
+  racing_perception_cpp racing_interfaces rclcpp sensor_msgs nav_msgs std_msgs rcl_interfaces)
+install(TARGETS frame_boundary_diagnostic DESTINATION lib/${PROJECT_NAME})
+
 add_library(partial_passage_continuity src/partial_passage_continuity.cpp)
 target_include_directories(partial_passage_continuity PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
@@ -317,6 +325,14 @@ if(BUILD_TESTING)
   ament_add_gtest(test_mission_preview_scope test/test_mission_preview_scope.cpp)
   target_include_directories(test_mission_preview_scope PRIVATE include)
   find_package(ament_cmake_pytest REQUIRED)
+  add_test(NAME test_frame_boundary_diagnostic_runtime
+    COMMAND ${Python3_EXECUTABLE}
+      ${CMAKE_CURRENT_SOURCE_DIR}/test/frame_boundary_diagnostic_runtime.py
+      --executable $<TARGET_FILE:frame_boundary_diagnostic>
+      --output ${CMAKE_CURRENT_BINARY_DIR}/frame_boundary_diagnostic_runtime)
+  set_tests_properties(test_frame_boundary_diagnostic_runtime PROPERTIES
+    TIMEOUT 40 RUN_SERIAL TRUE
+    ENVIRONMENT "ROS_DOMAIN_ID=186;ROS_LOCALHOST_ONLY=1")
 
   ament_add_gtest(test_partial_passage_continuity test/test_partial_passage_continuity.cpp)
   ament_add_gtest(test_partial_passage_minco test/test_partial_passage_minco.cpp)

@@ -1,9 +1,12 @@
 # Association of partial frame observations
 
-`FrameBoundaryTracker` is an offline geometry/continuity core. It neither
+`FrameBoundaryTracker` is a geometry/continuity core. It neither
 publishes ROS messages nor participates in flight control. Its local hypothesis
 ID is an association hypothesis, not proof of physical gate identity or passage
 authority. Static gate structure is assumed.
+
+The subsequent [diagnostic ROS adapter](frame_boundary_diagnostic.md) uses this
+core with event-time sensor ingress. It remains separate from flight control.
 
 ## Inputs and association
 
@@ -83,4 +86,5 @@ Evidence and reproducible replay sources are in the main workspace's
 `analysis_outputs/version_audit_20260907/`: `boundary_event_poses.json`, captured
 calibration YAML, `replay_boundary_tracking.cpp`, its input preparation/runner,
 per-frame CSVs, summary JSON, timeline PNG, and test XML/log. No hardware
-deployment, flight parameter change, ROS node, or publisher was performed.
+deployment or flight parameter change was performed. This core-only verification
+predated the separately documented diagnostic ROS adapter and its local replay.
