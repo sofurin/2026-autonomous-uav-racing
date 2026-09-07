@@ -226,6 +226,10 @@ ament_target_dependencies(frame_boundary_diagnostic
   racing_perception_cpp racing_interfaces rclcpp sensor_msgs nav_msgs std_msgs rcl_interfaces)
 install(TARGETS frame_boundary_diagnostic DESTINATION lib/${PROJECT_NAME})
 
+add_executable(offline_frame_recovery_preview tools/offline_frame_recovery_preview.cpp)
+target_link_libraries(offline_frame_recovery_preview openvins_event_state_parser Eigen3::Eigen)
+ament_target_dependencies(offline_frame_recovery_preview racing_interfaces racing_perception_cpp)
+
 add_library(partial_passage_continuity src/partial_passage_continuity.cpp)
 target_include_directories(partial_passage_continuity PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
@@ -315,6 +319,7 @@ ament_export_dependencies(
   builtin_interfaces
   racing_interfaces
   racing_planning
+  racing_perception_cpp
   rcl_interfaces
   rclcpp
   std_msgs
@@ -322,6 +327,10 @@ ament_export_dependencies(
 
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
+  ament_add_gtest(test_frame_recovery_preview test/test_frame_recovery_preview.cpp)
+  target_include_directories(test_frame_recovery_preview PRIVATE include)
+  target_link_libraries(test_frame_recovery_preview Eigen3::Eigen)
+  ament_target_dependencies(test_frame_recovery_preview racing_interfaces racing_perception_cpp)
   ament_add_gtest(test_mission_preview_scope test/test_mission_preview_scope.cpp)
   target_include_directories(test_mission_preview_scope PRIVATE include)
   find_package(ament_cmake_pytest REQUIRED)

@@ -119,3 +119,8 @@ Evidence is in the main workspace's `analysis_outputs/version_audit_20260907/`:
 `frame_view_tests.xml`, `boundary_diagnostic_runtime/summary.json`,
 `boundary_diagnostic_recorded_rc_latest/diagnostics.csv`, its summary/config,
 and `replay_boundary_diagnostic_node.py`. No aircraft software was deployed.
+
+The subsequent [recovery viewpoint preview](frame_recovery_preview.md) consumes
+captured full messages with exact measured geometry. A later DDS run produced
+177 confirmations; that run has its own copied input evidence. The 176 count
+above records the initial run, not a guarantee of identical callback scheduling.
