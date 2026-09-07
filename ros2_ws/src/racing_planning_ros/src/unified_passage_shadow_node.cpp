@@ -3,9 +3,11 @@
 #include <rclcpp/rclcpp.hpp>
 #include <std_msgs/msg/string.hpp>
 #include <std_msgs/msg/u_int32.hpp>
+#include <algorithm>
 #include <chrono>
 #include <cctype>
 #include <limits>
+#include <iterator>
 #include <map>
 
 namespace racing_planning_ros {
@@ -179,7 +181,13 @@ private:
       const auto & head=state.event_state->shadow_head().translation.position;
       last_records_=store_.observe(state.event_state->world_header(),index,*epoch_,observations.observations,
         Eigen::Vector3d(head.data()),now().seconds(),entry.received,expected_shape_);
-      const bool latest=pending_.size()==1 && token==std::max(partial_token_,full_token_);
+      // A newer message from only one producer cannot yet establish a newer
+      // observation or absence. Publish the newest joined event after its
+      // exact VIO transform is available, keeping its original source stamp.
+      // A newer fully joined image still supersedes queued older geometry.
+      const bool latest=std::none_of(std::next(it),pending_.end(),[](const auto &item) {
+        return item.second.partial && item.second.full;
+      });
       RCLCPP_INFO(get_logger(),"stage=unified_image epoch=%u source_frame=%u full_source_frame=%u sec=%d nsec=%u full_reason=%u "
         "observations=%zu target_id=%llu store_status=%u prefix=%zu latest=%u",
         *epoch_,index,b.source_frame_index,a.header.stamp.sec,a.header.stamp.nanosec,static_cast<unsigned>(full.rejection_reason()),

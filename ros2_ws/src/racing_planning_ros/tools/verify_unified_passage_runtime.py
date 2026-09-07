@@ -19,7 +19,9 @@ for k in 'xyz':
     config['openvins.imu_from_camera_depth_optical.rotation.'+k]=0.
 config['openvins.imu_from_camera_depth_optical.rotation.w']=1.
 (out/'config.yaml').write_text(yaml.safe_dump({'unified_passage_shadow':{'ros__parameters':config}}))
-original=next(r['message'] for r in json.loads(Path(recording).read_text()) if r['message']['source_frame_index']==1177 and r['message']['status']==2)
+recorded_regions=[r['message'] for r in json.loads(Path(recording).read_text()) if r['message']['status']==2]
+assert recorded_regions,'recording contains no conditional region fixture'
+original=next((m for m in recorded_regions if m['source_frame_index']==1177),recorded_regions[0])
 base='/unified_passage_test/'
 mapping={'/ov_msckf/odomimu':'odom','/perception/gates/detections':'full',
  '/perception/gates/partial_passage_assessment':'partial','/offboard_mission/target_epoch':'epoch',
@@ -128,7 +130,7 @@ try:
     clock(14_600_000_000);odom(14_600_000_000)
     a,b=messages(14_600_000_000,26,True,1,3);b.header=copy.deepcopy(b.header);b.header.stamp.nanosec+=1
     clock(14_600_000_001);ap.publish(a);bp.publish(b);spin(.05)
-    assert results[-1].status==M.STATUS_INVALID_INPUT;cleared(results[-1])
+    assert results[-1].status==M.STATUS_AWAITING_INPUTS;cleared(results[-1])
     # An active gate cannot be replaced by only the following gate.
     for i in (27,28,29):send(14_700_000_000+(i-27)*100_000_000,i,False,2,epoch=3)
     clock(15_000_000_000);odom(15_000_000_000);a,b=messages(15_000_000_000,30,False,2,3)
@@ -160,6 +162,19 @@ try:
     shape.publish(String(data='rectangle'));spin(.03)
     for i in (69,70,71):m=send(17_400_000_000+(i-69)*100_000_000,i,True,0,epoch=5)
     assert m.status==M.STATUS_CANDIDATE_BUILT
+    # A newer unpaired producer message is not a newer camera assessment.
+    # It must not starve a fresh, exactly joined event when delayed VIO arrives.
+    send(17_700_000_000,72,True,0,epoch=5,vio=False)
+    clock(17_710_000_000)
+    absent_a,absent_b=messages(17_710_000_000,73,False,0,5)
+    bp.publish(absent_b);spin(.025);before=len(results)
+    odom(17_700_000_000);spin(.04)
+    completed=[m for m in results[before:] if m.status==M.STATUS_CANDIDATE_BUILT]
+    assert any(m.source_frame_index==72 and m.header.stamp.sec==17 and
+               m.header.stamp.nanosec==700000000 for m in completed), 'newer unpaired input suppressed completed event'
+    # Once the newer pair really establishes absence, its result clears output.
+    ap.publish(absent_a);odom(17_710_000_000);spin(.04)
+    assert results[-1].status==M.STATUS_MISSING;cleared(results[-1])
     clock(15_000_000_000);spin(.04)
     assert results[-1].status==M.STATUS_INVALID_INPUT;cleared(results[-1])
     assert not node.count_publishers('/fmu/in/trajectory_setpoint')
@@ -183,6 +198,7 @@ try:
       nearby_hypotheses_rejected=True,unmatched_input_expires=True,
       queue_overflow_rejected=True,clock_rollback_latches_fault=True,
       invalid_shape_blocks_until_valid_shape=True,
+      newer_unpaired_input_does_not_starve_completed_event=True,
       narrowing_and_negative_configuration_rejected=True,
       no_flight_output=True,path_clearance_checked=False)
     (out/'summary.json').write_text(json.dumps(report,indent=2));print(json.dumps(report,indent=2))
