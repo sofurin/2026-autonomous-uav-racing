@@ -35,6 +35,54 @@ DetectorConfig recorded_config() {
   return config;
 }
 
+std::vector<Eigen::Vector3d> side_view(bool panel = false, bool blocker = false) {
+  std::vector<Eigen::Vector3d> points;
+  for (double x = -.55; x <= .6; x += .01)
+    for (double y = -.45; y <= .45; y += .01)
+      if (panel || x > .50 || std::abs(y) > .36 || (blocker && std::abs(x) < .025))
+        points.push_back({x,y,.85});
+  return points;
+}
+
+TEST(PartialPassageGeometry, VisibleSideViewUsesOnlyJointlyObservedBeamSpan) {
+  const CameraIntrinsics camera{400.,400.,424.,240.};
+  const auto region = assess_partial_cluster(side_view(),camera,848,480,
+      recorded_config(),conditional_profile());
+  ASSERT_TRUE(region);
+  const double shrink = .2 + .02 + .02 + .05;
+  for (const auto &p : region->polygon) {
+    EXPECT_GE(p.x(),-.55 + shrink - 1e-6);
+    EXPECT_LE(p.x(),.50 - shrink + 1e-6);
+    EXPECT_GE(p.y(),-.36 + shrink - 1e-6);
+    EXPECT_LE(p.y(),.36 - shrink + 1e-6);
+  }
+}
+
+TEST(PartialPassageGeometry, VisibleSideViewRejectsPanelBlockerAndInViewCompletion) {
+  const CameraIntrinsics camera{400.,400.,424.,240.};
+  for (const auto &points : {side_view(true),side_view(false,true)})
+    EXPECT_FALSE(assess_partial_cluster(points,camera,848,480,
+        recorded_config(),conditional_profile()));
+  auto distant = side_view(); for (auto &p : distant) p.z()=2.;
+  EXPECT_FALSE(assess_partial_cluster(distant,camera,848,480,
+      recorded_config(),conditional_profile()));
+}
+
+TEST(PartialPassageGeometry, VisibleSideViewDoesNotRelabelClippedRoundFrames) {
+  const CameraIntrinsics camera{400.,400.,424.,240.};
+  for (double center_x : {-.8,.8}) for (double radius : {.5,.76}) {
+    std::vector<Eigen::Vector3d> points;
+    for (int angle=0;angle<360;++angle) for (int thickness=0;thickness<10;++thickness) {
+      const double r=radius+.012*thickness,a=angle*M_PI/180.;
+      const Eigen::Vector3d p(center_x+r*std::cos(a),r*std::sin(a),1.3);
+      const double u=camera.fx*p.x()/p.z()+camera.cx,v=camera.fy*p.y()/p.z()+camera.cy;
+      if (u>=0. && u<848. && v>=0. && v<480.) points.push_back(p);
+    }
+    EXPECT_FALSE(assess_partial_cluster(points,camera,848,480,
+        recorded_config(),conditional_profile()));
+  }
+}
+
 struct RecordedCluster {
   CameraIntrinsics camera;
   std::vector<Eigen::Vector3d> points;
@@ -61,6 +109,30 @@ const char *const recorded_names[] = {
     "second_square_20260905_t291_837.txt",
     "second_square_20260905_t292_432.txt",
     "second_square_20260905_t296_436.txt"};
+
+TEST(PartialPassageGeometry, RecordedSideViewHasBoundedCorrectlyOrientedPolygon) {
+  const auto frame=load_cluster("visible_side_1788757478.txt");
+  const auto region=assess_partial_cluster(frame.points,frame.camera,848,480,
+      recorded_config(),conditional_profile());
+  ASSERT_TRUE(region);
+  ASSERT_GE(region->polygon.size(),3U);
+  Eigen::Vector3d area=Eigen::Vector3d::Zero();
+  for (size_t i=0;i<region->polygon.size();++i) {
+    const auto &p=region->polygon[i];
+    area+=(p-region->reference.center).cross(
+        region->polygon[(i+1)%region->polygon.size()]-region->reference.center);
+    EXPECT_GT(frame.camera.fx*p.x()/p.z()+frame.camera.cx,100.);
+    EXPECT_LT(frame.camera.fx*p.x()/p.z()+frame.camera.cx,650.);
+  }
+  EXPECT_GT(area.dot(region->reference.normal),0.);
+  auto mirrored=frame.points;for (auto &p:mirrored) p.x()=-p.x();
+  auto camera=frame.camera;camera.cx=847.-camera.cx;
+  EXPECT_TRUE(assess_partial_cluster(mirrored,camera,848,480,
+      recorded_config(),conditional_profile()));
+  camera.fy=std::numeric_limits<double>::quiet_NaN();
+  EXPECT_FALSE(assess_partial_cluster(frame.points,camera,848,480,
+      recorded_config(),conditional_profile()));
+}
 
 TEST(PartialPassageGeometry, RequiresExplicitCompleteProfileParameters) {
   EXPECT_THROW(validate_partial_passage_profile({}), std::invalid_argument);

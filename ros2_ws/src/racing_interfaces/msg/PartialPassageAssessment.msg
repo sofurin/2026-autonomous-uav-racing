@@ -34,13 +34,15 @@ float64 assumed_tracking_error_m
 float64 assumed_safety_margin_m
 float64 max_source_age_s
 
-# Number of distinct clusters whose complete configured model set yielded a
-# region. Exactly one is required to publish geometry; no nearest-cluster
+# Number of distinct clusters whose configured assumptions and current visible
+# boundary constraints yielded a region. Exactly one is required; no nearest-cluster
 # ranking is used to silently resolve multiple candidates.
 uint32 region_candidate_count
 
 # Plane origin is the reference model's CONDITIONAL aperture centre, not the
 # chosen crossing point. Plane +X is its width axis and +Z faces the camera.
+# With both horizontal beams visible, their current inner-edge midpoint anchors
+# height; the region is also restricted to their jointly observed horizontal span.
 # Polygon and target are expressed directly in header.frame_id, in metres.
 # Up to eight rectangular models can create at most 32 intersection vertices.
 geometry_msgs/Pose plane_pose
