@@ -1092,6 +1092,78 @@ TEST(MissionController, GateSearchKeepsCoarseHeightDuringBriefGuidanceDropout)
   EXPECT_NEAR(held.target_yaw, coarse.target_yaw, 1e-6);
 }
 
+TEST(MissionController, GateSearchDoesNotCatchUpPausedScanAfterDropoutGrace)
+{
+  MissionConfig config{};
+  config.allow_mission_start = true;
+  config.enable_gate_alignment = true;
+  config.gate_search_hold_mode = true;
+  config.hold_takeoff_yaw = true;
+  config.preflight_stable_s = 0.0;
+  config.warmup_duration_s = 0.0;
+  config.max_altitude_m = 3.0;
+  config.gate_acquire_dropout_grace_s = 0.15;
+  config.gate_acquire_evidence_window_s = 0.6;
+  config.gate_acquire_min_observations = 4;
+  config.gate_search_vertical_rate_m_s = 0.15;
+  MissionController mission{config};
+  auto telemetry = valid_telemetry();
+  advance_gate_search_to_takeoff(mission, telemetry);
+  telemetry.z = -1.0;
+  mission.update(0.4, telemetry);
+  telemetry.gate_guidance_valid = true;
+  telemetry.gate_guidance_age_s = 0.0;
+  telemetry.gate_forward_distance_m = 1.5;
+  const auto coarse = mission.update(0.5, telemetry);
+  ASSERT_EQ(mission.state(), MissionState::GateSearchHold);
+  telemetry.gate_guidance_valid = false;
+  telemetry.gate_guidance_age_s = 0.1;
+  const auto held = mission.update(0.6, telemetry);
+  ASSERT_NEAR(held.target_z, coarse.target_z, 1e-9);
+  telemetry.gate_guidance_age_s = 0.2;
+  const auto resumed = mission.update(0.7, telemetry);
+  ASSERT_EQ(mission.state(), MissionState::GateSearchHold);
+  EXPECT_NEAR(held.target_z - resumed.target_z, 0.15 * 0.1, 1e-9);
+  EXPECT_NEAR(resumed.target_yaw, held.target_yaw, 1e-9);
+  EXPECT_NEAR(resumed.target_x, held.target_x, 1e-9);
+  EXPECT_NEAR(resumed.target_y, held.target_y, 1e-9);
+}
+
+TEST(MissionController, GateSearchDoesNotCatchUpPausedLateralCorrectionOnNewGuidance)
+{
+  MissionConfig config{};
+  config.allow_mission_start = true;
+  config.enable_gate_alignment = true;
+  config.gate_search_hold_mode = true;
+  config.preflight_stable_s = 0.0;
+  config.warmup_duration_s = 0.0;
+  config.gate_acquire_dropout_grace_s = 0.15;
+  config.gate_acquire_evidence_window_s = 0.6;
+  config.gate_acquire_min_observations = 4;
+  config.max_alignment_horizontal_target_speed_m_s = 0.15;
+  MissionController mission{config};
+  auto telemetry = valid_telemetry();
+  advance_gate_search_to_takeoff(mission, telemetry);
+  telemetry.z = -1.0;
+  mission.update(0.4, telemetry);
+  telemetry.gate_guidance_valid = true;
+  telemetry.gate_guidance_age_s = 0.0;
+  telemetry.gate_forward_distance_m = 1.5;
+  telemetry.gate_horizontal_error_m = 1.0;
+  const auto coarse = mission.update(0.5, telemetry);
+  ASSERT_EQ(mission.state(), MissionState::GateSearchHold);
+  telemetry.gate_guidance_valid = false;
+  telemetry.gate_guidance_age_s = 0.1;
+  const auto held = mission.update(0.6, telemetry);
+  ASSERT_NEAR(held.target_y, coarse.target_y, 1e-9);
+  telemetry.gate_guidance_valid = true;
+  telemetry.gate_guidance_age_s = 0.0;
+  const auto resumed = mission.update(0.7, telemetry);
+  ASSERT_EQ(mission.state(), MissionState::GateSearchHold);
+  EXPECT_GT(resumed.target_y, held.target_y);
+  EXPECT_LE(resumed.target_y - held.target_y, 0.15 * 0.1 + 1e-9);
+}
+
 TEST(MissionController, GateSearchCoarselyDescendsTowardLowerGate)
 {
   MissionConfig config{};

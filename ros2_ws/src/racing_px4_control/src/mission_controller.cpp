@@ -755,6 +755,9 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
         // Brief guidance dropout: preserve both the active heading and the
         // last safe coarse Z target.  gate_acquisition_confirmed() will clear
         // gate_acquire_started_ after its configured grace expires.
+        // Discard the paused interval so neither scanning nor fresh coarse
+        // guidance integrates it as catch-up motion on the next update.
+        search_last_update_s_ = now_s;
       } else {
         update_search_heading(now_s, telemetry);
       }

@@ -180,6 +180,72 @@ public:
   double now_s{0.0};
 };
 
+void expect_second_gate_acquisition_after_height_search(const double height_delta_m)
+{
+  auto config = six_gate_config();
+  config.gate_search_vertical_min_altitude_m = 0.2;
+  config.gate_search_vertical_rate_m_s = 0.15;
+  config.max_altitude_m = 3.0;
+  config.gate_acquire_evidence_window_s = 0.8;
+  config.gate_acquire_min_observations = 4;
+  Flight flight{config, 0.3};
+  flight.start();
+  ASSERT_FALSE(::testing::Test::HasFatalFailure());
+  flight.cross_gate();
+  ASSERT_FALSE(::testing::Test::HasFatalFailure());
+  ASSERT_EQ(flight.mission.state(), MissionState::PostGateAcquire);
+  const auto exit = flight.output;
+  const double gate_z = flight.crossing.target_z - height_delta_m;
+  // The next gate is unavailable for several seconds, as in the successful
+  // recording. No synthetic old-gate guidance is carried across the epoch.
+  for (int step = 0; step < 43; ++step) {
+    flight.follow_setpoint();
+    flight.telemetry.gate_guidance_valid = false;
+    flight.telemetry.gate_guidance_age_s = 1.0;
+    flight.tick();
+    ASSERT_EQ(flight.mission.target_epoch(), 1U);
+    ASSERT_TRUE(flight.mission.state() == MissionState::PostGateAcquire ||
+      flight.mission.state() == MissionState::GateSearchHold);
+    EXPECT_NEAR(flight.output.target_x, exit.target_x, 1e-8);
+    EXPECT_NEAR(flight.output.target_y, exit.target_y, 1e-8);
+    EXPECT_NEAR(angle_error(flight.output.target_yaw, exit.target_yaw), 0.0, 1e-8);
+  }
+  ASSERT_LT(flight.output.target_z, exit.target_z - 0.25);
+  // Once the next gate is in view, intermittent fresh observations are
+  // enough. The fixed world height produces real coarse vertical correction
+  // rather than pretending the gate is centred in every sample.
+  for (int step = 0; step < 50 && flight.mission.state() != MissionState::GateAlign; ++step) {
+    flight.follow_setpoint();
+    auto & telemetry = flight.telemetry;
+    telemetry.gate_guidance_valid = step % 4 != 3;
+    telemetry.gate_guidance_age_s = telemetry.gate_guidance_valid ? 0.0 : 0.1;
+    if (telemetry.gate_guidance_valid) ++telemetry.gate_guidance_observation_sequence;
+    telemetry.gate_shape = flight.mission.expected_gate_shape();
+    telemetry.gate_guidance_observation_shape = telemetry.gate_shape;
+    telemetry.gate_forward_distance_m = 1.5;
+    telemetry.gate_horizontal_error_m = 0.0;
+    telemetry.gate_vertical_error_m = gate_z - telemetry.z;
+    telemetry.gate_centered = false;
+    flight.tick();
+    ASSERT_EQ(flight.mission.target_epoch(), 1U);
+    ASSERT_TRUE(flight.mission.state() == MissionState::GateSearchHold ||
+      flight.mission.state() == MissionState::GateAlign) << flight.mission.reason();
+    EXPECT_NEAR(angle_error(flight.output.target_yaw, exit.target_yaw), 0.0, 1e-8);
+  }
+  ASSERT_EQ(flight.mission.state(), MissionState::GateAlign) << flight.mission.reason();
+  EXPECT_LE(std::abs(gate_z - flight.telemetry.z), config.gate_search_align_vertical_band_m);
+}
+
+TEST(SixGateMission, HigherSecondGateCanBeAcquiredAfterBlindHeightSearch)
+{
+  expect_second_gate_acquisition_after_height_search(0.5);
+}
+
+TEST(SixGateMission, LowerSecondGateCanBeAcquiredAfterBlindHeightSearch)
+{
+  expect_second_gate_acquisition_after_height_search(-0.5);
+}
+
 void expect_row_safety_abort(
   const Flight & flight, const bool tracking_error = false, const std::size_t expected_epoch = 3U)
 {
