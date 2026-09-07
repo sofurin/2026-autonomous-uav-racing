@@ -246,6 +246,172 @@ TEST(SixGateMission, LowerSecondGateCanBeAcquiredAfterBlindHeightSearch)
   expect_second_gate_acquisition_after_height_search(-0.5);
 }
 
+MissionConfig lateral_search_config()
+{
+  auto config = six_gate_config();
+  config.second_gate_lateral_search_half_span_m = 0.4;
+  config.second_gate_lateral_search_speed_m_s = 0.1;
+  config.second_gate_lateral_search_delay_s = 3.0;
+  config.gate_search_vertical_min_altitude_m = 0.4;
+  config.gate_search_vertical_rate_m_s = 0.15;
+  config.max_altitude_m = 3.0;
+  return config;
+}
+
+void reach_second_gate_blind_search(Flight & flight)
+{
+  flight.start();
+  ASSERT_FALSE(::testing::Test::HasFatalFailure());
+  flight.cross_gate();
+  ASSERT_FALSE(::testing::Test::HasFatalFailure());
+  for (int i = 0; i < 30 && flight.mission.state() == MissionState::PostGateAcquire; ++i) {
+    flight.follow_setpoint();
+    flight.tick();
+  }
+  ASSERT_EQ(flight.mission.state(), MissionState::GateSearchHold);
+}
+
+TEST(SixGateMission, InterGateLateralSearchWaitsThenSweepsWithoutForwardOrYawMotion)
+{
+  const auto config = lateral_search_config();
+  Flight flight{config, 0.7};
+  reach_second_gate_blind_search(flight);
+  ASSERT_FALSE(::testing::Test::HasFatalFailure());
+  const auto anchor = flight.output;
+  const double start = flight.now_s;
+  double previous = 0.0, minimum = 0.0, maximum = 0.0;
+  for (int i = 0; i < 180; ++i) {
+    flight.follow_setpoint();
+    flight.tick();
+    ASSERT_EQ(flight.mission.state(), MissionState::GateSearchHold);
+    const double dx = flight.output.target_x - anchor.target_x;
+    const double dy = flight.output.target_y - anchor.target_y;
+    const double lateral = -std::sin(0.7) * dx + std::cos(0.7) * dy;
+    EXPECT_NEAR(std::cos(0.7) * dx + std::sin(0.7) * dy, 0.0, 1e-8);
+    EXPECT_NEAR(angle_error(flight.output.target_yaw, anchor.target_yaw), 0.0, 1e-8);
+    EXPECT_LE(std::abs(lateral), 0.4 + 1e-8);
+    EXPECT_LE(std::abs(lateral - previous), 0.01 + 1e-8);
+    if (flight.now_s - start <= 3.0 + 1e-8) EXPECT_NEAR(lateral, 0.0, 1e-8);
+    minimum = std::min(minimum, lateral);
+    maximum = std::max(maximum, lateral);
+    previous = lateral;
+  }
+  EXPECT_LT(minimum, -0.39);
+  EXPECT_GT(maximum, 0.39);
+  EXPECT_LT(flight.output.target_z, anchor.target_z - 0.3);
+}
+
+TEST(SixGateMission, InterGateLateralSearchNeverRunsBeforeFirstCrossing)
+{
+  Flight flight{lateral_search_config()};
+  flight.start();
+  const auto initial = flight.output;
+  for (int i = 0; i < 90; ++i) {
+    flight.follow_setpoint();
+    flight.tick();
+    ASSERT_EQ(flight.mission.state(), MissionState::GateSearchHold);
+    EXPECT_NEAR(flight.output.target_x, initial.target_x, 1e-8);
+    EXPECT_NEAR(flight.output.target_y, initial.target_y, 1e-8);
+  }
+}
+
+TEST(SixGateMission, InterGateLateralSearchStopsForGuidanceAndResumesAfterDropout)
+{
+  auto config = lateral_search_config();
+  config.gate_acquire_evidence_window_s = 0.6;
+  config.gate_acquire_min_observations = 4;
+  Flight flight{config};
+  reach_second_gate_blind_search(flight);
+  ASSERT_FALSE(::testing::Test::HasFatalFailure());
+  for (int i = 0; i < 40; ++i) {flight.follow_setpoint(); flight.tick();}
+  const double scanned_y = flight.output.target_y;
+  EXPECT_LT(scanned_y, -0.09);
+  flight.follow_setpoint();
+  flight.fresh_gate();
+  ASSERT_EQ(flight.mission.state(), MissionState::GateSearchHold);
+  EXPECT_NEAR(flight.output.target_y, scanned_y, 1e-8);
+  flight.telemetry.gate_guidance_valid = false;
+  flight.telemetry.gate_guidance_age_s = 0.1;
+  flight.tick();
+  EXPECT_NEAR(flight.output.target_y, scanned_y, 1e-8);
+  flight.telemetry.gate_guidance_age_s = 0.2;
+  flight.tick();
+  EXPECT_NEAR(flight.output.target_y, scanned_y - 0.01, 1e-8);
+  for (int i = 0; i < 8 && flight.mission.state() != MissionState::GateAlign; ++i) {
+    flight.follow_setpoint(); flight.fresh_gate();
+  }
+  EXPECT_EQ(flight.mission.state(), MissionState::GateAlign);
+}
+
+TEST(SixGateMission, InterGateLateralSearchHoldsForVioAndHonorsArenaBoundary)
+{
+  auto config = lateral_search_config();
+  config.arena_polygon = {{-1.0,-0.15},{10.0,-0.15},{10.0,0.15},{-1.0,0.15}};
+  Flight flight{config};
+  reach_second_gate_blind_search(flight);
+  ASSERT_FALSE(::testing::Test::HasFatalFailure());
+  for (int i = 0; i < 40; ++i) {flight.follow_setpoint(); flight.tick();}
+  const auto before = flight.output;
+  flight.telemetry.vio_prediction_error_ratio = config.vio_search_hold_ratio;
+  flight.telemetry.vio_prediction_error_age_s = 0.0;
+  for (int i = 0; i < 5; ++i) {
+    flight.follow_setpoint(); flight.tick();
+    EXPECT_NEAR(flight.output.target_y, before.target_y, 1e-8);
+    EXPECT_NEAR(flight.output.target_z, before.target_z, 1e-8);
+  }
+  flight.telemetry.vio_prediction_error_ratio = 0.0;
+  bool changed = false;
+  for (int i = 0; i < 120; ++i) {
+    flight.follow_setpoint(); flight.tick();
+    ASSERT_EQ(flight.mission.state(), MissionState::GateSearchHold) << flight.mission.reason();
+    EXPECT_LE(std::abs(flight.output.target_y), 0.15 + 1e-8);
+    changed |= std::abs(flight.output.target_y - before.target_y) > 0.05;
+  }
+  EXPECT_TRUE(changed);
+}
+
+TEST(SixGateMission, InterGateLateralSearchPreservesSixGateEpochsAndRowTransfer)
+{
+  Flight flight{lateral_search_config()};
+  flight.start();
+  for (std::size_t gate = 0; gate < 6; ++gate) {
+    if (gate == 3) {
+      flight.reach_transfer_state(MissionState::GateSearchHold);
+      ASSERT_FALSE(::testing::Test::HasFatalFailure());
+    }
+    const auto before_search = flight.output;
+    for (int i = 0; i < 50; ++i) {
+      flight.follow_setpoint();
+      flight.telemetry.gate_guidance_valid = false;
+      flight.telemetry.gate_guidance_age_s = 1.0;
+      flight.tick();
+      ASSERT_EQ(flight.mission.target_epoch(), gate);
+      ASSERT_TRUE(flight.mission.state() == MissionState::PostGateAcquire ||
+        flight.mission.state() == MissionState::GateSearchHold) << flight.mission.reason();
+      if (gate != 1) {
+        EXPECT_NEAR(flight.output.target_x, before_search.target_x, 1e-8);
+        EXPECT_NEAR(flight.output.target_y, before_search.target_y, 1e-8);
+      }
+    }
+    flight.cross_gate();
+    ASSERT_FALSE(::testing::Test::HasFatalFailure());
+    ASSERT_EQ(flight.mission.target_epoch(), gate + 1);
+  }
+}
+
+TEST(SixGateMission, InterGateLateralSearchRejectsInvalidConfiguration)
+{
+  for (int variant = 0; variant < 5; ++variant) {
+    auto config = lateral_search_config();
+    if (variant == 0) config.second_gate_lateral_search_half_span_m = -0.1;
+    if (variant == 1) config.second_gate_lateral_search_speed_m_s = 0.0;
+    if (variant == 2) config.second_gate_lateral_search_delay_s = -1.0;
+    if (variant == 3) config.hold_takeoff_yaw = false;
+    if (variant == 4) config.second_gate_lateral_search_half_span_m = std::numeric_limits<double>::quiet_NaN();
+    EXPECT_THROW(MissionController{config}, std::invalid_argument);
+  }
+}
+
 void expect_row_safety_abort(
   const Flight & flight, const bool tracking_error = false, const std::size_t expected_epoch = 3U)
 {

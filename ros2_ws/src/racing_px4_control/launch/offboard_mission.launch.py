@@ -67,6 +67,9 @@ def generate_launch_description():
             DeclareLaunchArgument(
                 "post_gate_local_search_amplitude_rad", default_value="0.25"
             ),
+            DeclareLaunchArgument("second_gate_lateral_search_half_span_m", default_value="0.0"),
+            DeclareLaunchArgument("second_gate_lateral_search_speed_m_s", default_value="0.1"),
+            DeclareLaunchArgument("second_gate_lateral_search_delay_s", default_value="3.0"),
             DeclareLaunchArgument(
                 "post_gate_forward_continue_m", default_value="0.0"
             ),
@@ -230,6 +233,15 @@ def generate_launch_description():
                         ),
                         "post_gate_local_search_amplitude_rad": LaunchConfiguration(
                             "post_gate_local_search_amplitude_rad"
+                        ),
+                        "second_gate_lateral_search_half_span_m": LaunchConfiguration(
+                            "second_gate_lateral_search_half_span_m"
+                        ),
+                        "second_gate_lateral_search_speed_m_s": LaunchConfiguration(
+                            "second_gate_lateral_search_speed_m_s"
+                        ),
+                        "second_gate_lateral_search_delay_s": LaunchConfiguration(
+                            "second_gate_lateral_search_delay_s"
                         ),
                         "post_gate_forward_continue_m": LaunchConfiguration(
                             "post_gate_forward_continue_m"

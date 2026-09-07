@@ -72,6 +72,12 @@ public:
       "post_gate_forward_continue_m", 0.0);
     config.post_gate_local_search_amplitude_rad = declare_parameter(
       "post_gate_local_search_amplitude_rad", 0.25);
+    config.second_gate_lateral_search_half_span_m = declare_parameter(
+      "second_gate_lateral_search_half_span_m", 0.0);
+    config.second_gate_lateral_search_speed_m_s = declare_parameter(
+      "second_gate_lateral_search_speed_m_s", 0.1);
+    config.second_gate_lateral_search_delay_s = declare_parameter(
+      "second_gate_lateral_search_delay_s", 3.0);
     config.gate_search_min_altitude_m = declare_parameter(
       "gate_search_min_altitude_m", 0.30);
     config.gate_search_timeout_s = declare_parameter("gate_search_timeout_s", 8.0);

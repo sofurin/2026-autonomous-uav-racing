@@ -287,6 +287,20 @@ MissionController::MissionController(MissionConfig config)
   {
     throw std::invalid_argument("post-gate local search amplitude cannot be negative");
   }
+  if (!std::isfinite(config_.second_gate_lateral_search_half_span_m) ||
+    !std::isfinite(config_.second_gate_lateral_search_speed_m_s) ||
+    !std::isfinite(config_.second_gate_lateral_search_delay_s) ||
+    config_.second_gate_lateral_search_half_span_m < 0.0 ||
+    config_.second_gate_lateral_search_half_span_m > 1.0 ||
+    config_.second_gate_lateral_search_speed_m_s <= 0.0 ||
+    config_.second_gate_lateral_search_speed_m_s > 0.3 ||
+    config_.second_gate_lateral_search_delay_s < 0.0 ||
+    (config_.second_gate_lateral_search_half_span_m > 0.0 &&
+    (!config_.hold_takeoff_yaw || !config_.gate_search_hold_mode ||
+    config_.second_gate_lateral_search_delay_s >= config_.gate_search_timeout_s)))
+  {
+    throw std::invalid_argument("second-gate lateral search configuration is invalid");
+  }
   if (!std::isfinite(config_.gate_search_vertical_min_altitude_m) ||
     !std::isfinite(config_.gate_search_vertical_rate_m_s) ||
     !std::isfinite(config_.gate_search_align_vertical_band_m) ||
@@ -2096,6 +2110,35 @@ void MissionController::update_search_heading(
     }
     gate_search_hold_z_ = home_z_ - altitude;
   }
+  // Gate 1 -> 2 acquisition only: sweep inside a fixed operator-configured
+  // lateral interval after giving the normal height search time to work.
+  // This branch is never called while a provisional target is being held.
+  if (completed_gate_count_ == 1U && !search_is_reacquisition_ &&
+    config_.second_gate_lateral_search_half_span_m > 0.0)
+  {
+    const double dt_s = std::clamp(now_s - std::max(previous_update_s,
+      phase_started_s_ + config_.second_gate_lateral_search_delay_s), 0.0, 0.2);
+    const double step = config_.second_gate_lateral_search_speed_m_s * rate_scale * dt_s;
+    if (step > 0.0) {
+      const double right_x = -std::sin(gate_reference_heading_);
+      const double right_y = std::cos(gate_reference_heading_);
+      const double lateral = (gate_search_hold_x_ - search_lateral_anchor_x_) * right_x +
+        (gate_search_hold_y_ - search_lateral_anchor_y_) * right_y;
+      const double limit = search_lateral_direction_ * config_.second_gate_lateral_search_half_span_m;
+      const double next = moved_towards(lateral, limit, step);
+      const double x = gate_search_hold_x_ + (next - lateral) * right_x;
+      const double y = gate_search_hold_y_ + (next - lateral) * right_y;
+      if (target_within_flight_boundary(x, y, gate_search_hold_z_)) {
+        gate_search_hold_x_ = x;
+        gate_search_hold_y_ = y;
+        if (std::abs(next - limit) < 1e-9) search_lateral_direction_ *= -1.0;
+      } else {
+        // Keep the last admitted setpoint and try the other direction next
+        // tick; do not clamp to an unverified boundary point.
+        search_lateral_direction_ *= -1.0;
+      }
+    }
+  }
   // Keep vertical recovery above active when camera yaw is locked.
   if (config_.hold_takeoff_yaw) {
     search_heading_ = gate_reference_heading_;
@@ -2832,6 +2875,9 @@ void MissionController::transition(const MissionState next, const double now_s)
   if (next == MissionState::GateSearchHold) {
     search_progress_rad_ = 0.0;
     search_last_update_s_ = now_s;
+    search_lateral_anchor_x_ = gate_search_hold_x_;
+    search_lateral_anchor_y_ = gate_search_hold_y_;
+    search_lateral_direction_ = -1.0;
   }
 }
 

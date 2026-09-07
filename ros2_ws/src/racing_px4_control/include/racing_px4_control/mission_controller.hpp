@@ -147,6 +147,10 @@ struct MissionConfig
   double gate_search_yaw_rate_rad_s{0.35};
   double gate_search_vertical_min_altitude_m{0.0};
   double gate_search_vertical_rate_m_s{0.0};
+  // Opt-in gate 1 -> 2 lateral sweep in an operator-established open area.
+  double second_gate_lateral_search_half_span_m{0.0};
+  double second_gate_lateral_search_speed_m_s{0.1};
+  double second_gate_lateral_search_delay_s{3.0};
   // During acquisition, coarse vertical corrections move the vehicle into the
   // gate's height band before the anchored GateAlign controller takes over.
   double gate_search_align_vertical_band_m{0.35};
@@ -405,6 +409,9 @@ private:
   double search_progress_rad_{0.0};
   double search_last_update_s_{0.0};
   double search_vertical_direction_{1.0};
+  double search_lateral_anchor_x_{0.0};
+  double search_lateral_anchor_y_{0.0};
+  double search_lateral_direction_{-1.0};
   bool search_is_reacquisition_{false};
   double search_vertical_min_altitude_m_{0.0};
   double search_vertical_max_altitude_m_{0.0};
