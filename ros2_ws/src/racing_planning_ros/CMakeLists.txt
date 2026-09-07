@@ -334,6 +334,7 @@ if(BUILD_TESTING)
   ament_add_gtest(test_mission_preview_scope test/test_mission_preview_scope.cpp)
   target_include_directories(test_mission_preview_scope PRIVATE include)
   find_package(ament_cmake_pytest REQUIRED)
+  ament_add_pytest_test(test_recovery_space_witness tools/test_recovery_space_witness.py)
   add_test(NAME test_frame_boundary_diagnostic_runtime
     COMMAND ${Python3_EXECUTABLE}
       ${CMAKE_CURRENT_SOURCE_DIR}/test/frame_boundary_diagnostic_runtime.py

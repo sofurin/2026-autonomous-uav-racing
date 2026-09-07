@@ -134,3 +134,8 @@ candidate CSVs, summary and the projection-gain plot. Test logs/XML and the
 Chinese `FRAME_RECOVERY_PREVIEW_REPORT.md` are alongside it. Online recovery
 still requires a causal visibility model for missing structure and separately
 verified motion/space constraints; no flight launch/configuration was changed.
+
+The subsequent [historical-depth coverage audit](recovery_space_witness.md)
+checks these 27 backward viewpoints using 499 exact-pose raw images. It adds
+diagnostic evidence only; the preferred projection is still not an executable
+recovery action.

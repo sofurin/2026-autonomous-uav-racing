@@ -20,7 +20,14 @@ static builtin_interfaces::msg::Time stamp(uint64_t value) {
 }
 
 int main(int argc,char **argv) {
-  if (argc!=4) return 2;
+  if (argc<4 || argc>7) return 2;
+  std::ofstream pose_output;
+  if (argc>=5) {
+    pose_output.open(argv[4]);
+    if (!pose_output) return 15;
+    pose_output<<std::setprecision(17)
+      <<"index,source_ns,pose_source_ns,available_ns,px,py,pz,qx,qy,qz,qw\n";
+  }
   const std::string root=argv[1], label=argv[2];
   std::map<uint64_t,D> diagnostics;
   std::ifstream messages(argv[3]);
@@ -51,18 +58,20 @@ int main(int argc,char **argv) {
   if (!calibration) return 4;
   config.maximum_buffered_odometry_samples=128;
   OpenVinsEventStateParser parser(config);
+  OpenVinsEventStateParser history_parser(config);
   struct Odom { uint64_t source,received; nav_msgs::msg::Odometry message; };
   std::vector<Odom> odometry;
-  std::ifstream poses(root+"/boundary_tracking_"+label+"_odom.txt");
+  std::ifstream poses(argc>=7 ? argv[6] : root+"/boundary_tracking_"+label+"_odom.txt");
   Odom o; auto &p=o.message.pose.pose.position; auto &r=o.message.pose.pose.orientation;
   while (poses>>o.source>>o.received>>p.x>>p.y>>p.z>>r.x>>r.y>>r.z>>r.w
              >>o.message.header.frame_id>>o.message.child_frame_id) {
     o.message.header.stamp=stamp(o.source); odometry.push_back(o);
   }
   if (odometry.empty()) return 5;
-  std::ifstream frames(root+"/boundary_tracking_"+label+"_frames.txt");
+  std::ifstream frames(argc>=6 ? argv[5] : root+"/boundary_tracking_"+label+"_frames.txt");
   uint64_t source,received,boundary; uint32_t index,epoch;
   std::string camera_frame; size_t next_odom=0, count=0;
+  uint64_t pose_available_ns=0, history_frame_index=0;
   std::cout<<std::setprecision(17)
            <<"index,source_ns,diagnostic_status,view,status,preferred,candidate,projection_valid,retains_support,gain_lower_px,gain_upper_px\n";
   while (frames>>index>>source>>received>>epoch>>boundary>>camera_frame) {
@@ -70,9 +79,29 @@ int main(int argc,char **argv) {
     while (next_odom<odometry.size() && (next_odom==0 || odometry[next_odom-1].source<query)) {
       const auto &item=odometry[next_odom++];
       if (parser.ingest_openvins_odometry(item.message)!=OpenVinsOdometryIngestStatus::Accepted) return 6;
+      if (pose_output.is_open() && history_parser.ingest_openvins_odometry(item.message)!=OpenVinsOdometryIngestStatus::Accepted) return 6;
+      pose_available_ns=std::max(pose_available_ns,item.received);
+    }
+    if (pose_output.is_open()) {
+      std_msgs::msg::Header header; header.stamp=stamp(source); header.frame_id=camera_frame;
+      // Independent chronological counter: original fixture identifiers may
+      // be nonmonotonic when an older prefix is added. Do not mix this counter
+      // with the diagnostic's admitted-image counter below.
+      const auto state=history_parser.try_make_event_state(header,++history_frame_index);
+      if (!state.accepted()) return 8;
+      const auto &pose=state.event_state->global_from_camera().target_from_source;
+      if (pose.header.stamp!=header.stamp || pose.child_frame_id!=camera_frame || pose.header.frame_id!="global") return 9;
+      const auto &position=pose.transform.translation; const auto &rotation=pose.transform.rotation;
+      pose_output<<index<<','<<source<<','<<frame_recovery_detail::stamp_ns(pose.header.stamp)<<','
+        <<std::max(received,pose_available_ns)<<','<<position.x<<','<<position.y<<','<<position.z<<','
+        <<rotation.x<<','<<rotation.y<<','<<rotation.z<<','<<rotation.w<<'\n';
+      if (!pose_output) return 15;
     }
     const auto found=diagnostics.find(source);
-    if (found==diagnostics.end()) return 7;
+    if (found==diagnostics.end()) {
+      if (pose_output.is_open()) continue;
+      return 7;
+    }
     const auto &d=found->second;
     FrameRecoveryGeometry g;
     g.scope={{epoch,1,camera_frame,"global",config.calibration_id},d.source_instance,d.scope_generation};
