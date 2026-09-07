@@ -51,6 +51,8 @@ if(BUILD_TESTING)
   target_link_libraries(test_six_gate_mission mission_controller)
   ament_add_gtest(test_planner_crossing test/test_planner_crossing.cpp)
   target_link_libraries(test_planner_crossing mission_controller)
+  ament_add_gtest(test_recorded_planner_crossing test/test_recorded_planner_crossing.cpp)
+  target_link_libraries(test_recorded_planner_crossing mission_controller)
 endif()
 
 ament_package()

@@ -5025,4 +5025,29 @@ TEST(MissionController, PlannerTrialRejectsStaleCandidateWithoutStartingCrossing
   EXPECT_EQ(m.state(),MissionState::GateAlign);
   EXPECT_EQ(m.planner_status(),"stale_observation");
 }
+TEST(MissionController, ControllerAlignedTrialCompletesThreeGatesWithTrackingLag) {
+  auto config=planner_trial_config();config.planner_policy.geometry_verified=false;
+  config.planner_policy.allow_controller_aligned_trial=true;config.phase_timeout_s=30.;
+  MissionController m{config};auto t=valid_telemetry();advance_gate_alignment_to_align(m,t);
+  std::array<int,3> executed{};
+  for(double now=.6;now<100.;now+=.02) {
+    const auto epoch=m.target_epoch();if(epoch>=3) break;
+    t.gate_guidance_valid=true;t.gate_centered=true;t.gate_guidance_age_s=0.;
+    t.gate_forward_distance_m=1.+2.*epoch-t.x;t.gate_guidance_observation_sequence++;
+    auto observation=trial_observation(epoch,now);observation.complete_frame=false;
+    observation.error_region_nonempty=false;
+    if(m.state()!=MissionState::GateCross) m.set_planner_observation(observation);
+    else m.set_planner_observation(std::nullopt);
+    const auto out=m.update(now,t);ASSERT_FALSE(out.request_arm);
+    ASSERT_NE(m.state(),MissionState::AbortLanding) << m.reason();
+    if(out.planner_trajectory_active) executed[epoch]++;
+    if(out.publish_setpoint) {
+      // A first-order 0.4 s position response exercises the lead governor.
+      const double vx=(out.target_x-t.x)/.4,vy=(out.target_y-t.y)/.4,vz=(out.target_z-t.z)/.4;
+      t.x+=.02*vx;t.y+=.02*vy;t.z+=.02*vz;t.vx=vx;t.vy=vy;t.vz=vz;
+    }
+  }
+  EXPECT_EQ(m.target_epoch(),3U);EXPECT_EQ(m.state(),MissionState::SoftDescent);
+  for(int count:executed) EXPECT_GT(count,20);
+}
 }  // namespace

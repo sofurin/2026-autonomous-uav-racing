@@ -1625,8 +1625,12 @@ bool MissionController::begin_planner_crossing(double now_s,const Telemetry & te
   racing_planning::TrajectoryState start;
   start.position={telemetry.x,telemetry.y,telemetry.z};
   start.velocity={telemetry.vx,telemetry.vy,telemetry.vz};
+  ControllerCrossingEnvelope reference;
+  reference.center={active_gate_center_.x_m,active_gate_center_.y_m,active_gate_center_z_};
+  reference.direction={active_gate_direction_x_,active_gate_direction_y_,active_gate_direction_z_};
+  reference.terminal={gate_cross_target_x_,gate_cross_target_y_,gate_cross_target_z_};
   auto result=build_planner_crossing(o,start,active_gate_heading_,
-    static_cast<std::uint32_t>(completed_gate_count_),now_s,config_.planner_policy);
+    static_cast<std::uint32_t>(completed_gate_count_),now_s,config_.planner_policy,&reference);
   planner_status_=result.reason;
   if (!result.witness) return false;
   // Convex control hull inside the mission boundary; the trial requires a
@@ -1640,7 +1644,8 @@ bool MissionController::begin_planner_crossing(double now_s,const Telemetry & te
   gate_cross_target_x_=end[0];gate_cross_target_y_=end[1];gate_cross_target_z_=end[2];
   planner_witness_=std::move(result.witness);
   planner_elapsed_s_=0.; planner_last_update_s_=now_s;
-  planner_status_="executing_gate_"+std::to_string(completed_gate_count_+1);
+  planner_status_=(config_.planner_policy.allow_controller_aligned_trial ?
+    "controller_aligned_trial_executing_gate_":"executing_gate_")+std::to_string(completed_gate_count_+1);
   return true;
 }
 

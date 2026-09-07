@@ -28,6 +28,7 @@
 #include <string>
 
 #include "racing_px4_control/mission_controller.hpp"
+#include "racing_px4_control/planner_frame_adapter.hpp"
 
 namespace racing_px4_control
 {
@@ -59,10 +60,19 @@ public:
     config.enable_gate_alignment = declare_parameter("enable_gate_alignment", false);
     config.enable_gate_crossing = declare_parameter("enable_gate_crossing", false);
     config.enable_planner_three_gate = declare_parameter("enable_planner_three_gate", false);
-    // No parameter converts an assumed opening into measured free-space
-    // evidence. The current shadow message lacks that evidence: keep the
-    // physical admission gate closed until a verified producer is integrated.
+    // Unknown-opening certification stays closed. A separate explicit trial
+    // uses the original controller's alignment and crossing admission instead.
     config.planner_policy.geometry_verified = false;
+    config.planner_policy.allow_controller_aligned_trial =
+      declare_parameter("planner_controller_aligned_trial",false);
+    if (config.planner_policy.allow_controller_aligned_trial && !config.enable_planner_three_gate)
+      throw std::invalid_argument("controller aligned trial requires three-gate planner mode");
+    if (config.enable_planner_three_gate) {
+      const auto t=declare_parameter("planner_camera_translation_imu",std::vector<double>{.061641473439,.035563242774,-.007424960323});
+      const auto q=declare_parameter("planner_camera_rotation_imu_xyzw",std::vector<double>{-.503052412427,.499995823483,-.496056850802,.500869291954});
+      if(t.size()!=3 || q.size()!=4) throw std::invalid_argument("invalid planner camera calibration");
+      planner_frame_=std::make_unique<PlannerFrameAdapter>(Eigen::Vector3d(t.data()),Eigen::Quaterniond(q[3],q[0],q[1],q[2]));
+    }
     const double planner_camera_offset = declare_parameter("planner_camera_to_imu_offset_s", 0.03162736502654512);
     config.gate_search_hold_mode = declare_parameter("gate_search_hold_mode", false);
     const auto gate_count = declare_parameter<int64_t>("gate_count", 1);
@@ -289,6 +299,18 @@ public:
         std::isfinite(msg->vx) && std::isfinite(msg->vy) && std::isfinite(msg->vz);
         telemetry_.heading_good_for_control = msg->heading_good_for_control;
         telemetry_.dead_reckoning = msg->dead_reckoning;
+        if (planner_frame_) {
+          const std::array<uint8_t,5> counters{msg->xy_reset_counter,msg->z_reset_counter,
+            msg->vxy_reset_counter,msg->vz_reset_counter,msg->heading_reset_counter};
+          if (planner_frame_resets_ && *planner_frame_resets_!=counters) {
+            planner_frame_->clear();mission_->set_planner_observation(std::nullopt);
+          }
+          planner_frame_resets_=counters;
+          if (telemetry_.position_valid && msg->heading_good_for_control && !msg->dead_reckoning)
+            planner_frame_->add_local({static_cast<double>(msg->timestamp_sample)*1e-6,
+              {msg->x,msg->y,msg->z},msg->heading});
+          else { planner_frame_->clear();mission_->set_planner_observation(std::nullopt); }
+        }
         reset_counters_ = EstimatorResetCounters{
           msg->xy_reset_counter, msg->z_reset_counter,
           msg->vxy_reset_counter, msg->vz_reset_counter,
@@ -332,7 +354,7 @@ public:
         last_vio_prediction_error_rx_ = now();
         vio_prediction_error_received_ = true;
       });
-    if (config.enable_three_plus_three) {
+    if (config.enable_three_plus_three || config.enable_planner_three_gate) {
       const auto row_vio_odometry_topic = declare_parameter(
         "row_vio_odometry_topic", std::string{"/ov_msckf/odomimu"});
       row_vio_odometry_sub_ = create_subscription<nav_msgs::msg::Odometry>(
@@ -349,6 +371,11 @@ public:
           telemetry_.vio_position_variance_m2 = valid ?
             std::max({cov[0], cov[7], cov[14]}) : std::numeric_limits<double>::quiet_NaN();
           last_row_vio_stamp_ = rclcpp::Time(msg->header.stamp, get_clock()->get_clock_type());
+          if (planner_frame_) {
+            const auto & p=msg->pose.pose.position;const auto & q=msg->pose.pose.orientation;
+            planner_frame_->add_vio({last_row_vio_stamp_.seconds(),{p.x,p.y,p.z},
+              Eigen::Quaterniond(q.w,q.x,q.y,q.z)});
+          }
         });
     }
     land_detected_sub_ = create_subscription<px4_msgs::msg::VehicleLandDetected>(
@@ -482,15 +509,21 @@ public:
           if (!std::isfinite(q2) || std::abs(q2-1.)>1e-5) {
             mission_->set_planner_observation(std::nullopt); return;
           }
-          auto local=[](const auto& p) { return std::array<double,3>{p.y,p.x,-p.z}; };
           PlannerObservation o;
           o.epoch=m->target_epoch;o.track_id=m->target_id;
           o.source_time_s=rclcpp::Time(m->header.stamp,get_clock()->get_clock_type()).seconds()+planner_camera_offset;
+          const auto frame=planner_frame_->at(o.source_time_s);
+          if (!frame) { mission_->set_planner_observation(std::nullopt);return; }
+          auto local=[&frame](const auto& p) {
+            const auto v=frame->point(Eigen::Vector3d(p.x,p.y,p.z));
+            return std::array<double,3>{v.x(),v.y(),v.z()};
+          };
           o.complete_frame=g.complete_frame; o.error_region_checked=g.error_region_checked;
           o.error_region_nonempty=g.error_region_nonempty; o.center_error_m=g.center_error_m;
           o.normal_error_rad=g.normal_error_rad;o.in_plane_error_rad=g.in_plane_error_rad;
           o.target=local(g.crossing_target);
-          o.normal={2.*(q.y*q.z-q.x*q.w),2.*(q.x*q.z+q.y*q.w),-(1.-2.*(q.x*q.x+q.y*q.y))};
+          const Eigen::Vector3d n=frame->rotation*(Eigen::Quaterniond(q.w,q.x,q.y,q.z)*Eigen::Vector3d::UnitZ());
+          o.normal={n.x(),n.y(),n.z()};
           for(const auto & p:g.nominal_region) o.polygon.push_back(local(p));
           mission_->set_planner_observation(std::move(o));
         });
@@ -810,6 +843,8 @@ private:
   rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr planner_active_pub_;
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr planner_status_pub_;
   std::string last_planner_status_;
+  std::unique_ptr<PlannerFrameAdapter> planner_frame_;
+  std::optional<std::array<uint8_t,5>> planner_frame_resets_;
   rclcpp::Publisher<px4_msgs::msg::VehicleCommand>::SharedPtr vehicle_command_pub_;
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr state_pub_;
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr expected_gate_shape_pub_;

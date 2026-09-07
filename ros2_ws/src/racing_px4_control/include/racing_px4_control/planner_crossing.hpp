@@ -20,6 +20,9 @@ struct PlannerObservation {
 };
 struct PlannerCrossingPolicy {
   bool geometry_verified{false};
+  // Experimental execution under the existing controller's GateAlign admission.
+  // This does not certify an unknown opening or change shadow authorization.
+  bool allow_controller_aligned_trial{false};
   double maximum_age_s{.2};
   double maximum_speed_m_s{.65};
   double maximum_acceleration_m_s2{.6};
@@ -28,6 +31,9 @@ struct PlannerCrossingPolicy {
   // Extra execution tracking allowance beyond the upstream nominal region.
   double tracking_allowance_m{.08};
 };
+struct ControllerCrossingEnvelope {
+  std::array<double,3> center{}, direction{}, terminal{};
+};
 struct PlannerCrossingResult {
   std::optional<racing_planning::GlobalSplineContinuousWitness> witness;
   std::string reason;
@@ -35,5 +41,6 @@ struct PlannerCrossingResult {
 PlannerCrossingResult build_planner_crossing(
   const PlannerObservation & observation,
   const racing_planning::TrajectoryState & start, double yaw,
-  std::uint32_t epoch, double now_s, const PlannerCrossingPolicy & policy);
+  std::uint32_t epoch, double now_s, const PlannerCrossingPolicy & policy,
+  const ControllerCrossingEnvelope * controller_reference = nullptr);
 }

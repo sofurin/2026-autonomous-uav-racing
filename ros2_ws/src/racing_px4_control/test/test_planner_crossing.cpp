@@ -1,5 +1,8 @@
 #include <gtest/gtest.h>
 #include "racing_px4_control/planner_crossing.hpp"
+#include "racing_px4_control/planner_frame_adapter.hpp"
+#include "racing_px4_control/planner_spline_refinement.hpp"
+#include <racing_planning/global_spline_minimum_jerk_candidate.hpp>
 #include <limits>
 
 using namespace racing_px4_control;
@@ -61,5 +64,75 @@ TEST(PlannerCrossing, RebuildsMincoWithContinuousDynamicsAndCorridorWitness) {
 TEST(PlannerCrossing, RejectsStartOutsideErodedApertureTube) {
   auto s=start(); s.position[1]=.5;
   EXPECT_FALSE(build_planner_crossing(gate(),s,0.,0,10.05,policy()).witness);
+}
+TEST(PlannerCrossing, ControllerTrialRequiresExplicitModeAndReference) {
+  auto p=policy();p.geometry_verified=false;p.allow_controller_aligned_trial=true;
+  auto o=gate();o.error_region_nonempty=false;o.normal_error_rad=-1.;o.complete_frame=false;
+  EXPECT_FALSE(build_planner_crossing(o,start(),0.,0,10.05,p).witness);
+  ControllerCrossingEnvelope approved;
+  approved.center={1.,0.,-1.};approved.direction={1.,0.,0.};approved.terminal={1.5,0.,-1.};
+  auto r=build_planner_crossing(o,start(),0.,0,10.05,p,&approved);
+  ASSERT_TRUE(r.witness) << r.reason;
+  EXPECT_EQ(r.reason,"controller_aligned_trial_ready");
+  EXPECT_LE(r.witness->bounds().maximum_returned_velocity_field_norm_m_s,.65);
+  o.target[1]=.2;
+  EXPECT_FALSE(build_planner_crossing(o,start(),0.,0,10.05,p,&approved).witness);
+  o=gate();o.normal={0.,1.,0.};
+  EXPECT_FALSE(build_planner_crossing(o,start(),0.,0,10.05,p,&approved).witness);
+}
+TEST(PlannerFrameAdapter, ConvertsArbitraryWorldYawAndOriginThroughSourceCamera) {
+  const Eigen::Vector3d offset(.06,.03,-.007),world(3.,-2.,1.);
+  const Eigen::Quaterniond mount(Eigen::AngleAxisd(1.1,Eigen::Vector3d::UnitY()));
+  const Eigen::Quaterniond q(Eigen::AngleAxisd(2.4,Eigen::Vector3d::UnitZ()));
+  PlannerFrameAdapter adapter(offset,mount);
+  for(double t:{10.,10.02}) {
+    adapter.add_vio({t,world,q});
+    adapter.add_local({t,{.4,2.,-1.},1.5});
+  }
+  const auto tf=adapter.at(10.01);ASSERT_TRUE(tf);
+  const Eigen::Vector3d optical(.02,-.08,1.3);
+  const Eigen::Vector3d global=world+q*(offset+mount*optical);
+  const Eigen::Vector3d expected(.4+1.3*std::cos(1.5)-.02*std::sin(1.5),
+    2.+1.3*std::sin(1.5)+.02*std::cos(1.5),-1.08);
+  EXPECT_LT((tf->point(global)-expected).norm(),1e-10);
+  EXPECT_NEAR(tf->rotation.determinant(),1.,1e-10);
+  EXPECT_FALSE(adapter.at(9.99));EXPECT_FALSE(adapter.at(10.03));
+  adapter.clear();EXPECT_FALSE(adapter.at(10.01));
+}
+TEST(PlannerFrameAdapter, RejectsGapsRewindsAndMalformedAttitude) {
+  PlannerFrameAdapter adapter(Eigen::Vector3d::Zero(),Eigen::Quaterniond::Identity());
+  for(double t:{10.,10.1}) {
+    adapter.add_vio({t,Eigen::Vector3d::Zero(),Eigen::Quaterniond::Identity()});
+    adapter.add_local({t,Eigen::Vector3d::Zero(),0.});
+  }
+  EXPECT_FALSE(adapter.at(10.05));
+  adapter.add_vio({9.,Eigen::Vector3d::Zero(),Eigen::Quaterniond::Identity()});
+  EXPECT_FALSE(adapter.at(10.05));
+  adapter.add_vio({10.,Eigen::Vector3d::Zero(),Eigen::Quaterniond(0.,0.,0.,0.)});
+  EXPECT_FALSE(adapter.at(10.));
+}
+TEST(PlannerSplineRefinement, PreservesPositionDerivativesAndYawAcrossNonuniformKnots) {
+  racing_planning::MinimumJerkCandidateRequest r;
+  r.start.translation.position={.2,-1.,.8};r.start.translation.velocity={.02,-.03,.04};
+  r.start.yaw.unwrapped_yaw_rad=1.2;
+  r.terminal.translation.position={2.,3.,1.};r.terminal.yaw.unwrapped_yaw_rad=1.5;
+  r.interior_positions_m={{.8,.7,1.3},{1.5,2.2,.9}};
+  r.interior_yaw_states={r.start.yaw,r.terminal.yaw};r.piece_durations_s={1.8,1.3,2.1};
+  auto built=racing_planning::build_uncertified_global_spline_minimum_jerk_candidate(r);
+  ASSERT_TRUE(built.candidate);
+  const auto& original=built.candidate->trajectory();const auto refined=refine_planner_spline(original);
+  ASSERT_TRUE(refined);EXPECT_EQ(refined->piece_count(),12U);
+  for(int i=0;i<=520;++i) {
+    const double time=original.duration_s()*i/520.;
+    const auto a=original.sample_at(time),b=refined->sample_at(time);ASSERT_TRUE(a);ASSERT_TRUE(b);
+    for(int j=0;j<3;++j) {
+      EXPECT_NEAR(a->translation.position[j],b->translation.position[j],1e-10);
+      EXPECT_NEAR(a->translation.velocity[j],b->translation.velocity[j],1e-9);
+      EXPECT_NEAR(a->translation.acceleration[j],b->translation.acceleration[j],1e-8);
+    }
+    EXPECT_NEAR(a->yaw.unwrapped_yaw_rad,b->yaw.unwrapped_yaw_rad,1e-10);
+    EXPECT_NEAR(a->yaw.yaw_rate_rad_s,b->yaw.yaw_rate_rad_s,1e-9);
+    EXPECT_NEAR(a->yaw.yaw_acceleration_rad_s2,b->yaw.yaw_acceleration_rad_s2,1e-8);
+  }
 }
 }

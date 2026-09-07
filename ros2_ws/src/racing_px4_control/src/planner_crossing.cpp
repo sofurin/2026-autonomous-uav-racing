@@ -1,4 +1,5 @@
 #include "racing_px4_control/planner_crossing.hpp"
+#include "racing_px4_control/planner_spline_refinement.hpp"
 #include <racing_planning/global_spline_minimum_jerk_candidate.hpp>
 #include <Eigen/Geometry>
 #include <algorithm>
@@ -21,10 +22,13 @@ bool matches(const racing_planning::QuinticKnot& a,const racing_planning::Quinti
 }
 PlannerCrossingResult build_planner_crossing(
   const PlannerObservation & o, const racing_planning::TrajectoryState & start,
-  double yaw, std::uint32_t epoch, double now_s, const PlannerCrossingPolicy & p)
+  double yaw, std::uint32_t epoch, double now_s, const PlannerCrossingPolicy & p,
+  const ControllerCrossingEnvelope * reference)
 {
   auto reject=[](const char* reason) { return PlannerCrossingResult{std::nullopt,reason}; };
-  if (!p.geometry_verified) return reject("geometry_not_verified");
+  const bool trial=p.allow_controller_aligned_trial;
+  if (trial && !reference) return reject("controller_reference_missing");
+  if (!trial && !p.geometry_verified) return reject("geometry_not_verified");
   if (epoch>=3 || o.epoch!=epoch || !o.track_id) return reject("wrong_target_epoch");
   if (!positive(p.maximum_age_s) || !positive(p.maximum_speed_m_s) ||
       !positive(p.maximum_acceleration_m_s2) || !positive(p.maximum_duration_s) ||
@@ -32,19 +36,42 @@ PlannerCrossingResult build_planner_crossing(
     return reject("invalid_limits");
   const double age=now_s-o.source_time_s;
   if (!std::isfinite(age) || age<0. || age>p.maximum_age_s) return reject("stale_observation");
-  if (!o.complete_frame || !o.error_region_checked || !o.error_region_nonempty)
+  if (!trial && (!o.complete_frame || !o.error_region_checked || !o.error_region_nonempty))
     return reject("passage_margin_unproven");
-  for (double x : {o.center_error_m,o.normal_error_rad,o.in_plane_error_rad})
+  if (!trial) for (double x : {o.center_error_m,o.normal_error_rad,o.in_plane_error_rad})
     if (!std::isfinite(x) || x<0. || x>.3) return reject("unknown_pose_error");
   const V target=vec(o.target), normal=vec(o.normal), head=vec(start.position);
   if (!target.allFinite() || !normal.allFinite() || !head.allFinite() ||
       !vec(start.velocity).allFinite() || !vec(start.acceleration).allFinite() ||
       !std::isfinite(yaw) || std::abs(normal.norm()-1.)>1e-6 ||
-      o.polygon.size()<3 || o.polygon.size()>32) return reject("invalid_geometry");
+      (!trial && (o.polygon.size()<3 || o.polygon.size()>32))) return reject("invalid_geometry");
   const double ahead=(head-target).dot(normal);
   if (ahead<.25 || ahead>2.2 || vec(start.velocity).norm()>.2)
     return reject("start_not_settled_before_gate");
-  const V terminal=target-p.post_distance_m*normal;
+  const V terminal=trial ? vec(reference->terminal) : target-p.post_distance_m*normal;
+  std::vector<racing_planning::ConvexHalfSpace> corridor;
+  if (trial) {
+    const V center=vec(reference->center),direction=vec(reference->direction);
+    if (!center.allFinite() || !direction.allFinite() || !terminal.allFinite() ||
+        std::abs(direction.norm()-1.)>1e-6 || (center-target).norm()>.10 ||
+        direction.dot(-normal)<std::cos(.20))
+      return reject("controller_reference_disagreement");
+    const V departure=terminal-center;
+    if (departure.dot(direction)<.25 || departure.norm()>1.0 ||
+        (departure-departure.dot(direction)*direction).norm()>.05)
+      return reject("controller_departure_invalid");
+    // A bound on deviation from the already admitted controller crossing.
+    // This mathematical tube is deliberately NOT called physical free space.
+    const V u=direction.unitOrthogonal(),v=direction.cross(u);
+    for (const V axis : {u,v}) {
+      const double low=std::min({axis.dot(head),axis.dot(center),axis.dot(terminal)})-.04;
+      const double high=std::max({axis.dot(head),axis.dot(center),axis.dot(terminal)})+.04;
+      if (axis.dot(target)<low || axis.dot(target)>high)
+        return reject("trial_target_outside_controller_tube");
+      corridor.push_back({array(axis),high});
+      corridor.push_back({array(-axis),-low});
+    }
+  } else {
   // An aperture tube is conditional on the measured static gate and free
   // approach/departure space. It is not an obstacle-map certificate.
   double radius=0.;
@@ -56,7 +83,6 @@ PlannerCrossingResult build_planner_crossing(
   }
   const double margin=o.center_error_m+p.tracking_allowance_m+
     (radius+std::max(ahead,p.post_distance_m))*(o.normal_error_rad+o.in_plane_error_rad);
-  std::vector<racing_planning::ConvexHalfSpace> corridor;
   for (std::size_t i=0;i<o.polygon.size();++i) {
     const V a=vec(o.polygon[i]), b=vec(o.polygon[(i+1)%o.polygon.size()]);
     V out=(b-a).cross(normal);
@@ -69,6 +95,7 @@ PlannerCrossingResult build_planner_crossing(
       return reject("eroded_corridor_empty_or_start_outside");
     corridor.push_back({array(out),limit});
   }
+  }
   corridor.push_back({array(normal),normal.dot(head)+.05});
   corridor.push_back({array(-normal),(-normal).dot(terminal)+.05});
   racing_planning::MinimumJerkCandidateRequest request;
@@ -79,7 +106,21 @@ PlannerCrossingResult build_planner_crossing(
   request.interior_positions_m={o.target};
   request.interior_yaw_states={request.start.yaw};
   const double entry=(target-head).norm()/p.maximum_speed_m_s;
-  const double exit=p.post_distance_m/p.maximum_speed_m_s;
+  const double exit=(terminal-target).norm()/p.maximum_speed_m_s;
+  std::vector<double> durations{std::max(.5,entry),std::max(.5,exit)};
+  if (trial) {
+    // A stop-to-stop quintic has nonuniform speed. Allocate the gate time
+    // using its progress law, rather than assuming constant-speed segments.
+    const double fraction=entry/(entry+exit);
+    double low=0.,high=1.;
+    for(int i=0;i<40;++i) {
+      const double u=(low+high)*.5;
+      const double progress=u*u*u*(10.+u*(-15.+6.*u));
+      if(progress<fraction) low=u;else high=u;
+    }
+    const double u=(low+high)*.5,total=std::max(1.,entry+exit);
+    durations={total*u,total*(1.-u)};
+  }
   racing_planning::GlobalSplineContinuousRequirements limits;
   limits.maximum_trajectory_duration_s=p.maximum_duration_s;
   limits.maximum_translational_speed_m_s=p.maximum_speed_m_s;
@@ -94,18 +135,42 @@ PlannerCrossingResult build_planner_crossing(
   limits.maximum_yaw_acceleration_consistency_error_rad_s2=1e-7;
   int last_status=-1;
   for (double scale=1.;scale<=5.;scale*=1.2) {
-    request.piece_durations_s={std::max(.5,entry)*scale,std::max(.5,exit)*scale};
-    if (request.piece_durations_s[0]+request.piece_durations_s[1]>p.maximum_duration_s) break;
+    request.piece_durations_s=durations;
+    double duration=0.;for(auto& d:request.piece_durations_s) { d*=scale;duration+=d; }
+    if (duration>p.maximum_duration_s) break;
     auto built=racing_planning::build_uncertified_global_spline_minimum_jerk_candidate(request);
     if (!built.candidate) continue;
-    const auto& trajectory=built.candidate->trajectory();
+    auto refined=trial ? refine_planner_spline(built.candidate->trajectory()) :
+      std::optional<racing_planning::GlobalQuinticBsplineTrajectory>(built.candidate->trajectory());
+    if(!refined) continue;
+    const auto& trajectory=*refined;
     const auto actual_start=trajectory.realized_start_knot();
     const auto actual_end=trajectory.realized_terminal_knot();
     if (!matches(actual_start,request.start) || !matches(actual_end,request.terminal)) continue;
+    auto proof_corridor=corridor;
+    if (trial) {
+      // The existing certifier uses axis boxes; those boxes overestimate an
+      // oblique tube. Check its convex control hull directly with a 1 um
+      // inward numerical margin, then certify dynamics and an enclosing box.
+      V low=vec(trajectory.translation_control_points_m().front()),high=low;
+      bool inside=true;
+      for(const auto& point:trajectory.translation_control_points_m()) {
+        const V v=vec(point);low=low.cwiseMin(v);high=high.cwiseMax(v);
+        for(const auto& plane:corridor)
+          if (vec(plane.normal).dot(v)>plane.maximum_projection_m-1e-6) inside=false;
+      }
+      if(!inside) { last_status=8;continue; }
+      proof_corridor.clear();
+      for(int i=0;i<3;++i) {
+        V axis=V::Unit(i);
+        proof_corridor.push_back({array(axis),high[i]+1e-6});
+        proof_corridor.push_back({array(-axis),-low[i]+1e-6});
+      }
+    }
     auto checked=racing_planning::check_global_spline_continuous_witness(
-      trajectory,actual_start,actual_end,{corridor},limits);
+      trajectory,actual_start,actual_end,{proof_corridor},limits);
     last_status=static_cast<int>(checked.status);
-    if (checked.witness) return {std::move(checked.witness),"ready"};
+    if (checked.witness) return {std::move(checked.witness),trial ? "controller_aligned_trial_ready" : "ready"};
   }
   return {std::nullopt,"continuous_limits_not_proven:"+std::to_string(last_status)};
 }

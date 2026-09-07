@@ -36,6 +36,7 @@ def generate_launch_description():
             ),
             DeclareLaunchArgument("gate_count", default_value="1"),
             DeclareLaunchArgument("enable_planner_three_gate", default_value="false"),
+            DeclareLaunchArgument("planner_controller_aligned_trial", default_value="false"),
             DeclareLaunchArgument("task_sequence", default_value=""),
             DeclareLaunchArgument("inter_gate_settle_s", default_value="0.5"),
             DeclareLaunchArgument("gate_cross_tolerance_m", default_value="0.10"),
@@ -174,6 +175,7 @@ def generate_launch_description():
                             "enable_gate_crossing"
                         ),
                         "enable_planner_three_gate": LaunchConfiguration("enable_planner_three_gate"),
+                        "planner_controller_aligned_trial": LaunchConfiguration("planner_controller_aligned_trial"),
                         "enable_continuous_gate_trajectory": LaunchConfiguration(
                             "enable_continuous_gate_trajectory"
                         ),
