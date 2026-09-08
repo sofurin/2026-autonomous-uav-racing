@@ -1,0 +1,135 @@
+"""Isolated localhost ROS interface test with an ideal reference follower."""
+import os, time, json, signal, subprocess, math
+from pathlib import Path
+import rclpy
+from rclpy.qos import QoSProfile, ReliabilityPolicy, DurabilityPolicy
+from std_msgs.msg import Bool, String, Float64, UInt32
+from geometry_msgs.msg import Vector3Stamped
+from nav_msgs.msg import Odometry
+from px4_msgs.msg import (VehicleLocalPosition, VehicleStatus, EstimatorStatusFlags,
+                         VehicleLandDetected, TrajectorySetpoint, VehicleCommand)
+from racing_interfaces.msg import GateDetectionArray, GateDetection, UnifiedPassageShadow, UnifiedPassageTrack
+
+assert os.environ.get('ROS_LOCALHOST_ONLY') == '1'
+assert os.environ.get('ROS_DOMAIN_ID') == '199'
+root=Path(os.environ.get("RACING_HANDOFF_TEST_OUTPUT", "/tmp/racing-remembered-handoff-ros"))
+root.mkdir(parents=True,exist_ok=True)
+params=dict(allow_mission_start=True, auto_start=True, allow_arming_command=False,
+    enable_gate_alignment=True,enable_gate_crossing=True,enable_planner_three_gate=True,
+    planner_controller_aligned_trial=True,planner_continuous_handoff=True,planner_remembered_handoff=True,
+    planner_cross_track_feedback=True,planner_max_speed_m_s=1.,planner_max_acceleration_m_s2=1.5,
+    planner_stopping_clearance_m=.8,gate_cross_clearance_m=.8,planner_tracking_allowance_m=.16,
+    planner_tracking_full_speed_fraction=.6,planner_tracking_hold_fraction=.9,
+    planner_camera_to_imu_offset_s=0.,planner_camera_translation_imu='[0.0,0.0,0.0]',
+    planner_camera_rotation_imu_xyzw='[0.0,0.0,0.0,1.0]',gate_count=3,
+    task_sequence='rectangle,rectangle,circle',max_horizontal_distance_m=10.,
+    preflight_stable_s=0.,warmup_duration_s=0.,hover_duration_s=0.,alignment_hold_s=0.,phase_timeout_s=30.)
+cmd=[os.environ.get('RACING_OFFBOARD_BINARY','/tmp/three-gate-build/racing_px4_control/offboard_mission'),'--ros-args']
+for k,v in params.items():cmd+=['-p',f'{k}:={str(v).lower() if isinstance(v,bool) else v}']
+for name in ['trajectory_setpoint','vehicle_command','offboard_control_mode']:
+    cmd+=['-r',f'/fmu/in/{name}:=/remembered_test/{name}']
+log=(root/'ros_node.log').open('w')
+process=subprocess.Popen(cmd,stdout=log,stderr=subprocess.STDOUT,start_new_session=True)
+rclpy.init();node=rclpy.create_node('remembered_handoff_reference_follower')
+q=QoSProfile(depth=10,reliability=ReliabilityPolicy.BEST_EFFORT)
+latched=QoSProfile(depth=1,durability=DurabilityPolicy.TRANSIENT_LOCAL)
+pubs={}
+def publisher(cls,topic,qos=q):
+    key=(cls,topic)
+    if key not in pubs:pubs[key]=node.create_publisher(cls,topic,qos)
+    return pubs[key]
+def send(cls,topic,msg,qos=q):publisher(cls,topic,qos).publish(msg)
+state='';status='';epoch=0;position=[0.,0.,0.];velocity=[0.,0.,0.];armed=False;offboard=False
+history=[];events=[];setpoints=[];commands=[];drop=False;adopted=False
+def on_state(m):
+    global state
+    if m.data!=state:events.append(dict(t=time.time(),state=m.data))
+    state=m.data
+def on_status(m):
+    global status,drop,adopted
+    if m.data!=status:events.append(dict(t=time.time(),planner=m.data))
+    status=m.data
+    if status=='remembered_handoff_preparing':drop=True
+    if status=='remembered_handoff_executing_gate_2':adopted=True
+def on_epoch(m):
+    global epoch
+    epoch=m.data
+def on_setpoint(m):
+    global position,velocity
+    if all(math.isfinite(x) for x in m.position):position=[float(x) for x in m.position]
+    velocity=[float(x) if math.isfinite(x) else 0. for x in m.velocity]
+    setpoints.append(dict(t=time.time(),p=position[:],v=velocity[:]))
+node.create_subscription(String,'/offboard_mission/state',on_state,latched)
+node.create_subscription(String,'/offboard_mission/planner_status',on_status,latched)
+node.create_subscription(UInt32,'/offboard_mission/target_epoch',on_epoch,latched)
+node.create_subscription(TrajectorySetpoint,'/remembered_test/trajectory_setpoint',on_setpoint,10)
+node.create_subscription(VehicleCommand,'/remembered_test/vehicle_command',lambda m:commands.append(int(m.command)),10)
+def stamp(t):
+    from builtin_interfaces.msg import Time
+    sec=int(t);return Time(sec=sec,nanosec=int((t-sec)*1e9))
+try:
+    deadline=time.monotonic()+25.;index=0
+    while time.monotonic()<deadline and epoch<2:
+        assert process.poll() is None, 'node exited'
+        for _ in range(12):rclpy.spin_once(node,timeout_sec=0.)
+        now=time.time();history.append((now,position[:]))
+        if state=='wait_for_arm':armed=True
+        if state=='wait_for_offboard':offboard=True
+        local=VehicleLocalPosition(timestamp=int(now*1e6),timestamp_sample=int(now*1e6),
+            x=float(position[0]),y=float(position[1]),z=float(position[2]),
+            vx=float(velocity[0]),vy=float(velocity[1]),vz=float(velocity[2]),heading=0.,
+            xy_valid=True,z_valid=True,v_xy_valid=True,v_z_valid=True,heading_good_for_control=True)
+        send(VehicleLocalPosition,'/fmu/out/vehicle_local_position_v1',local)
+        send(VehicleStatus,'/fmu/out/vehicle_status_v1',VehicleStatus(pre_flight_checks_pass=True,
+            arming_state=2 if armed else 1,nav_state=14 if offboard else 2))
+        send(EstimatorStatusFlags,'/fmu/out/estimator_status_flags',EstimatorStatusFlags(cs_ev_pos=True,cs_ev_hgt=True))
+        send(VehicleLandDetected,'/fmu/out/vehicle_land_detected',VehicleLandDetected(landed=not armed))
+        send(Bool,'/uav/vio_sanity_ok',Bool(data=True),latched)
+        send(Float64,'/uav/vio_prediction_error_ratio',Float64(data=0.))
+        odom=Odometry();odom.header.stamp=stamp(now);odom.pose.pose.orientation.w=1.
+        for k in [0,7,14]:odom.pose.covariance[k]=.001
+        send(Odometry,'/ov_msckf/odomimu',odom)
+        send(Bool,'/perception/square_gate/guidance_valid',Bool(data=epoch==0),10)
+        send(Bool,'/perception/square_gate/centered',Bool(data=True),10)
+        send(String,'/perception/square_gate/shape',String(data='rectangle'),10)
+        guide=Vector3Stamped();guide.header.stamp=stamp(now)
+        guide.vector.x=-position[1];guide.vector.y=-1.-position[2];guide.vector.z=max(0.,1.-position[0])
+        send(Vector3Stamped,'/perception/square_gate/guidance_error',guide,10)
+        normal=Vector3Stamped();normal.header.stamp=stamp(now);normal.vector.z=-1.
+        send(Vector3Stamped,'/perception/square_gate/normal',normal,10)
+        # Delayed images use the recorded local pose at their source instant.
+        old=next((x for x in reversed(history) if now-x[0]>=.04),None)
+        if old:
+            t,p=old
+            shadow=UnifiedPassageShadow();shadow.header.stamp=stamp(t);shadow.header.frame_id='global'
+            shadow.status=1;shadow.target_id=1;shadow.target_epoch=0
+            gate=UnifiedPassageTrack();gate.track_id=1;gate.complete_frame=True
+            gate.crossing_target.x=-p[1];gate.crossing_target.y=-1.-p[2];gate.crossing_target.z=1.-p[0]
+            gate.plane_pose.orientation.y=1.;gate.plane_pose.orientation.w=0.;shadow.planned_gates=[gate]
+            if epoch==0:send(UnifiedPassageShadow,'/planning/shadow/unified_passage_result',shadow,10)
+            if index%2==0 and not drop:
+                batch=GateDetectionArray();batch.header.stamp=stamp(t);batch.header.frame_id='camera_depth_optical_frame'
+                batch.source_frame_index=index;batch.source_image_width=640;batch.source_image_height=480
+                batch.is_full_frame=True;batch.evaluated_shape_mask=1;batch.valid_depth_fraction=1.
+                batch.roi.width=640;batch.roi.height=480
+                d=GateDetection();d.shape=1;d.geometry_confidence=.8
+                d.pose.position.x=.2-p[1];d.pose.position.y=-1.5-p[2];d.pose.position.z=3.-p[0]
+                d.pose.orientation.y=1.;d.pose.orientation.w=0.;batch.detections=[d]
+                send(GateDetectionArray,'/perception/square_gate/detections',batch)
+        assert not state.startswith('abort'), (state,status)
+        index+=1;time.sleep(.015)
+    result=dict(adopted=adopted,completed_gates=epoch,state=state,planner_status=status,
+                automatic_arm_command_seen=400 in commands,events=events,setpoint_count=len(setpoints))
+    (root/'ros_validation.json').write_text(json.dumps(result,indent=2))
+    (root/'ros_setpoints.json').write_text(json.dumps(setpoints))
+    print(json.dumps(result))
+    assert adopted and epoch==2, result
+    assert 400 not in commands
+finally:
+    (root/"ros_events_last.json").write_text(json.dumps(events,indent=2))
+    node.destroy_node();rclpy.shutdown()
+    if process.poll() is None:
+        os.killpg(process.pid,signal.SIGINT)
+        try:process.wait(timeout=5.)
+        except subprocess.TimeoutExpired:os.killpg(process.pid,signal.SIGKILL);process.wait(timeout=5.)
+    log.close()

@@ -12,6 +12,8 @@
 #include "racing_planning/quintic_segment.hpp"
 #include "racing_px4_control/planner_crossing.hpp"
 #include "racing_px4_control/compact_u_turn.hpp"
+#include "racing_px4_control/forward_gate_preview_tracker.hpp"
+#include "racing_px4_control/stopping_tail_preview.hpp"
 
 namespace racing_px4_control
 {
@@ -135,6 +137,7 @@ struct MissionConfig
   bool enable_gate_crossing{false};
   bool enable_planner_three_gate{false};
   bool planner_continuous_handoff{false};
+  bool planner_remembered_handoff{false};
   bool next_gate_search_hint{false};
   double next_gate_hint_vertical_rate_m_s{.30};
   double planner_handoff_clearance_m{.30};
@@ -312,6 +315,14 @@ struct MissionOutput
   std::array<double, 3> target_acceleration{};
 };
 
+struct RememberedHandoffRequest {
+  std::uint64_t id;
+  racing_planning::GlobalSplineContinuousWitness active;
+  PlannerObservation current, next;
+  double elapsed_s, lead_s, now_s;
+  PlannerCrossingPolicy policy;
+};
+
 class MissionController
 {
 public:
@@ -330,12 +341,25 @@ public:
   void set_planner_observation(std::optional<PlannerObservation> observation);
   void observe_next_gate_hint(double source_s, double now_s, const Telemetry & view);
   void invalidate_next_gate_hint(double now_s);
+  void observe_forward_gates(double source_s, double now_s,
+    const std::vector<PreviewDetection>& batch, const Telemetry& telemetry);
+  std::optional<RememberedHandoffRequest> take_remembered_handoff_request(double now_s, const Telemetry& telemetry);
+  void submit_remembered_handoff(std::uint64_t id, StoppingTailPreview result);
   NextGateSearchHint next_gate_hint() const { return next_gate_hint_; }
   const std::string & planner_status() const { return planner_status_; }
   bool within_flight_boundary(const Telemetry & telemetry) const;
   static const char * state_name(MissionState state);
 
 private:
+  ForwardGatePreviewTracker forward_gate_tracker_;
+  std::optional<RememberedHandoffRequest> remembered_request_;
+  std::optional<StoppingTailPreview> remembered_result_;
+  std::uint64_t remembered_request_id_{0};
+  double remembered_last_source_s_{-1.};
+  bool try_remembered_handoff(double now_s, const Telemetry& telemetry);
+  void commit_planner_handoff(racing_planning::GlobalSplineContinuousWitness witness,
+    const ControllerCrossingEnvelope& reference, const racing_planning::CanonicalTrajectorySample& seam,
+    double elapsed_s, double now_s);
   NextGateSearchHint next_gate_hint_{};
   double next_gate_hint_not_before_s_{-1.};
   bool use_next_gate_hint(double now_s, const Telemetry & telemetry);

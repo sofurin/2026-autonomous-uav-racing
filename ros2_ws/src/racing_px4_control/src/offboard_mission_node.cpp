@@ -1,6 +1,8 @@
 #include <geometry_msgs/msg/vector3_stamped.hpp>
 #include <nav_msgs/msg/odometry.hpp>
 #include <racing_interfaces/msg/unified_passage_shadow.hpp>
+#include <racing_interfaces/msg/gate_detection_array.hpp>
+#include <future>
 #include <px4_msgs/msg/estimator_status_flags.hpp>
 #include <px4_msgs/msg/manual_control_setpoint.hpp>
 #include <px4_msgs/msg/offboard_control_mode.hpp>
@@ -61,6 +63,7 @@ public:
     config.enable_gate_crossing = declare_parameter("enable_gate_crossing", false);
     config.enable_planner_three_gate = declare_parameter("enable_planner_three_gate", false);
     config.planner_continuous_handoff = declare_parameter("planner_continuous_handoff",false);
+    config.planner_remembered_handoff = declare_parameter("planner_remembered_handoff",false);
     config.next_gate_search_hint = declare_parameter("next_gate_search_hint", false);
     config.next_gate_hint_vertical_rate_m_s = declare_parameter("next_gate_hint_vertical_rate_m_s", .30);
     config.planner_handoff_clearance_m = declare_parameter("planner_handoff_clearance_m",.30);
@@ -551,6 +554,37 @@ public:
         });
     }
 
+    if(config.planner_remembered_handoff) {
+      forward_gates_sub_=create_subscription<racing_interfaces::msg::GateDetectionArray>(
+        "/perception/square_gate/detections",rclcpp::QoS(1).best_effort(),
+        [this,planner_camera_offset](racing_interfaces::msg::GateDetectionArray::ConstSharedPtr m) {
+          const double received=seconds_now();
+          if(m->header.frame_id!="camera_depth_optical_frame" || !m->is_full_frame || m->is_truncated ||
+            !(m->evaluated_shape_mask&m->EVALUATED_RECTANGLE) ||
+            (m->status_flags&m->STATUS_FLAG_INSUFFICIENT_DEPTH) || m->header.stamp.nanosec>=1000000000U)
+            return;
+          const double source=static_cast<double>(m->header.stamp.sec)+1e-9*m->header.stamp.nanosec+planner_camera_offset;
+          const auto frame=planner_frame_->optical_at(source);if(!frame)return;
+          std::vector<PreviewDetection> batch;
+          for(const auto& raw:m->detections) {
+            const auto& q=raw.pose.orientation;const auto& point=raw.pose.position;
+            Eigen::Quaterniond rotation(q.w,q.x,q.y,q.z);
+            if(!rotation.coeffs().allFinite() || std::abs(rotation.norm()-1.)>1e-5) {
+              mission_->invalidate_next_gate_hint(received);return;
+            }
+            const auto center=frame->point({point.x,point.y,point.z});
+            const Eigen::Vector3d normal=frame->rotation*(rotation.normalized()*Eigen::Vector3d::UnitZ());
+            PreviewDetection d;d.shape=raw.shape;d.quality=raw.geometry_confidence;d.partial=raw.is_partial;
+            d.gate.complete_frame=!raw.is_partial;d.gate.source_time_s=source;
+            d.gate.target={center.x(),center.y(),center.z()};d.gate.normal={normal.x(),normal.y(),normal.z()};
+            batch.push_back(std::move(d));
+          }
+          auto view=telemetry_;view.position_age_s=position_received_ ?
+            (now()-last_position_rx_).seconds() : std::numeric_limits<double>::infinity();
+          mission_->observe_forward_gates(source,received,batch,view);
+        });
+    }
+
     start_service_ = create_service<std_srvs::srv::Trigger>(
       "~/start",
       [this](const std_srvs::srv::Trigger::Request::SharedPtr,
@@ -642,6 +676,13 @@ private:
       telemetry_.vio_sanity_ok = false;
     }
 
+    if(remembered_job_.valid() && remembered_job_.wait_for(std::chrono::seconds(0))==std::future_status::ready) {
+      try {auto done=remembered_job_.get();mission_->submit_remembered_handoff(done.first,std::move(done.second));}
+      catch(const std::exception& e) {
+        mission_->invalidate_next_gate_hint(seconds_now());
+        RCLCPP_WARN(get_logger(),"Remembered handoff planning failed: %s",e.what());
+      }
+    }
     const auto previous_state = mission_->state();
     const bool operator_land_requested = operator_land_pending_;
     operator_land_pending_ = false;
@@ -649,6 +690,18 @@ private:
       mission_->request_operator_land(seconds_now(), telemetry_) :
       mission_->update(seconds_now(), telemetry_);
     handle_output(output);
+    if(!remembered_job_.valid()) {
+      try {
+      if(auto request=mission_->take_remembered_handoff_request(seconds_now(),telemetry_))
+        remembered_job_=std::async(std::launch::async,[r=std::move(*request)]() mutable {
+          auto result=prepare_stopping_tail_preview(r.active,r.current,r.next,r.elapsed_s,r.lead_s,r.now_s,r.policy);
+          return std::make_pair(r.id,std::move(result));
+        });
+      } catch(const std::exception& e) {
+        mission_->invalidate_next_gate_hint(seconds_now());
+        RCLCPP_WARN(get_logger(),"Cannot start remembered handoff worker: %s",e.what());
+      }
+    }
     publish_task_contract();
     if (mission_->state() != previous_state) {
       publish_state(true);
@@ -876,6 +929,8 @@ private:
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr planner_status_pub_;
   std::string last_planner_status_;
   std::unique_ptr<PlannerFrameAdapter> planner_frame_;
+  rclcpp::Subscription<racing_interfaces::msg::GateDetectionArray>::SharedPtr forward_gates_sub_;
+  std::future<std::pair<std::uint64_t,StoppingTailPreview>> remembered_job_;
   std::optional<std::array<uint8_t,5>> planner_frame_resets_;
   rclcpp::Publisher<px4_msgs::msg::VehicleCommand>::SharedPtr vehicle_command_pub_;
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr state_pub_;

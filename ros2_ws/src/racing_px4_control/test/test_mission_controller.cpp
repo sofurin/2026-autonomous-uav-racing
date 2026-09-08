@@ -5942,3 +5942,91 @@ TEST(MissionController, NextGateHintRejectsRectangleCueWhenNextGateIsCircle) {
   f.mission.observe_next_gate_hint(f.now,f.now,higher_gate_view(f));
   EXPECT_FALSE(f.mission.next_gate_hint().valid);
 }
+
+namespace {
+HandoffReferenceFollower remembered_flight(bool enabled=true) {
+  HandoffReferenceFollower f;
+  f.config.planner_remembered_handoff=enabled;
+  f.config.planner_policy.maximum_speed_m_s=1.;f.config.planner_policy.maximum_acceleration_m_s2=1.5;
+  f.config.planner_policy.cross_track_feedback=true;
+  f.config.task_sequence={GateShape::Rectangle,GateShape::Rectangle,GateShape::Circle};
+  f.mission=MissionController(f.config);f.initialize();
+  f.telemetry.gate_shape=GateShape::Rectangle;f.telemetry.gate_guidance_observation_shape=GateShape::Rectangle;
+  return f;
+}
+racing_px4_control::PreviewDetection remembered_detection(double now) {
+  racing_px4_control::PreviewDetection d;d.shape=1;d.quality=.8;
+  d.gate=trial_observation(1,now);d.gate.complete_frame=true;d.gate.target={3.,.2,-1.5};return d;
+}
+}
+TEST(MissionController, RememberedHandoffUsesConfirmedGateDuringVisualDropout) {
+  auto f=remembered_flight();
+  bool requested=false,adopted=false;double source=0.;
+  for(int i=0;i<1400 && !adopted;++i) {
+    f.observe(0,f.mission.target_epoch()==0);
+    f.update();
+    if(!requested && f.mission.state()==MissionState::GateCross) {
+      auto d=remembered_detection(f.now);
+      f.mission.observe_forward_gates(f.now,f.now,{d},f.telemetry);
+      if(auto request=f.mission.take_remembered_handoff_request(f.now,f.telemetry)) {
+        source=request->next.source_time_s;requested=true;
+        auto result=racing_px4_control::prepare_stopping_tail_preview(request->active,request->current,
+          request->next,request->elapsed_s,request->lead_s,request->now_s,request->policy);
+        ASSERT_TRUE(result.witness)<<result.reason;
+        f.mission.submit_remembered_handoff(request->id,std::move(result));
+      }
+    }
+    adopted=f.mission.planner_status()=="remembered_handoff_executing_gate_2";
+    ASSERT_NE(f.mission.state(),MissionState::AbortLanding)<<f.mission.reason();
+  }
+  EXPECT_TRUE(requested)<<f.mission.planner_status()<<" state="<<MissionController::state_name(f.mission.state());ASSERT_TRUE(adopted)<<f.mission.planner_status();
+  EXPECT_EQ(f.mission.target_epoch(),1U);EXPECT_EQ(f.mission.state(),MissionState::GateCross);
+  EXPECT_GT(f.now-source,.2);
+  EXPECT_GT(std::hypot(f.telemetry.vx,f.telemetry.vy,f.telemetry.vz),.3);
+  for(int i=0;i<700 && f.mission.target_epoch()==1;++i) {
+    f.observe(1,false);f.update();ASSERT_NE(f.mission.state(),MissionState::AbortLanding)<<f.mission.reason();
+  }
+  EXPECT_EQ(f.mission.target_epoch(),2U);
+
+}
+
+TEST(MissionController, RememberedHandoffFailureModesKeepOriginalStoppingTail) {
+  for(int fault=0;fault<5;++fault) {
+    auto f=remembered_flight();auto baseline=remembered_flight(false);
+    std::optional<racing_px4_control::RememberedHandoffRequest> request;
+    for(int i=0;i<1000 && !request;++i) {
+      f.observe(0);baseline.observe(0);f.update();baseline.update();
+      f.mission.observe_forward_gates(f.now,f.now,{remembered_detection(f.now)},f.telemetry);
+      request=f.mission.take_remembered_handoff_request(f.now,f.telemetry);
+    }
+    ASSERT_TRUE(request)<<fault;
+    auto result=racing_px4_control::prepare_stopping_tail_preview(request->active,request->current,
+      request->next,request->elapsed_s,request->lead_s,request->now_s,request->policy);
+    ASSERT_TRUE(result.witness)<<result.reason;
+    if(fault==0)result.witness.reset(); // Failed solve.
+    if(fault==1)f.mission.invalidate_next_gate_hint(f.now); // Localization reset / invalidation.
+    if(fault==2) {
+      auto conflict=remembered_detection(f.now+.001);conflict.gate.target[2]-=.35;
+      f.mission.observe_forward_gates(f.now+.001,f.now+.001,{conflict},f.telemetry);
+    }
+    if(fault!=3)f.mission.submit_remembered_handoff(request->id+(fault==4?1:0),std::move(result));
+    for(int i=0;i<400 && f.mission.state()!=MissionState::GateSearchHold;++i) {
+      const bool visible=f.mission.target_epoch()==0;
+      f.observe(0,visible);baseline.observe(0,visible);
+      const auto a=f.update(),b=baseline.update();
+      EXPECT_EQ(f.mission.state(),baseline.mission.state())<<fault;
+      EXPECT_NEAR(a.target_x,b.target_x,1e-12);EXPECT_NEAR(a.target_y,b.target_y,1e-12);EXPECT_NEAR(a.target_z,b.target_z,1e-12);
+      EXPECT_NE(f.mission.planner_status(),"remembered_handoff_executing_gate_2");
+      if(fault==3 && i==100) f.mission.submit_remembered_handoff(request->id,std::move(result)); // Missed seam.
+    }
+    EXPECT_EQ(f.mission.state(),MissionState::GateSearchHold)<<fault;
+  }
+}
+TEST(MissionController, RememberedHandoffRequiresExplicitTrialAndRectangleSequence) {
+  auto c=continuous_handoff_test_config();c.planner_remembered_handoff=true;
+  EXPECT_THROW(MissionController{c},std::invalid_argument);
+  c.planner_policy.cross_track_feedback=true;c.task_sequence={GateShape::Rectangle,GateShape::Circle};
+  EXPECT_THROW(MissionController{c},std::invalid_argument);
+  c.task_sequence={GateShape::Rectangle,GateShape::Rectangle};c.planner_continuous_handoff=false;
+  EXPECT_THROW(MissionController{c},std::invalid_argument);
+}

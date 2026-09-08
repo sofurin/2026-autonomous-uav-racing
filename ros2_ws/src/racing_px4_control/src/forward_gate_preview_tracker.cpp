@@ -32,7 +32,9 @@ void ForwardGatePreviewTracker::observe(std::uint32_t epoch,const std::array<dou
     vec(selected->normal).dot(vec(old.normal))<std::cos(.20)) consistent=false;
   if(!consistent) {samples_.clear();confirmed_.reset();}
   samples_.push_back(*selected);
-  if(samples_.size()>32) samples_.pop_front();
+  // Keep the window's oldest anchor even when the image rate exceeds 80 Hz;
+  // otherwise a 32-element FIFO can never span the required 0.4 seconds.
+  if(samples_.size()>32) samples_.erase(samples_.begin()+1);
   if(samples_.size()<4 || source-samples_.front().source_time_s<.4) return;
   V point=V::Zero(),normal=V::Zero();
   for(const auto& g:samples_) {point+=vec(g.target);normal+=vec(g.normal);}

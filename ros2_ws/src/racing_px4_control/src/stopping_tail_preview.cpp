@@ -47,8 +47,9 @@ StoppingTailPreview prepare_stopping_tail_preview(
   }
   out.witness=std::move(candidate.witness);
   out.reason=out.witness ? "stopping_tail_preview_ready" : candidate.reason;
-  // Full-speed clock prediction only. This diagnostic flag is necessary but
-  // never sufficient for activation; no stale observation is refreshed here.
+  // Full-speed prediction of the direct-observation age limit. Remembered
+  // target activation has separate bounded persistence and admission checks;
+  // no observation is refreshed here.
   out.observation_age_at_seam_s=now+lead-next.source_time_s;
   out.observation_fresh_at_seam=std::isfinite(out.observation_age_at_seam_s) &&
     out.observation_age_at_seam_s>=0. && out.observation_age_at_seam_s<=policy.maximum_age_s;

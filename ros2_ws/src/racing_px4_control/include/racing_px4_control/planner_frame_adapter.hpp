@@ -31,6 +31,20 @@ public:
     if (!std::isfinite(p.t) || !p.p.allFinite() || !std::isfinite(p.yaw)) { clear(); return; }
     append(local_,std::move(p));
   }
+  // Raw camera detections have not been transformed through VIO. Use the
+  // source-time local history directly, with the controller's optical axes.
+  std::optional<Transform> optical_at(double t) const {
+    if(!std::isfinite(t)) return {};
+    const auto index=bracket(local_,t);if(!index)return {};
+    const auto& a=local_[*index];const auto& b=local_[*index+1];
+    const double u=(t-a.t)/(b.t-a.t);
+    const double yaw=a.yaw+u*std::remainder(b.yaw-a.yaw,2.*std::acos(-1.));
+    Transform result;
+    result.rotation << -std::sin(yaw),0.,std::cos(yaw),
+      std::cos(yaw),0.,std::sin(yaw),0.,1.,0.;
+    result.translation=(1.-u)*a.p+u*b.p;
+    return result;
+  }
   std::optional<Transform> at(double t) const {
     if (!std::isfinite(t) || !camera_translation_.allFinite() ||
         !camera_rotation_.coeffs().allFinite() || std::abs(camera_rotation_.norm()-1.)>1e-5)

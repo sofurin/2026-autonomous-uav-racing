@@ -2,7 +2,8 @@
 #include "racing_px4_control/planner_crossing.hpp"
 
 namespace racing_px4_control {
-// Diagnostic only. A successful candidate does not authorize a flight handoff.
+// Candidate for diagnostics or the explicit remembered-gate trial. A result
+// alone does not authorize activation; the controller checks the live seam.
 struct StoppingTailPreview {
   std::optional<racing_planning::GlobalSplineContinuousWitness> witness;
   double seam_elapsed_s{0.};

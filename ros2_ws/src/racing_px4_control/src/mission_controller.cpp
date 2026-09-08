@@ -240,6 +240,11 @@ MissionController::MissionController(MissionConfig config)
     !std::isfinite(config_.next_gate_hint_vertical_rate_m_s) ||
     config_.next_gate_hint_vertical_rate_m_s<=0. || config_.next_gate_hint_vertical_rate_m_s>.30))
     throw std::invalid_argument("next-gate search hint requires aligned continuous trial and rate in (0, .30]");
+  if(config_.planner_remembered_handoff && (!config_.planner_continuous_handoff ||
+    !config_.planner_policy.allow_controller_aligned_trial || !config_.planner_policy.cross_track_feedback ||
+    config_.task_sequence.size()<2 || config_.task_sequence[0]!=GateShape::Rectangle ||
+    config_.task_sequence[1]!=GateShape::Rectangle))
+    throw std::invalid_argument("remembered handoff requires explicit forward rectangle trial with feedback");
   if (config_.planner_continuous_handoff &&
     (!config_.enable_planner_three_gate || !config_.planner_policy.allow_controller_aligned_trial ||
     !std::isfinite(config_.planner_handoff_clearance_m) ||
@@ -481,6 +486,12 @@ bool MissionController::start(const double now_s)
 
 MissionOutput MissionController::update(const double now_s, const Telemetry & telemetry)
 {
+  if(config_.planner_remembered_handoff && remembered_request_ && planner_speed_scale_<1.-1e-9) {
+    remembered_request_.reset();remembered_result_.reset();++remembered_request_id_;
+  }
+  if(config_.planner_remembered_handoff && (!position_is_fresh(telemetry) ||
+    !telemetry.vio_sanity_ok || !telemetry.heading_good_for_control || telemetry.dead_reckoning))
+    invalidate_next_gate_hint(now_s);
   if(next_gate_hint_.valid && (!std::isfinite(now_s) ||
     now_s<next_gate_hint_.source_time_s || now_s-next_gate_hint_.source_time_s>7. ||
     !position_is_fresh(telemetry) || !telemetry.vio_sanity_ok ||
@@ -656,6 +667,9 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
     case MissionState::PostGateAcquire:
       {
         if (planner_witness_ && config_.planner_continuous_handoff) {
+          if(try_remembered_handoff(now_s,telemetry)) {
+            transition(MissionState::GateCross,now_s);break;
+          }
           const bool acquired=gate_acquisition_confirmed(telemetry,now_s);
           if (acquired && gate_acquisition_guidance_fresh_ && try_planner_handoff(now_s,telemetry)) {
             transition(MissionState::GateCross,now_s);
@@ -1729,6 +1743,108 @@ void MissionController::set_planner_observation(std::optional<PlannerObservation
   planner_observation_=std::move(observation);
 }
 
+void MissionController::observe_forward_gates(double source,double now,
+  const std::vector<PreviewDetection>& batch,const Telemetry& t)
+{
+  const bool first_tail=(state_==MissionState::GateCross && completed_gate_count_==0) ||
+    (state_==MissionState::PostGateAcquire && completed_gate_count_==1);
+  if(!config_.planner_remembered_handoff || !planner_witness_ || !first_tail ||
+    source<=next_gate_hint_not_before_s_ || !position_is_fresh(t) || !t.vio_sanity_ok ||
+    !t.heading_good_for_control || t.dead_reckoning) return;
+  forward_gate_tracker_.observe(0,{active_gate_center_.x_m,active_gate_center_.y_m,active_gate_center_z_},
+    active_gate_heading_,source,now,batch);
+}
+
+std::optional<RememberedHandoffRequest> MissionController::take_remembered_handoff_request(
+  double now,const Telemetry& t)
+{
+  if(!config_.planner_remembered_handoff || remembered_request_ || !planner_witness_ ||
+    state_!=MissionState::GateCross || completed_gate_count_!=0 || !position_is_fresh(t) ||
+    !vio_trajectory_allows_gate_cross(t) || vio_trajectory_speed_scale(t)<1.-1e-9 ||
+    planner_speed_scale_<1.-1e-9) return {};
+  const auto next=forward_gate_tracker_.confirmed(now);
+  if(!next || next->source_time_s<=remembered_last_source_s_ ||
+    now-next->source_time_s>config_.planner_policy.maximum_age_s) return {};
+  PlannerObservation current;current.epoch=0;current.track_id=1;
+  current.target={active_gate_center_.x_m,active_gate_center_.y_m,active_gate_center_z_};
+  current.normal={-active_gate_direction_x_,-active_gate_direction_y_,-active_gate_direction_z_};
+  for(double lead=.10;lead<=.60;lead+=.02) {
+    const auto seam=planner_witness_->trajectory().sample_at(planner_elapsed_s_+lead);
+    if(!seam) break;
+    double along=0.;for(int i=0;i<3;++i)along+=(seam->translation.position[i]-current.target[i])*(-current.normal[i]);
+    if(along<config_.planner_handoff_clearance_m+.04) continue;
+    remembered_last_source_s_=next->source_time_s;
+    remembered_request_=RememberedHandoffRequest{++remembered_request_id_,*planner_witness_,
+      current,*next,planner_elapsed_s_,lead,now,config_.planner_policy};
+    planner_status_="remembered_handoff_preparing";
+    return remembered_request_;
+  }
+  return {};
+}
+
+void MissionController::submit_remembered_handoff(std::uint64_t id,StoppingTailPreview result)
+{
+  if(!remembered_request_ || remembered_request_->id!=id) return;
+  if(!result.witness || !std::isfinite(result.seam_elapsed_s) ||
+    std::abs(result.seam_elapsed_s-remembered_request_->elapsed_s-remembered_request_->lead_s)>1e-7) {
+    planner_status_="remembered_handoff_rejected:"+result.reason;
+    remembered_request_.reset();return;
+  }
+  remembered_result_=std::move(result);
+}
+
+bool MissionController::try_remembered_handoff(double now,const Telemetry& t)
+{
+  if(!config_.planner_remembered_handoff || !remembered_request_ || !remembered_result_ ||
+    !planner_witness_ || completed_gate_count_!=1) return false;
+  const auto reject=[&](const char* reason) {
+    planner_status_=std::string("remembered_handoff_discarded:")+reason;
+    remembered_request_.reset();remembered_result_.reset();return false;
+  };
+  const auto fresh=forward_gate_tracker_.confirmed(now);
+  const auto& target=remembered_request_->next;
+  if(!fresh || fresh->track_id!=target.track_id || fresh->source_time_s<target.source_time_s ||
+    now<target.source_time_s || now-target.source_time_s>.8) return reject("target_expired_or_changed");
+  double drift=0.,normal_dot=0.;for(int i=0;i<3;++i) {
+    drift+=std::pow(fresh->target[i]-target.target[i],2);normal_dot+=fresh->normal[i]*target.normal[i];
+  }
+  if(drift>.01 || normal_dot<std::cos(.10)) return reject("target_geometry_changed");
+  if(!position_is_fresh(t) || !t.heading_good_for_control || t.dead_reckoning ||
+    !vio_trajectory_allows_gate_cross(t) || vio_trajectory_speed_scale(t)<1.-1e-9 ||
+    planner_speed_scale_<1.-1e-9) return reject("clock_or_localization_changed");
+  const double seam_time=remembered_result_->seam_elapsed_s,dt=now-planner_last_update_s_;
+  if(!std::isfinite(dt) || dt<0. || dt>.2 || planner_elapsed_s_>seam_time+1e-9)
+    return reject("missed_seam");
+  if(planner_elapsed_s_+dt<seam_time) return false;
+  const auto before=planner_witness_->trajectory().sample_at(planner_elapsed_s_);
+  const auto seam=planner_witness_->trajectory().sample_at(seam_time);
+  const auto next_start=remembered_result_->witness->trajectory().sample_at(0.);
+  if(!before || !seam || !next_start) return reject("reference_unavailable");
+  const double budget=config_.planner_policy.tracking_full_speed_fraction*config_.planner_policy.tracking_allowance_m;
+  if(std::hypot(before->translation.position[0]-t.x,before->translation.position[1]-t.y,
+    before->translation.position[2]-t.z)>budget) return reject("tracking_not_ready");
+  const double along=(t.x-active_gate_center_.x_m)*active_gate_direction_x_+
+    (t.y-active_gate_center_.y_m)*active_gate_direction_y_+(t.z-active_gate_center_z_)*active_gate_direction_z_;
+  if(along<config_.planner_handoff_clearance_m) return reject("first_gate_not_cleared");
+  for(int i=0;i<3;++i) if(std::abs(seam->translation.position[i]-next_start->translation.position[i])>1e-7 ||
+    std::abs(seam->translation.velocity[i]-next_start->translation.velocity[i])>1e-7 ||
+    std::abs(seam->translation.acceleration[i]-next_start->translation.acceleration[i])>1e-7)
+    return reject("reference_seam_changed");
+  if(std::abs(seam->yaw.unwrapped_yaw_rad-next_start->yaw.unwrapped_yaw_rad)>1e-7)
+    return reject("yaw_seam_changed");
+  for(const auto& v:remembered_result_->witness->trajectory().translation_control_points_m())
+    if(!target_within_flight_boundary(v[0],v[1],v[2])) return reject("path_outside_boundary");
+  ControllerCrossingEnvelope reference;reference.center=target.target;
+  for(int i=0;i<3;++i) {reference.direction[i]=-target.normal[i];
+    reference.terminal[i]=target.target[i]-config_.planner_policy.post_distance_m*target.normal[i];}
+  const double suffix_elapsed=planner_elapsed_s_+dt-seam_time;
+  auto witness=std::move(*remembered_result_->witness);
+  commit_planner_handoff(std::move(witness),reference,*seam,suffix_elapsed,now);
+  invalidate_next_gate_hint(now);
+  planner_status_="remembered_handoff_executing_gate_2";
+  return true;
+}
+
 void MissionController::observe_next_gate_hint(
   const double source_s, const double now_s, const Telemetry & view)
 {
@@ -1779,6 +1895,8 @@ void MissionController::invalidate_next_gate_hint(const double now_s)
 {
   next_gate_hint_={};
   next_gate_hint_not_before_s_=now_s;
+  forward_gate_tracker_.reset(now_s);remembered_request_.reset();remembered_result_.reset();
+  ++remembered_request_id_;remembered_last_source_s_=now_s;
 }
 
 bool MissionController::use_next_gate_hint(const double now_s, const Telemetry & telemetry)
@@ -1877,24 +1995,33 @@ bool MissionController::try_planner_handoff(double now_s,const Telemetry& teleme
     if(!target_within_flight_boundary(v[0],v[1],v[2])) {
       planner_status_="handoff_path_outside_boundary";return false;
     }
-  // Commit geometry only after the complete replacement has passed. A bad
-  // or old candidate must never modify the already available stopping tail.
+  commit_planner_handoff(std::move(*result.witness),reference,*seam,0.,now_s);
+  invalidate_next_gate_hint(now_s);
+  return true;
+}
+
+void MissionController::commit_planner_handoff(
+  racing_planning::GlobalSplineContinuousWitness witness,const ControllerCrossingEnvelope& reference,
+  const racing_planning::CanonicalTrajectorySample& seam,double elapsed_s,double now_s)
+{
+  // Call only after candidate geometry, live tracking and the seam pass.
+  GateWorldCenter center{reference.center[0],reference.center[1]};
+  const double yaw=seam.yaw.unwrapped_yaw_rad;
   active_gate_center_=center;active_gate_center_z_=reference.center[2];
   active_gate_direction_x_=reference.direction[0];active_gate_direction_y_=reference.direction[1];
   active_gate_direction_z_=reference.direction[2];active_gate_normal_valid_=true;
   active_gate_heading_=yaw;
-  gate_cross_start_x_=seam->translation.position[0];
-  gate_cross_start_y_=seam->translation.position[1];gate_cross_start_z_=seam->translation.position[2];
+  gate_cross_start_x_=seam.translation.position[0];
+  gate_cross_start_y_=seam.translation.position[1];gate_cross_start_z_=seam.translation.position[2];
   gate_cross_target_x_=reference.terminal[0];gate_cross_target_y_=reference.terminal[1];
   gate_cross_target_z_=reference.terminal[2];
   gate_cross_distance_m_=0.;
   for(std::size_t i=0;i<3;++i)
-    gate_cross_distance_m_+=(reference.terminal[i]-seam->translation.position[i])*reference.direction[i];
-  planner_witness_=std::move(result.witness);
-  planner_elapsed_s_=0.;planner_last_update_s_=now_s;planner_speed_scale_=1.;
+    gate_cross_distance_m_+=(reference.terminal[i]-seam.translation.position[i])*reference.direction[i];
+  planner_witness_=std::move(witness);
+  planner_elapsed_s_=elapsed_s;planner_last_update_s_=now_s;planner_speed_scale_=1.;
   active_gate_lock_valid_=true;active_gate_lock_center_=center;
   planner_status_="continuous_handoff_executing_gate_"+std::to_string(completed_gate_count_+1);
-  return true;
 }
 
 bool MissionController::begin_planner_crossing(double now_s,const Telemetry & telemetry)
@@ -3249,6 +3376,7 @@ void MissionController::transition(const MissionState next, const double now_s)
   if (planner_witness_ && next!=MissionState::GateCross &&
     !(config_.planner_continuous_handoff && next==MissionState::PostGateAcquire)) {
     planner_witness_.reset();
+    remembered_request_.reset();remembered_result_.reset();++remembered_request_id_;
     planner_feedback_velocity_={};planner_feedback_acceleration_={};
     planner_observation_.reset();
     planner_status_=next==MissionState::PostGateAcquire || next==MissionState::SoftDescent ?

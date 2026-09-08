@@ -49,6 +49,13 @@ TEST(ForwardGatePreviewTracker, FourConsistentImagesConfirmAndSingleOrRepeatedIm
   EXPECT_FALSE(tracker.confirmed(11.31));
 }
 
+TEST(ForwardGatePreviewTracker, HighRateImagesRetainEnoughTimeSpanToConfirm) {
+  ForwardGatePreviewTracker tracker;
+  PreviewDetection d;d.gate=gates()[1];d.shape=1;d.quality=.8;
+  for(int i=0;i<55;++i) {double t=10.+i*.01;tracker.observe(0,gates()[0].target,0.,t,t+.005,{d});}
+  EXPECT_TRUE(tracker.confirmed(10.55));
+}
+
 TEST(TwoGatePreview, RejectsStaleDuplicateReverseTurnAndLateStart) {
   racing_planning::TrajectoryState s;s.position={0.,0.,-1.1};
   for(int bad=0;bad<7;++bad) {

@@ -132,6 +132,16 @@ TEST(PlannerFrameAdapter, RejectsGapsRewindsAndMalformedAttitude) {
   adapter.add_vio({10.,Eigen::Vector3d::Zero(),Eigen::Quaterniond(0.,0.,0.,0.)});
   EXPECT_FALSE(adapter.at(10.));
 }
+
+TEST(PlannerFrameAdapter, RawOpticalObservationUsesSourcePoseAndClearsOnReset) {
+  PlannerFrameAdapter adapter(Eigen::Vector3d::Zero(),Eigen::Quaterniond::Identity());
+  adapter.add_local({10.,{1.,2.,-1.},0.});
+  adapter.add_local({10.04,{1.04,2.,-1.},0.});
+  auto frame=adapter.optical_at(10.02);ASSERT_TRUE(frame);
+  EXPECT_LT((frame->point({.2,-.5,2.})-Eigen::Vector3d(3.02,2.2,-1.5)).norm(),1e-9);
+  EXPECT_FALSE(adapter.optical_at(10.1));
+  adapter.clear();EXPECT_FALSE(adapter.optical_at(10.02));
+}
 TEST(PlannerSplineRefinement, PreservesPositionDerivativesAndYawAcrossNonuniformKnots) {
   racing_planning::MinimumJerkCandidateRequest r;
   r.start.translation.position={.2,-1.,.8};r.start.translation.velocity={.02,-.03,.04};
