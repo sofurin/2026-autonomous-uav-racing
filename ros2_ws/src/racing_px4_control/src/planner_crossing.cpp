@@ -27,7 +27,8 @@ bool valid_planner_policy(const PlannerCrossingPolicy& p)
     positive(p.post_distance_m) && positive(p.tracking_allowance_m) &&
     std::isfinite(p.tracking_full_speed_fraction) && std::isfinite(p.tracking_hold_fraction) &&
     p.tracking_full_speed_fraction>=0. && p.tracking_full_speed_fraction<p.tracking_hold_fraction &&
-    p.tracking_hold_fraction<1.;
+    p.tracking_hold_fraction<1. && (!p.cross_track_feedback ||
+      (p.allow_controller_aligned_trial && positive(p.cross_track_gain_s_inv)));
 }
 PlannerCrossingResult build_planner_crossing(
   const PlannerObservation & o, const racing_planning::TrajectoryState & start,
@@ -42,6 +43,7 @@ PlannerCrossingResult build_planner_crossing(
   if (epoch>=3 || o.epoch!=epoch || !o.track_id) return reject("wrong_target_epoch");
   if (!valid_planner_policy(p))
     return reject("invalid_limits");
+  const double nominal_speed_limit=p.maximum_speed_m_s-planner_feedback_speed_reserve(p);
   const double age=now_s-o.source_time_s;
   if (!std::isfinite(age) || age<0. || age>p.maximum_age_s) return reject("stale_observation");
   if (!trial && (!o.complete_frame || !o.error_region_checked || !o.error_region_nonempty))
@@ -55,7 +57,7 @@ PlannerCrossingResult build_planner_crossing(
       (!trial && (o.polygon.size()<3 || o.polygon.size()>32))) return reject("invalid_geometry");
   const double ahead=(head-target).dot(normal);
   if (ahead<.25 || ahead>2.2 ||
-      vec(start.velocity).norm()>(continuation ? p.maximum_speed_m_s : .2))
+      vec(start.velocity).norm()>(continuation ? nominal_speed_limit : .2))
     return reject("start_not_settled_before_gate");
   if (continuation && (vec(start.velocity).dot(-normal)<0. ||
       vec(start.acceleration).norm()>p.maximum_acceleration_m_s2*(2./3.)))
@@ -117,8 +119,8 @@ PlannerCrossingResult build_planner_crossing(
   request.terminal.yaw.unwrapped_yaw_rad=yaw;
   request.interior_positions_m={o.target};
   request.interior_yaw_states={request.start.yaw};
-  const double entry=(target-head).norm()/p.maximum_speed_m_s;
-  const double exit=(terminal-target).norm()/p.maximum_speed_m_s;
+  const double entry=(target-head).norm()/nominal_speed_limit;
+  const double exit=(terminal-target).norm()/nominal_speed_limit;
   std::vector<double> durations{std::max(.5,entry),std::max(.5,exit)};
   if (trial) {
     // A stop-to-stop quintic has nonuniform speed. Allocate the gate time
@@ -135,7 +137,7 @@ PlannerCrossingResult build_planner_crossing(
   }
   racing_planning::GlobalSplineContinuousRequirements limits;
   limits.maximum_trajectory_duration_s=p.maximum_duration_s;
-  limits.maximum_translational_speed_m_s=p.maximum_speed_m_s;
+  limits.maximum_translational_speed_m_s=nominal_speed_limit;
   // Leave acceleration capacity for smooth changes of the execution clock.
   limits.maximum_translational_acceleration_m_s2=p.maximum_acceleration_m_s2*(2./3.);
   limits.maximum_stored_acceleration_field_rate_m_s3=3.;

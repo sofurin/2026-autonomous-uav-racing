@@ -292,6 +292,8 @@ struct MissionOutput
   bool continuous_trajectory_active{false};
   bool planner_trajectory_active{false};
   double continuous_trajectory_speed_scale{0.0};
+  // Signed along error, transverse norm, total norm, feedback Vxyz, feedback Axyz.
+  std::array<double,9> planner_tracking_diagnostics{};
   double target_x{0.0};
   double target_y{0.0};
   double target_z{0.0};
@@ -328,6 +330,7 @@ private:
   std::optional<racing_planning::GlobalSplineContinuousWitness> planner_witness_;
   double planner_elapsed_s_{0.}, planner_last_update_s_{0.};
   double planner_speed_scale_{1.};
+  std::array<double,3> planner_feedback_velocity_{}, planner_feedback_acceleration_{};
   std::string planner_status_{"disabled"};
   bool position_is_fresh(const Telemetry & telemetry) const;
   bool target_reached(const Telemetry & telemetry, double x, double y, double z) const;

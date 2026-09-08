@@ -1,3 +1,4 @@
+#include "racing_px4_control/planner_tracking_feedback.hpp"
 #include "racing_px4_control/mission_controller.hpp"
 #include "racing_px4_control/planner_execution_clock.hpp"
 
@@ -1385,7 +1386,27 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
     const double budget=config_.planner_policy.tracking_allowance_m;
     const double full=config_.planner_policy.tracking_full_speed_fraction*budget;
     const double stop=config_.planner_policy.tracking_hold_fraction*budget;
-    const double tracking_scale=std::clamp((stop-error)/(stop-full),0.,1.);
+    double clock_error=error;
+    PlannerTrackingFeedback feedback;
+    feedback.along_error_m=(p[0]-telemetry.x)*active_gate_direction_x_+
+      (p[1]-telemetry.y)*active_gate_direction_y_+(p[2]-telemetry.z)*active_gate_direction_z_;
+    feedback.transverse_error_m=std::sqrt(std::max(0.,error*error-
+      feedback.along_error_m*feedback.along_error_m));
+    if(config_.planner_policy.cross_track_feedback) {
+      const auto correction=planner_tracking_feedback(
+        {p[0]-telemetry.x,p[1]-telemetry.y,p[2]-telemetry.z},
+        {active_gate_direction_x_,active_gate_direction_y_,active_gate_direction_z_},
+        planner_feedback_velocity_,dt,config_.planner_policy.cross_track_gain_s_inv,
+        planner_feedback_speed_reserve(config_.planner_policy),
+        planner_feedback_acceleration_reserve(config_.planner_policy));
+      if(!correction) return fail(now_s,telemetry,"invalid planner tracking feedback");
+      feedback=*correction;
+      if(dt==0.) feedback.acceleration=planner_feedback_acceleration_;
+      clock_error=feedback.clock_error_m;
+    }
+    const double tracking_scale=config_.planner_policy.cross_track_feedback ?
+      planner_progress_scale(feedback.along_error_m,feedback.transverse_error_m,full,stop) :
+      std::clamp((stop-clock_error)/(stop-full),0.,1.);
     const bool hold=!vio_trajectory_allows_gate_cross(telemetry);
     const double desired=std::min(tracking_scale,vio_trajectory_speed_scale(telemetry));
     const auto& bounds=planner_witness_->bounds();
@@ -1394,7 +1415,8 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
     const double acceleration_bound=std::max(bounds.maximum_returned_acceleration_field_norm_m_s2,
       bounds.maximum_ideal_acceleration_field_norm_m_s2);
     const double maximum_rate=.999*(config_.planner_policy.maximum_acceleration_m_s2-
-      acceleration_bound)/std::max(1e-9,speed_bound);
+      acceleration_bound-planner_feedback_acceleration_reserve(config_.planner_policy))/
+      std::max(1e-9,speed_bound);
     const auto step=planner_clock_step(dt,planner_speed_scale_,desired,maximum_rate,hold);
     if(!step) return fail(now_s,telemetry,"invalid planner execution clock");
     planner_elapsed_s_=std::min(path.duration_s(),planner_elapsed_s_+step->advance_s);
@@ -1415,6 +1437,19 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
       output.target_acceleration[axis]=current->translation.acceleration[axis]*step->scale*step->scale+
         current->translation.velocity[axis]*step->scale_rate_s;
     }
+    // This bounded velocity feedback is an execution correction, not a
+    // derivative of the certified nominal path. The path and hard tracking
+    // check remain unchanged; reserved capacity bounds the complete command.
+    if(hold) {feedback.velocity={};feedback.acceleration={};}
+    for(std::size_t axis=0;axis<3;++axis) {
+      output.target_velocity[axis]+=feedback.velocity[axis];
+      output.target_acceleration[axis]+=feedback.acceleration[axis];
+    }
+    planner_feedback_velocity_=feedback.velocity;
+    planner_feedback_acceleration_=feedback.acceleration;
+    output.planner_tracking_diagnostics={feedback.along_error_m,feedback.transverse_error_m,error,
+      feedback.velocity[0],feedback.velocity[1],feedback.velocity[2],
+      feedback.acceleration[0],feedback.acceleration[1],feedback.acceleration[2]};
     output.continuous_trajectory_active=true;
     output.planner_trajectory_active=true;
     output.continuous_trajectory_speed_scale=step->scale;
@@ -1811,6 +1846,7 @@ bool MissionController::begin_planner_crossing(double now_s,const Telemetry & te
   }
   planner_witness_=std::move(result.witness);
   planner_elapsed_s_=0.; planner_last_update_s_=now_s;planner_speed_scale_=1.;
+  planner_feedback_velocity_={};planner_feedback_acceleration_={};
   planner_status_=(config_.planner_policy.allow_controller_aligned_trial ?
     "controller_aligned_trial_executing_gate_":"executing_gate_")+std::to_string(completed_gate_count_+1);
   return true;
@@ -3121,6 +3157,7 @@ void MissionController::transition(const MissionState next, const double now_s)
   if (planner_witness_ && next!=MissionState::GateCross &&
     !(config_.planner_continuous_handoff && next==MissionState::PostGateAcquire)) {
     planner_witness_.reset();
+    planner_feedback_velocity_={};planner_feedback_acceleration_={};
     planner_observation_.reset();
     planner_status_=next==MissionState::PostGateAcquire || next==MissionState::SoftDescent ?
       "planner_crossing_completed":"planner_crossing_stopped";

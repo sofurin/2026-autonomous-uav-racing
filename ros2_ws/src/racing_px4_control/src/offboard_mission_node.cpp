@@ -68,6 +68,7 @@ public:
     config.planner_policy.tracking_allowance_m = declare_parameter("planner_tracking_allowance_m",.08);
     config.planner_policy.tracking_full_speed_fraction = declare_parameter("planner_tracking_full_speed_fraction",.375);
     config.planner_policy.tracking_hold_fraction = declare_parameter("planner_tracking_hold_fraction",.75);
+    config.planner_policy.cross_track_feedback = declare_parameter("planner_cross_track_feedback",false);
     // Unknown-opening certification stays closed. A separate explicit trial
     // uses the original controller's alignment and crossing admission instead.
     config.planner_policy.geometry_verified = false;
@@ -498,6 +499,7 @@ public:
       "~/continuous_trajectory_active", rclcpp::QoS(10).reliable());
     continuous_trajectory_speed_scale_pub_ = create_publisher<std_msgs::msg::Float64>(
       "~/continuous_trajectory_speed_scale", rclcpp::QoS(10).reliable());
+    planner_tracking_pub_=create_publisher<std_msgs::msg::Float64MultiArray>("~/planner_tracking",10);
     planner_active_pub_=create_publisher<std_msgs::msg::Bool>("~/planner_active",10);
     planner_status_pub_=create_publisher<std_msgs::msg::String>("~/planner_status",rclcpp::QoS(1).transient_local());
     if (config.enable_planner_three_gate) {
@@ -645,6 +647,9 @@ private:
   {
     std_msgs::msg::Bool planner_active;planner_active.data=output.planner_trajectory_active;
     planner_active_pub_->publish(planner_active);
+    std_msgs::msg::Float64MultiArray tracking;
+    tracking.data.assign(output.planner_tracking_diagnostics.begin(),output.planner_tracking_diagnostics.end());
+    planner_tracking_pub_->publish(tracking);
     const auto status=mission_->planner_status();
     if(status!=last_planner_status_) {
       std_msgs::msg::String message;message.data=status;planner_status_pub_->publish(message);
@@ -849,6 +854,7 @@ private:
   rclcpp::Publisher<px4_msgs::msg::TrajectorySetpoint>::SharedPtr trajectory_pub_;
   rclcpp::Subscription<racing_interfaces::msg::UnifiedPassageShadow>::SharedPtr planner_sub_;
   rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr planner_active_pub_;
+  rclcpp::Publisher<std_msgs::msg::Float64MultiArray>::SharedPtr planner_tracking_pub_;
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr planner_status_pub_;
   std::string last_planner_status_;
   std::unique_ptr<PlannerFrameAdapter> planner_frame_;

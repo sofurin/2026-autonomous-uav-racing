@@ -32,7 +32,17 @@ struct PlannerCrossingPolicy {
   double tracking_allowance_m{.08};
   double tracking_full_speed_fraction{.375};
   double tracking_hold_fraction{.75};
+  // Opt-in controller-aligned experiment. Feedback is separate from the
+  // nominal spline; reserve 20% speed and 10% acceleration for it.
+  bool cross_track_feedback{false};
+  double cross_track_gain_s_inv{2.0};
 };
+inline double planner_feedback_speed_reserve(const PlannerCrossingPolicy& p) {
+  return p.cross_track_feedback ? .20*p.maximum_speed_m_s : 0.;
+}
+inline double planner_feedback_acceleration_reserve(const PlannerCrossingPolicy& p) {
+  return p.cross_track_feedback ? .10*p.maximum_acceleration_m_s2 : 0.;
+}
 bool valid_planner_policy(const PlannerCrossingPolicy & policy);
 struct ControllerCrossingEnvelope {
   std::array<double,3> center{}, direction{}, terminal{};

@@ -5692,3 +5692,85 @@ TEST(MissionController, PlannerHandoffCandidateWithDeployedAcquisitionEvidence)
 }
 
 }  // namespace
+
+namespace {
+MissionConfig feedback_trial_config() {
+  auto config=continuous_handoff_test_config();
+  config.planner_policy.cross_track_feedback=true;
+  config.planner_policy.maximum_speed_m_s=1.;
+  config.planner_policy.maximum_acceleration_m_s2=1.5;
+  config.planner_policy.tracking_allowance_m=.16;
+  config.planner_policy.tracking_full_speed_fraction=.6;
+  config.planner_policy.tracking_hold_fraction=.9;
+  return config;
+}
+}
+TEST(MissionController, PlannerFeedbackCorrectsCrossTrackWithoutSlowingAndStillHonorsVioAndHardGuard) {
+  MissionController mission{feedback_trial_config()};auto telemetry=valid_telemetry();
+  advance_gate_alignment_to_align(mission,telemetry);
+  telemetry.gate_guidance_valid=true;telemetry.gate_centered=true;telemetry.gate_forward_distance_m=1.;
+  racing_px4_control::MissionOutput output;
+  double now=.6;
+  for(;now<1. && !output.planner_trajectory_active;now+=.02) {
+    telemetry.gate_guidance_observation_sequence++;
+    mission.set_planner_observation(trial_observation(0,now));
+    output=mission.update(now,telemetry);
+  }
+  ASSERT_TRUE(output.planner_trajectory_active)<<mission.planner_status();
+  telemetry.x=output.target_x;telemetry.y=output.target_y+.12;telemetry.z=output.target_z;
+  output=mission.update(now,telemetry);
+  ASSERT_TRUE(output.planner_trajectory_active);
+  EXPECT_DOUBLE_EQ(output.continuous_trajectory_speed_scale,1.);
+  EXPECT_LT(output.target_velocity[1],0.);
+  EXPECT_LT(output.planner_tracking_diagnostics[4],0.);
+  EXPECT_NEAR(output.planner_tracking_diagnostics[1],.12,1e-8);
+  telemetry.vio_prediction_error_ratio=.9;
+  const auto held=mission.update(now+.02,telemetry);
+  EXPECT_TRUE(held.planner_trajectory_active);
+  EXPECT_EQ(held.target_velocity,(std::array<double,3>{}));
+  EXPECT_EQ(held.target_acceleration,(std::array<double,3>{}));
+  EXPECT_EQ(held.target_x,output.target_x);
+  telemetry.vio_prediction_error_ratio=0.;telemetry.y=output.target_y+.20;
+  const auto failed=mission.update(now+.04,telemetry);
+  EXPECT_EQ(mission.state(),MissionState::AbortLanding);
+  EXPECT_FALSE(failed.planner_trajectory_active);
+  EXPECT_EQ(mission.target_epoch(),0U);
+  EXPECT_FALSE(failed.request_arm);
+}
+TEST(MissionController, PlannerFeedbackPreservesCommandVelocityAcrossTwoHandoffs) {
+  HandoffReferenceFollower flight;
+  flight.config=feedback_trial_config();flight.mission=MissionController{flight.config};
+  flight.initialize();unsigned handoffs=0;
+  while(flight.now<30. && flight.mission.target_epoch()<3U) {
+    const auto epoch=flight.mission.target_epoch();flight.observe(epoch);
+    if(flight.previous.planner_trajectory_active) {
+      flight.telemetry.y=flight.previous.target_y+.03;
+      flight.telemetry.z=flight.previous.target_z-.02;
+    }
+    const auto old=flight.previous;const auto state=flight.mission.state();
+    const auto output=flight.update();
+    ASSERT_NE(flight.mission.state(),MissionState::AbortLanding)<<flight.mission.reason();
+    if(output.planner_trajectory_active) {
+      EXPECT_LE(std::hypot(output.target_velocity[0],output.target_velocity[1],output.target_velocity[2]),1.+1e-6);
+      EXPECT_LE(std::hypot(output.target_acceleration[0],output.target_acceleration[1],output.target_acceleration[2]),1.5+1e-6);
+    }
+    if(state==MissionState::PostGateAcquire && flight.mission.state()==MissionState::GateCross) {
+      ++handoffs;
+      EXPECT_GT(std::hypot(output.planner_tracking_diagnostics[3],output.planner_tracking_diagnostics[4],
+        output.planner_tracking_diagnostics[5]),.01);
+      for(unsigned k=0;k<3;++k) {
+        EXPECT_NEAR(output.planner_tracking_diagnostics[3+k],old.planner_tracking_diagnostics[3+k],1e-9);
+        EXPECT_NEAR(output.planner_tracking_diagnostics[6+k],old.planner_tracking_diagnostics[6+k],1e-9);
+      }
+      EXPECT_LE(std::hypot(output.target_velocity[0]-old.target_velocity[0],
+        output.target_velocity[1]-old.target_velocity[1],output.target_velocity[2]-old.target_velocity[2]),
+        1.5*flight.dt+1e-5);
+    }
+  }
+  EXPECT_EQ(handoffs,2U);EXPECT_EQ(flight.mission.target_epoch(),3U);
+}
+TEST(MissionController, PlannerFeedbackRequiresExplicitControllerAlignedTrial) {
+  auto config=planner_trial_config();config.planner_policy.cross_track_feedback=true;
+  config.planner_policy.allow_controller_aligned_trial=false;
+  EXPECT_THROW(MissionController{config},std::invalid_argument);
+}
