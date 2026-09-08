@@ -23,10 +23,11 @@ bool matches(const racing_planning::QuinticKnot& a,const racing_planning::Quinti
 PlannerCrossingResult build_planner_crossing(
   const PlannerObservation & o, const racing_planning::TrajectoryState & start,
   double yaw, std::uint32_t epoch, double now_s, const PlannerCrossingPolicy & p,
-  const ControllerCrossingEnvelope * reference)
+  const ControllerCrossingEnvelope * reference, const bool continuation)
 {
   auto reject=[](const char* reason) { return PlannerCrossingResult{std::nullopt,reason}; };
   const bool trial=p.allow_controller_aligned_trial;
+  if (continuation && !trial) return reject("continuation_requires_trial");
   if (trial && !reference) return reject("controller_reference_missing");
   if (!trial && !p.geometry_verified) return reject("geometry_not_verified");
   if (epoch>=3 || o.epoch!=epoch || !o.track_id) return reject("wrong_target_epoch");
@@ -46,8 +47,12 @@ PlannerCrossingResult build_planner_crossing(
       !std::isfinite(yaw) || std::abs(normal.norm()-1.)>1e-6 ||
       (!trial && (o.polygon.size()<3 || o.polygon.size()>32))) return reject("invalid_geometry");
   const double ahead=(head-target).dot(normal);
-  if (ahead<.25 || ahead>2.2 || vec(start.velocity).norm()>.2)
+  if (ahead<.25 || ahead>2.2 ||
+      vec(start.velocity).norm()>(continuation ? p.maximum_speed_m_s : .2))
     return reject("start_not_settled_before_gate");
+  if (continuation && (vec(start.velocity).dot(-normal)<0. ||
+      vec(start.acceleration).norm()>p.maximum_acceleration_m_s2*(2./3.)))
+    return reject("continuation_start_outside_limits");
   const V terminal=trial ? vec(reference->terminal) : target-p.post_distance_m*normal;
   std::vector<racing_planning::ConvexHalfSpace> corridor;
   if (trial) {

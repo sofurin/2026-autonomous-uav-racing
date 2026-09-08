@@ -42,5 +42,6 @@ PlannerCrossingResult build_planner_crossing(
   const PlannerObservation & observation,
   const racing_planning::TrajectoryState & start, double yaw,
   std::uint32_t epoch, double now_s, const PlannerCrossingPolicy & policy,
-  const ControllerCrossingEnvelope * controller_reference = nullptr);
+  const ControllerCrossingEnvelope * controller_reference = nullptr,
+  bool continuation = false);
 }

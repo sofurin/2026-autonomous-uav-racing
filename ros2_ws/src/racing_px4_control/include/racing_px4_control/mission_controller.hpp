@@ -134,6 +134,8 @@ struct MissionConfig
   std::vector<ArenaVertex> arena_polygon{};
   bool enable_gate_crossing{false};
   bool enable_planner_three_gate{false};
+  bool planner_continuous_handoff{false};
+  double planner_handoff_clearance_m{.30};
   PlannerCrossingPolicy planner_policy{};
   bool enable_gate_alignment{false};
   bool gate_search_hold_mode{false};
@@ -320,6 +322,8 @@ public:
 
 private:
   bool begin_planner_crossing(double now_s, const Telemetry & telemetry);
+  bool planner_gate_cleared(const Telemetry & telemetry) const;
+  bool try_planner_handoff(double now_s, const Telemetry & telemetry);
   std::optional<PlannerObservation> planner_observation_;
   std::optional<racing_planning::GlobalSplineContinuousWitness> planner_witness_;
   double planner_elapsed_s_{0.}, planner_last_update_s_{0.};

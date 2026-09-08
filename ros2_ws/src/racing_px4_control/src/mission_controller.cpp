@@ -234,6 +234,12 @@ std::vector<ArenaVertex> parse_arena_polygon(const std::string & coordinates)
 MissionController::MissionController(MissionConfig config)
 : config_(std::move(config))
 {
+  if (config_.planner_continuous_handoff &&
+    (!config_.enable_planner_three_gate || !config_.planner_policy.allow_controller_aligned_trial ||
+    !std::isfinite(config_.planner_handoff_clearance_m) ||
+    config_.planner_handoff_clearance_m<.25 ||
+    config_.planner_handoff_clearance_m>=config_.gate_cross_clearance_m))
+    throw std::invalid_argument("planner handoff requires explicit trial and clearance inside the stopping tail");
   if (config_.enable_planner_three_gate) {
     if (config_.gate_count!=3U || effective_gate_count()!=3U ||
       config_.enable_three_plus_three || config_.enable_compact_u_turn ||
@@ -532,6 +538,19 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
     return fail(now_s, telemetry, "mission phase timed out");
   }
 
+  // Check the old reference before a completion/handoff can replace it.
+  // Otherwise a position jump could both count a gate and erase the fault.
+  if (planner_witness_) {
+    const auto sample=planner_witness_->trajectory().sample_at(planner_elapsed_s_);
+    if (!sample) return fail(now_s,telemetry,"planner sampling failed");
+    const auto& p=sample->translation.position;
+    const double error=std::hypot(p[0]-telemetry.x,p[1]-telemetry.y,p[2]-telemetry.z);
+    if (!std::isfinite(error) || error>config_.planner_policy.tracking_allowance_m)
+      return fail(now_s,telemetry,"planner tracking error exceeded admitted allowance");
+    const double dt=now_s-planner_last_update_s_;
+    if (!std::isfinite(dt) || dt<0. || dt>.2)
+      return fail(now_s,telemetry,"planner command clock discontinuity");
+  }
   switch (state_) {
     case MissionState::Warmup:
       if (now_s - phase_started_s_ >= config_.warmup_duration_s) {
@@ -622,6 +641,19 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
       break;
     case MissionState::PostGateAcquire:
       {
+        if (planner_witness_ && config_.planner_continuous_handoff) {
+          const bool acquired=gate_acquisition_confirmed(telemetry,now_s);
+          if (acquired && gate_acquisition_guidance_fresh_ && try_planner_handoff(now_s,telemetry)) {
+            transition(MissionState::GateCross,now_s);
+          } else if (planner_elapsed_s_>=planner_witness_->trajectory().duration_s()) {
+            // No admissible continuation arrived before the certified
+            // stopping tail finished. Normal visual search starts here.
+            if(acquired && gate_vertical_error_within_search_band(telemetry))
+              begin_gate_alignment(telemetry,now_s);
+            else transition(MissionState::GateSearchHold,now_s);
+          }
+          break;
+        }
         bool acquisition_confirmed = false;
         if (now_s >= inter_gate_ready_s_) {
           acquisition_confirmed = gate_acquisition_confirmed(telemetry, now_s);
@@ -1175,9 +1207,9 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
         update_gate_cross_visual_target(telemetry);
       }
       }
-      if (gate_cross_reached(telemetry) &&
+      if (planner_gate_cleared(telemetry) || (gate_cross_reached(telemetry) &&
         (!planner_witness_ || planner_elapsed_s_ >= planner_witness_->trajectory().duration_s()) && (!row_crossing() ||
-        (row_cross_trajectory_ && row_cross_elapsed_s_ >= row_cross_trajectory_->duration())))
+        (row_cross_trajectory_ && row_cross_elapsed_s_ >= row_cross_trajectory_->duration()))))
       {
         completed_gate_centers_.push_back(active_gate_center_);
         ++completed_gate_count_;
@@ -1211,8 +1243,8 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
           gate_search_hold_x_ = gate_cross_target_x_;
           gate_search_hold_y_ = gate_cross_target_y_;
           gate_search_hold_z_ = gate_cross_target_z_;
-          const double continuation_m =
-            std::max(0.0, config_.post_gate_forward_continue_m);
+          const double continuation_m = planner_witness_ && config_.planner_continuous_handoff ?
+            0. : std::max(0.0, config_.post_gate_forward_continue_m);
           const double continuation_x = gate_cross_target_x_ + continuation_m *
             (active_gate_normal_valid_ ?
             active_gate_direction_x_ : std::cos(active_gate_heading_));
@@ -1236,6 +1268,19 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
           search_center_heading_ = active_gate_heading_;
           search_heading_ = search_center_heading_;
           search_last_update_s_ = now_s;
+          if (planner_witness_ && config_.planner_continuous_handoff) {
+            inter_gate_ready_s_=now_s;
+            planner_observation_.reset();
+            gate_guidance_not_before_s_=now_s;
+            last_gate_guidance_observation_sequence_=telemetry.gate_guidance_observation_sequence;
+            gate_acquire_started_=false;
+            gate_acquisition_guidance_fresh_=false;
+            gate_acquire_anchor_valid_=false;
+            gate_acquire_last_observation_s_=-1.;
+            gate_acquire_observation_times_s_.clear();
+            preserve_gate_lock_during_acquisition_=false;
+            planner_status_="acquiring_next_gate_on_stopping_tail";
+          }
           transition(MissionState::PostGateAcquire, now_s);
         } else {
           if (config_.use_landing_target) {
@@ -1320,7 +1365,7 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
     begin_gate_trajectory(telemetry, now_s);
   }
   auto output = output_for_state();
-  if (state_ == MissionState::GateCross && planner_witness_) {
+  if ((state_ == MissionState::GateCross || state_ == MissionState::PostGateAcquire) && planner_witness_) {
     const auto & path=planner_witness_->trajectory();
     auto current=path.sample_at(planner_elapsed_s_);
     if (!current) return fail(now_s,telemetry,"planner sampling failed");
@@ -1631,6 +1676,94 @@ bool MissionController::gate_trajectory_can_start(const Telemetry & telemetry) c
 void MissionController::set_planner_observation(std::optional<PlannerObservation> observation)
 {
   planner_observation_=std::move(observation);
+}
+
+bool MissionController::planner_gate_cleared(const Telemetry& telemetry) const
+{
+  if (!config_.planner_continuous_handoff || !planner_witness_ ||
+    completed_gate_count_+1>=effective_gate_count()) return false;
+  const auto sample=planner_witness_->trajectory().sample_at(planner_elapsed_s_);
+  if(!sample) return false;
+  const auto cleared=[&](double x,double y,double z) {
+    const double dx=x-active_gate_center_.x_m,dy=y-active_gate_center_.y_m;
+    const double dz=z-active_gate_center_z_;
+    const double along=dx*active_gate_direction_x_+dy*active_gate_direction_y_+
+      dz*active_gate_direction_z_;
+    return along>=config_.planner_handoff_clearance_m &&
+      std::hypot(dx-along*active_gate_direction_x_,dy-along*active_gate_direction_y_)<=
+        config_.gate_cross_max_horizontal_error_m &&
+      std::abs(dz-along*active_gate_direction_z_)<=config_.gate_cross_max_vertical_error_m;
+  };
+  const auto& p=sample->translation.position;
+  return cleared(p[0],p[1],p[2]) && cleared(telemetry.x,telemetry.y,telemetry.z);
+}
+
+bool MissionController::try_planner_handoff(double now_s,const Telemetry& telemetry)
+{
+  if (!planner_witness_ || !planner_observation_ ||
+    planner_observation_->epoch!=completed_gate_count_ ||
+    planner_observation_->source_time_s<=gate_guidance_not_before_s_ ||
+    !vio_trajectory_allows_gate_cross(telemetry) ||
+    vio_trajectory_speed_scale(telemetry)<1.-1e-9 || planner_speed_scale_<1.-1e-9)
+    return false;
+  const auto& path=planner_witness_->trajectory();
+  const auto old=path.sample_at(planner_elapsed_s_);
+  if(!old) return false;
+  const auto& p=old->translation.position;
+  // Replanning at full clock rate avoids changing the time transformation
+  // across the seam. Recovery/slowdown continues on the existing tail.
+  if(std::hypot(p[0]-telemetry.x,p[1]-telemetry.y,p[2]-telemetry.z)>
+      .375*config_.planner_policy.tracking_allowance_m) return false;
+  const double dt=now_s-planner_last_update_s_;
+  const auto seam=path.sample_at(std::min(path.duration_s(),planner_elapsed_s_+dt));
+  if(!seam) return false;
+  const auto& next_position=seam->translation.position;
+  if(std::hypot(next_position[0]-telemetry.x,next_position[1]-telemetry.y,
+      next_position[2]-telemetry.z)>.375*config_.planner_policy.tracking_allowance_m)
+    return false;
+  GateWorldCenter center{};
+  if(!guidance_world_center(telemetry,center)) return false;
+  ControllerCrossingEnvelope reference;
+  reference.center={center.x_m,center.y_m,telemetry.z+telemetry.gate_vertical_error_m};
+  const double c=std::cos(telemetry.heading),s=std::sin(telemetry.heading);
+  reference.direction={c,s,0.};
+  if(gate_normal_is_fresh(telemetry,now_s)) {
+    const double f=telemetry.gate_normal_forward,r=telemetry.gate_normal_right;
+    const double d=telemetry.gate_normal_down,n=std::hypot(f,r,d);
+    reference.direction={(f*c-r*s)/n,(f*s+r*c)/n,d/n};
+  }
+  // This first handoff mode covers the forward-facing row. A large turn
+  // falls back to the stop/search path instead of snapping the yaw command.
+  const double yaw=seam->yaw.unwrapped_yaw_rad;
+  if(reference.direction[0]*std::cos(yaw)+reference.direction[1]*std::sin(yaw)<std::cos(.35))
+    return false;
+  for(std::size_t i=0;i<3;++i)
+    reference.terminal[i]=reference.center[i]+config_.gate_cross_clearance_m*reference.direction[i];
+  auto result=build_planner_crossing(*planner_observation_,seam->translation,yaw,
+    static_cast<std::uint32_t>(completed_gate_count_),now_s,config_.planner_policy,&reference,true);
+  if(!result.witness) {planner_status_="handoff_waiting:"+result.reason;return false;}
+  for(const auto& v:result.witness->trajectory().translation_control_points_m())
+    if(!target_within_flight_boundary(v[0],v[1],v[2])) {
+      planner_status_="handoff_path_outside_boundary";return false;
+    }
+  // Commit geometry only after the complete replacement has passed. A bad
+  // or old candidate must never modify the already available stopping tail.
+  active_gate_center_=center;active_gate_center_z_=reference.center[2];
+  active_gate_direction_x_=reference.direction[0];active_gate_direction_y_=reference.direction[1];
+  active_gate_direction_z_=reference.direction[2];active_gate_normal_valid_=true;
+  active_gate_heading_=yaw;
+  gate_cross_start_x_=seam->translation.position[0];
+  gate_cross_start_y_=seam->translation.position[1];gate_cross_start_z_=seam->translation.position[2];
+  gate_cross_target_x_=reference.terminal[0];gate_cross_target_y_=reference.terminal[1];
+  gate_cross_target_z_=reference.terminal[2];
+  gate_cross_distance_m_=0.;
+  for(std::size_t i=0;i<3;++i)
+    gate_cross_distance_m_+=(reference.terminal[i]-seam->translation.position[i])*reference.direction[i];
+  planner_witness_=std::move(result.witness);
+  planner_elapsed_s_=0.;planner_last_update_s_=now_s;planner_speed_scale_=1.;
+  active_gate_lock_valid_=true;active_gate_lock_center_=center;
+  planner_status_="continuous_handoff_executing_gate_"+std::to_string(completed_gate_count_+1);
+  return true;
 }
 
 bool MissionController::begin_planner_crossing(double now_s,const Telemetry & telemetry)
@@ -2972,7 +3105,8 @@ void MissionController::capture_home(const Telemetry & telemetry)
 
 void MissionController::transition(const MissionState next, const double now_s)
 {
-  if (state_==MissionState::GateCross && next!=MissionState::GateCross && planner_witness_) {
+  if (planner_witness_ && next!=MissionState::GateCross &&
+    !(config_.planner_continuous_handoff && next==MissionState::PostGateAcquire)) {
     planner_witness_.reset();
     planner_observation_.reset();
     planner_status_=next==MissionState::PostGateAcquire || next==MissionState::SoftDescent ?

@@ -5150,4 +5150,386 @@ TEST(MissionController, PlannerCompletesAfterBoundedTransverseDisturbance) {
   ASSERT_GT(finish,0.);EXPECT_LT(finish-start,12.);EXPECT_LT(max_error,.08);
   std::cout << "disturbed_crossing_seconds=" << finish-start << " max_tracking_error=" << max_error << std::endl;
 }
+// These tests use an ideal reference follower to isolate handoff state and
+// setpoint continuity. They do not model airframe dynamics or prove flight.
+MissionConfig continuous_handoff_test_config()
+{
+  auto config = planner_trial_config();
+  config.planner_policy.geometry_verified = false;
+  config.planner_policy.allow_controller_aligned_trial = true;
+  config.planner_continuous_handoff = true;
+  config.planner_handoff_clearance_m = .30;
+  config.gate_cross_clearance_m = .80;
+  config.gate_acquire_hold_s = .06;
+  config.gate_acquire_evidence_window_s = .30;
+  config.gate_acquire_min_observations = 3;
+  config.phase_timeout_s = 30.;
+  return config;
+}
+
+struct HandoffReferenceFollower
+{
+  MissionConfig config{continuous_handoff_test_config()};
+  MissionController mission{config};
+  Telemetry telemetry{valid_telemetry()};
+  racing_px4_control::MissionOutput previous{};
+  double now{.6};
+  static constexpr double dt = .01;
+
+  void initialize() { advance_gate_alignment_to_align(mission, telemetry); }
+
+  void observe(unsigned epoch, bool visible = true, bool wrong_shadow_epoch = false)
+  {
+    telemetry.gate_guidance_valid = visible;
+    telemetry.gate_centered = true;
+    telemetry.gate_guidance_age_s = visible ? 0. : 10.;
+    telemetry.gate_forward_distance_m = 1. + 2. * epoch - telemetry.x;
+    telemetry.gate_horizontal_error_m = -telemetry.y;
+    telemetry.gate_vertical_error_m = -1. - telemetry.z;
+    telemetry.gate_normal_valid = visible;
+    telemetry.gate_normal_age_s = visible ? 0. : 10.;
+    telemetry.gate_normal_forward = 1.;
+    telemetry.gate_normal_right = 0.;
+    telemetry.gate_normal_down = 0.;
+    if (visible) {
+      ++telemetry.gate_guidance_observation_sequence;
+      auto observation = trial_observation(epoch, now);
+      if (wrong_shadow_epoch) observation.epoch = epoch - 1;
+      mission.set_planner_observation(observation);
+    } else {
+      mission.set_planner_observation(std::nullopt);
+    }
+  }
+
+  racing_px4_control::MissionOutput update(bool follow = true)
+  {
+    const auto output = mission.update(now, telemetry);
+    EXPECT_FALSE(output.request_arm);
+    if (follow && output.publish_setpoint) {
+      telemetry.x = output.target_x;
+      telemetry.y = output.target_y;
+      telemetry.z = output.target_z;
+      telemetry.vx = output.publish_kinematic_feedforward ? output.target_velocity[0] : 0.;
+      telemetry.vy = output.publish_kinematic_feedforward ? output.target_velocity[1] : 0.;
+      telemetry.vz = output.publish_kinematic_feedforward ? output.target_velocity[2] : 0.;
+    }
+    previous = output;
+    now += dt;
+    return output;
+  }
+
+  void reach_first_handoff()
+  {
+    while (now < 20. && mission.target_epoch() == 0U) {
+      observe(0);
+      update();
+      ASSERT_NE(mission.state(), MissionState::AbortLanding) << mission.reason();
+    }
+    ASSERT_EQ(mission.target_epoch(), 1U);
+    ASSERT_EQ(mission.state(), MissionState::PostGateAcquire);
+  }
+};
+
+TEST(MissionController, PlannerHandoffCountsAfterClearanceAndKeepsStoppingTailWithoutNextGate)
+{
+  HandoffReferenceFollower flight;
+  flight.initialize();
+  flight.reach_first_handoff();
+  ASSERT_EQ(flight.mission.state(), MissionState::PostGateAcquire);
+  EXPECT_GE(flight.telemetry.x, 1.30);
+  EXPECT_LT(flight.telemetry.x, 1.70);
+  ASSERT_TRUE(flight.previous.planner_trajectory_active);
+  ASSERT_TRUE(flight.previous.publish_kinematic_feedforward);
+  EXPECT_GT(flight.previous.target_velocity[0], .10);
+  bool tail_moved = false;
+  const double start_x = flight.telemetry.x;
+  double last_tail_speed = 1.;
+  while (flight.now < 25. && flight.mission.state() != MissionState::GateSearchHold) {
+    flight.observe(1, false);
+    const auto output = flight.update();
+    ASSERT_NE(flight.mission.state(), MissionState::AbortLanding) << flight.mission.reason();
+    EXPECT_EQ(flight.mission.target_epoch(), 1U);
+    if (output.planner_trajectory_active) {
+      EXPECT_TRUE(output.publish_kinematic_feedforward);
+      last_tail_speed = std::hypot(output.target_velocity[0], output.target_velocity[1],
+        output.target_velocity[2]);
+      tail_moved = tail_moved || output.target_x > start_x + .10;
+    }
+  }
+  EXPECT_TRUE(tail_moved);
+  EXPECT_EQ(flight.mission.state(), MissionState::GateSearchHold);
+  EXPECT_NEAR(flight.telemetry.x, 1.80, .015);
+  EXPECT_LT(last_tail_speed, .01);
+}
+
+TEST(MissionController, PlannerHandoffReferenceIsContinuousAcrossThreeVisibleGates)
+{
+  HandoffReferenceFollower flight;
+  flight.initialize();
+  unsigned handoffs = 0;
+  bool active_seen = false;
+  double minimum_transfer_speed = 1.;
+  while (flight.now < 65. && flight.mission.target_epoch() < 3U) {
+    const auto before_state = flight.mission.state();
+    const auto before_epoch = flight.mission.target_epoch();
+    const auto previous = flight.previous;
+    flight.observe(before_epoch);
+    const auto output = flight.update();
+    ASSERT_NE(flight.mission.state(), MissionState::AbortLanding) << flight.mission.reason();
+    if (active_seen && flight.mission.target_epoch() < 3U) {
+      EXPECT_TRUE(output.planner_trajectory_active);
+      EXPECT_TRUE(output.publish_kinematic_feedforward);
+      EXPECT_NE(flight.mission.state(), MissionState::GateAlign);
+      EXPECT_NE(flight.mission.state(), MissionState::GateSearchHold);
+    }
+    active_seen = active_seen || output.planner_trajectory_active;
+    if (before_state == MissionState::PostGateAcquire &&
+      flight.mission.state() == MissionState::GateCross)
+    {
+      ++handoffs;
+      EXPECT_EQ(flight.mission.target_epoch(), before_epoch);
+      EXPECT_GT(output.target_velocity[0], .10);
+      minimum_transfer_speed = std::min(minimum_transfer_speed, output.target_velocity[0]);
+      const double old_position[] = {previous.target_x, previous.target_y, previous.target_z};
+      const double new_position[] = {output.target_x, output.target_y, output.target_z};
+      for (unsigned axis = 0; axis < 3; ++axis) {
+        EXPECT_LE(std::abs(new_position[axis] - old_position[axis]),
+          flight.config.planner_policy.maximum_speed_m_s * flight.dt + 1e-5);
+        EXPECT_LE(std::abs(output.target_velocity[axis] - previous.target_velocity[axis]),
+          flight.config.planner_policy.maximum_acceleration_m_s2 * flight.dt + 1e-5);
+        EXPECT_LE(std::abs(output.target_acceleration[axis] - previous.target_acceleration[axis]),
+          3. * flight.dt + 1e-4);
+      }
+    }
+    if (flight.mission.target_epoch() == 3U) {
+      EXPECT_EQ(flight.mission.state(), MissionState::SoftDescent);
+      EXPECT_NEAR(flight.telemetry.x, 5.80, .015);
+      EXPECT_LT(std::hypot(previous.target_velocity[0], previous.target_velocity[1],
+        previous.target_velocity[2]), .01);
+    }
+  }
+  EXPECT_EQ(handoffs, 2U);
+  EXPECT_GT(minimum_transfer_speed, .10);
+  EXPECT_EQ(flight.mission.target_epoch(), 3U);
+  EXPECT_EQ(flight.mission.state(), MissionState::SoftDescent);
+}
+
+TEST(MissionController, PlannerHandoffRejectsOldEpochWithoutChangingStoppingTail)
+{
+  HandoffReferenceFollower missing;
+  HandoffReferenceFollower stale;
+  missing.initialize();
+  stale.initialize();
+  missing.reach_first_handoff();
+  stale.reach_first_handoff();
+  ASSERT_EQ(missing.now, stale.now);
+  while (stale.now < 25. && stale.previous.planner_trajectory_active) {
+    missing.observe(1, false);
+    stale.observe(1, true, true); // Correct new world center, deliberately old identity.
+    const auto baseline = missing.update();
+    const auto rejected = stale.update();
+    ASSERT_NE(stale.mission.state(), MissionState::AbortLanding) << stale.mission.reason();
+    EXPECT_EQ(stale.mission.target_epoch(), 1U);
+    EXPECT_NE(stale.mission.state(), MissionState::GateCross);
+    if (!rejected.planner_trajectory_active) break;
+    ASSERT_TRUE(baseline.planner_trajectory_active);
+    EXPECT_NEAR(rejected.target_x, baseline.target_x, 1e-9);
+    EXPECT_NEAR(rejected.target_y, baseline.target_y, 1e-9);
+    EXPECT_NEAR(rejected.target_z, baseline.target_z, 1e-9);
+    for (unsigned axis = 0; axis < 3; ++axis) {
+      EXPECT_NEAR(rejected.target_velocity[axis], baseline.target_velocity[axis], 1e-9);
+      EXPECT_NEAR(rejected.target_acceleration[axis], baseline.target_acceleration[axis], 1e-9);
+    }
+  }
+  EXPECT_EQ(stale.mission.target_epoch(), 1U);
+  EXPECT_FALSE(stale.previous.planner_trajectory_active);
+  EXPECT_TRUE(stale.mission.state() == MissionState::GateAlign ||
+    stale.mission.state() == MissionState::GateSearchHold);
+  // Valid visual guidance may legitimately align the next gate once stopped;
+  // the old shadow identity must still not authorize its planner crossing.
+  for (int tick = 0; tick < 20; ++tick) {
+    stale.observe(1, true, true);
+    const auto rejected = stale.update();
+    EXPECT_EQ(stale.mission.target_epoch(), 1U);
+    EXPECT_NE(stale.mission.state(), MissionState::GateCross);
+    EXPECT_FALSE(rejected.planner_trajectory_active);
+  }
+}
+
+TEST(MissionController, PlannerHandoffCannotCountTransverseTrackingFaultAsPassage)
+{
+  HandoffReferenceFollower flight;
+  flight.initialize();
+  while (flight.now < 20. && flight.telemetry.x < 1.27) {
+    flight.observe(0);
+    flight.update();
+    ASSERT_EQ(flight.mission.target_epoch(), 0U);
+    ASSERT_NE(flight.mission.state(), MissionState::AbortLanding);
+  }
+  ASSERT_TRUE(flight.previous.planner_trajectory_active);
+  flight.telemetry.x = 1.31;
+  flight.telemetry.y = .25;
+  flight.observe(0, false);
+  const auto output = flight.update(false);
+  EXPECT_EQ(flight.mission.target_epoch(), 0U);
+  EXPECT_EQ(flight.mission.state(), MissionState::AbortLanding);
+  EXPECT_FALSE(output.planner_trajectory_active);
+}
+
+TEST(MissionController, PlannerHandoffTailHonorsVioHoldAndManualArmBoundary)
+{
+  auto config = continuous_handoff_test_config();
+  MissionController waiting{config};
+  auto unarmed = valid_telemetry();
+  ASSERT_TRUE(waiting.start(0.));
+  for (int tick = 0; tick < 20; ++tick) {
+    const auto output = waiting.update(tick * .02, unarmed);
+    EXPECT_EQ(waiting.state(), MissionState::WaitForArm);
+    EXPECT_FALSE(output.request_arm);
+    EXPECT_FALSE(output.planner_trajectory_active);
+  }
+  HandoffReferenceFollower flight;
+  flight.initialize();
+  flight.reach_first_handoff();
+  const auto before = flight.previous;
+  flight.telemetry.vio_prediction_error_ratio = .9;
+  for (int tick = 0; tick < 12; ++tick) {
+    flight.observe(1);
+    const auto held = flight.update();
+    EXPECT_EQ(flight.mission.target_epoch(), 1U);
+    EXPECT_EQ(flight.mission.state(), MissionState::PostGateAcquire);
+    EXPECT_TRUE(held.planner_trajectory_active);
+    EXPECT_NEAR(held.target_x, before.target_x, 1e-9);
+    EXPECT_NEAR(held.target_y, before.target_y, 1e-9);
+    EXPECT_NEAR(held.target_z, before.target_z, 1e-9);
+    EXPECT_EQ(held.continuous_trajectory_speed_scale, 0.);
+    for (unsigned axis = 0; axis < 3; ++axis) {
+      EXPECT_EQ(held.target_velocity[axis], 0.);
+      EXPECT_EQ(held.target_acceleration[axis], 0.);
+    }
+  }
+  flight.telemetry.armed = false;
+  EXPECT_FALSE(flight.mission.request_operator_land(flight.now, flight.telemetry).publish_setpoint);
+}
+
+TEST(MissionController, PlannerHandoffDefersDistantSeamAndKeepsExistingTail)
+{
+  HandoffReferenceFollower baseline;
+  HandoffReferenceFollower candidate;
+  baseline.initialize();
+  candidate.initialize();
+  baseline.reach_first_handoff();
+  candidate.reach_first_handoff();
+  // Accumulate real new-gate observations without yet providing an admissible
+  // shadow identity. Otherwise an earlier small-dt handoff hides this case.
+  for (int tick = 0; tick < 8; ++tick) {
+    baseline.observe(1, true, true);
+    candidate.observe(1, true, true);
+    baseline.update();
+    candidate.update();
+  }
+  ASSERT_EQ(candidate.mission.state(), MissionState::PostGateAcquire);
+  constexpr double delayed_dt = .15;
+  ASSERT_GT(candidate.previous.target_velocity[0] * delayed_dt -
+    .5 * candidate.config.planner_policy.maximum_acceleration_m_s2 * delayed_dt * delayed_dt,
+    .375 * candidate.config.planner_policy.tracking_allowance_m);
+  baseline.now += delayed_dt - baseline.dt;
+  candidate.now += delayed_dt - candidate.dt;
+  baseline.observe(1, true, true);
+  candidate.observe(1); // Fresh, matching identity; only the distant seam rejects it.
+  const auto expected = baseline.update();
+  const auto deferred = candidate.update();
+  EXPECT_EQ(candidate.mission.state(), MissionState::PostGateAcquire);
+  EXPECT_EQ(candidate.mission.target_epoch(), 1U);
+  ASSERT_TRUE(deferred.planner_trajectory_active);
+  EXPECT_TRUE(deferred.publish_kinematic_feedforward);
+  EXPECT_NEAR(deferred.target_x, expected.target_x, 1e-9);
+  EXPECT_NEAR(deferred.target_y, expected.target_y, 1e-9);
+  EXPECT_NEAR(deferred.target_z, expected.target_z, 1e-9);
+  for (unsigned axis = 0; axis < 3; ++axis) {
+    EXPECT_NEAR(deferred.target_velocity[axis], expected.target_velocity[axis], 1e-9);
+    EXPECT_NEAR(deferred.target_acceleration[axis], expected.target_acceleration[axis], 1e-9);
+  }
+}
+
+TEST(MissionController, PlannerHandoffThreeGateReferenceWithInertialTrackingModel)
+{
+  auto config = continuous_handoff_test_config();
+  config.planner_policy.maximum_speed_m_s = 1.;
+  config.planner_policy.maximum_acceleration_m_s2 = 1.5;
+  config.planner_policy.tracking_allowance_m = .16;
+  MissionController mission{config};
+  auto telemetry = valid_telemetry();
+  advance_gate_alignment_to_align(mission, telemetry);
+  constexpr double dt = .01;
+  double maximum_error = 0.;
+  double started = -1.;
+  double finished = -1.;
+  std::array<double, 2> handoff_speed{};
+  unsigned handoffs = 0;
+  unsigned inactive_ticks_after_start = 0;
+  for (double now = .6; now < 65. && mission.target_epoch() < 3U; now += dt) {
+    const auto before = mission.state();
+    const auto epoch = mission.target_epoch();
+    telemetry.gate_guidance_valid = true;
+    telemetry.gate_centered = true;
+    telemetry.gate_guidance_age_s = 0.;
+    telemetry.gate_guidance_observation_sequence++;
+    telemetry.gate_forward_distance_m = 1. + 2. * epoch - telemetry.x;
+    telemetry.gate_horizontal_error_m = -telemetry.y;
+    telemetry.gate_vertical_error_m = -1. - telemetry.z;
+    telemetry.gate_normal_valid = true;
+    telemetry.gate_normal_age_s = 0.;
+    telemetry.gate_normal_forward = 1.;
+    telemetry.gate_normal_right = 0.;
+    telemetry.gate_normal_down = 0.;
+    mission.set_planner_observation(trial_observation(epoch, now));
+    const auto output = mission.update(now, telemetry);
+    EXPECT_FALSE(output.request_arm);
+    if (output.planner_trajectory_active && started < 0.) started = now;
+    if (started >= 0. && mission.target_epoch() < 3U && !output.planner_trajectory_active)
+      ++inactive_ticks_after_start;
+    if (before == MissionState::PostGateAcquire && mission.state() == MissionState::GateCross) {
+      if (handoffs < handoff_speed.size())
+        handoff_speed[handoffs] = std::hypot(telemetry.vx, telemetry.vy, telemetry.vz);
+      ++handoffs;
+    }
+    if (mission.state() == MissionState::AbortLanding) break;
+    if (mission.target_epoch() == 3U) { finished = now; break; }
+    if (!output.publish_setpoint) continue;
+    if (output.planner_trajectory_active) {
+      maximum_error = std::max(maximum_error, std::hypot(
+        output.target_x - telemetry.x, output.target_y - telemetry.y, output.target_z - telemetry.z));
+    }
+    double* positions[] = {&telemetry.x, &telemetry.y, &telemetry.z};
+    double* velocities[] = {&telemetry.vx, &telemetry.vy, &telemetry.vz};
+    const double targets[] = {output.target_x, output.target_y, output.target_z};
+    for (unsigned axis = 0; axis < 3; ++axis) {
+      // Deterministic position P=.9/s and velocity response time constant=.2 s.
+      // Acceleration saturation is a model assumption, not a measured PX4 limit.
+      const double command = .9 * (targets[axis] - *positions[axis]) +
+        (output.publish_kinematic_feedforward ? output.target_velocity[axis] : 0.);
+      const double feedforward = output.publish_kinematic_feedforward ?
+        output.target_acceleration[axis] : 0.;
+      const double acceleration = std::clamp((command - *velocities[axis]) / .2 + feedforward,
+        -1.5, 1.5);
+      *positions[axis] += dt * *velocities[axis] + .5 * dt * dt * acceleration;
+      *velocities[axis] += dt * acceleration;
+    }
+  }
+  std::cout << "handoff_inertial_model_seconds=" << (finished >= 0. ? finished - started : -1.)
+    << " handoffs=" << handoffs << " actual_handoff_speeds=" << handoff_speed[0] << ","
+    << handoff_speed[1] << " max_reference_error=" << maximum_error
+    << " inactive_ticks=" << inactive_ticks_after_start << " epoch=" << mission.target_epoch()
+    << " planner_status=" << mission.planner_status() << std::endl;
+  EXPECT_EQ(mission.target_epoch(), 3U) << mission.reason();
+  EXPECT_EQ(mission.state(), MissionState::SoftDescent) << mission.reason();
+  EXPECT_EQ(handoffs, 2U);
+  EXPECT_EQ(inactive_ticks_after_start, 0U);
+  EXPECT_GT(handoff_speed[0], .10);
+  EXPECT_GT(handoff_speed[1], .10);
+  EXPECT_LT(maximum_error, config.planner_policy.tracking_allowance_m);
+  EXPECT_GT(finished, started);
+}
+
 }  // namespace
