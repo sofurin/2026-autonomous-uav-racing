@@ -556,7 +556,7 @@ public:
 
     if(config.planner_remembered_handoff) {
       forward_gates_sub_=create_subscription<racing_interfaces::msg::GateDetectionArray>(
-        "/perception/square_gate/detections",rclcpp::QoS(1).best_effort(),
+        "/perception/gates/detections",rclcpp::QoS(1).best_effort(),
         [this,planner_camera_offset](racing_interfaces::msg::GateDetectionArray::ConstSharedPtr m) {
           const double received=seconds_now();
           if(m->header.frame_id!="camera_depth_optical_frame" || !m->is_full_frame || m->is_truncated ||

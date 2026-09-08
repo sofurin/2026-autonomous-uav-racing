@@ -58,7 +58,7 @@ def on_setpoint(m):
     global position,velocity
     if all(math.isfinite(x) for x in m.position):position=[float(x) for x in m.position]
     velocity=[float(x) if math.isfinite(x) else 0. for x in m.velocity]
-    setpoints.append(dict(t=time.time(),p=position[:],v=velocity[:]))
+    setpoints.append(dict(t=time.time(),p=position[:],v=velocity[:],a=[float(x) for x in m.acceleration]))
 node.create_subscription(String,'/offboard_mission/state',on_state,latched)
 node.create_subscription(String,'/offboard_mission/planner_status',on_status,latched)
 node.create_subscription(UInt32,'/offboard_mission/target_epoch',on_epoch,latched)
@@ -115,10 +115,28 @@ try:
                 d=GateDetection();d.shape=1;d.geometry_confidence=.8
                 d.pose.position.x=.2-p[1];d.pose.position.y=-1.5-p[2];d.pose.position.z=3.-p[0]
                 d.pose.orientation.y=1.;d.pose.orientation.w=0.;batch.detections=[d]
-                send(GateDetectionArray,'/perception/square_gate/detections',batch)
+                # Use the detector's production output, independently of the
+                # controller subscription. A private test topic hid a wiring bug.
+                send(GateDetectionArray,'/perception/gates/detections',batch)
         assert not state.startswith('abort'), (state,status)
         index+=1;time.sleep(.015)
+    handoff_metrics=None
+    if adopted:
+        clear=next(e['t'] for e in events if e.get('state')=='post_gate_acquire')
+        seam=next(e['t'] for e in events if e.get('planner')=='remembered_handoff_executing_gate_2')
+        window=[s for s in setpoints if clear-.04<=s['t']<=seam+.10]
+        assert len(window)>=3, 'missing handoff setpoints'
+        handoff_metrics=dict(clear_to_handoff_s=seam-clear,
+            minimum_speed_m_s=min(math.dist(s['v'],[0.,0.,0.]) for s in window),
+            maximum_position_step_m=max(math.dist(a['p'],b['p']) for a,b in zip(window,window[1:])),
+            maximum_velocity_step_m_s=max(math.dist(a['v'],b['v']) for a,b in zip(window,window[1:])))
+        assert handoff_metrics['clear_to_handoff_s']<.3, handoff_metrics
+        assert handoff_metrics['minimum_speed_m_s']>.3, handoff_metrics
+        assert handoff_metrics['maximum_position_step_m']<.08, handoff_metrics
+        assert handoff_metrics['maximum_velocity_step_m_s']<.08, handoff_metrics
+        assert not any(e.get('state') in ('gate_search_hold','gate_align') for e in events if clear<e['t']<seam)
     result=dict(adopted=adopted,completed_gates=epoch,state=state,planner_status=status,
+                handoff_metrics=handoff_metrics,
                 automatic_arm_command_seen=400 in commands,events=events,setpoint_count=len(setpoints))
     (root/'ros_validation.json').write_text(json.dumps(result,indent=2))
     (root/'ros_setpoints.json').write_text(json.dumps(setpoints))
