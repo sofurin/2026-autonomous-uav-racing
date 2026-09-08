@@ -74,6 +74,7 @@ def _start_bag(context):
         "/offboard_mission/planner_active",
         "/offboard_mission/planner_status",
         "/offboard_mission/planner_tracking",
+        "/offboard_mission/forward_frame_queue",
         "/offboard_mission/next_gate_hint",
         "/offboard_mission/expected_gate_shape",
         "/offboard_mission/target_epoch",

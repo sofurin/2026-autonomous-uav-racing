@@ -19,6 +19,30 @@ bool matches(const racing_planning::QuinticKnot& a,const racing_planning::Quinti
     std::abs(a.yaw.yaw_rate_rad_s-b.yaw.yaw_rate_rad_s)<1e-7 &&
     std::abs(a.yaw.yaw_acceleration_rad_s2-b.yaw.yaw_acceleration_rad_s2)<1e-7;
 }
+// Convex-hull lower bound on the stored velocity field, through the first
+// break beyond the gate plane. Terminal braking after that interval is allowed.
+bool keeps_forward_speed(const racing_planning::GlobalQuinticBsplineTrajectory& path,
+    const V& center,const V& direction,double floor) {
+  double horizon=0.;
+  for(std::size_t i=1;i<=path.piece_count();++i) {
+    const auto at=path.sample_at(path.break_time_s(i));
+    if(!at) return false;
+    if((vec(at->translation.position)-center).dot(direction)>=0.) {
+      horizon=path.break_time_s(i);break;
+    }
+  }
+  if(horizon<=0.) return false;
+  // Differentiating the clamped degree-five position spline removes its
+  // first/last knots. Velocity basis i has support [knots[i],knots[i+5]].
+  std::vector<double> knots(5,0.);
+  for(std::size_t i=1;i<path.piece_count();++i) knots.push_back(path.break_time_s(i));
+  knots.insert(knots.end(),5,path.duration_s());
+  const auto& controls=path.translation_velocity_control_points_m_s();
+  for(std::size_t i=0;i<controls.size();++i)
+    if(knots[i]<horizon && knots[i+5]>0. && vec(controls[i]).dot(direction)<floor+1e-7)
+      return false;
+  return true;
+}
 }
 bool valid_planner_policy(const PlannerCrossingPolicy& p)
 {
@@ -200,6 +224,47 @@ PlannerCrossingResult build_planner_crossing(
         const double middle=.5*(low+high);
         auto shorter=candidate_at(middle);
         if(shorter) {high=middle;best=std::move(shorter);} else low=middle;
+      }
+      if(continuation) {
+        const V direction=vec(reference->direction),center=vec(reference->center);
+        const double initial_forward=vec(start.velocity).dot(direction);
+        const double floor=std::min(.20,.80*initial_forward);
+        if(initial_forward>.10 && vec(start.acceleration).dot(direction)<-.10 &&
+            !keeps_forward_speed(best->trajectory(),center,direction,floor)) {
+          // A stop-to-stop timing law can preserve a braking acceleration for
+          // seconds after a PVA-continuous handoff. Add an early recovery knot
+          // without dropping the actual initial acceleration. Its position is
+          // a candidate only; the same full corridor/dynamics witness is required.
+          const double distance_time=entry+exit;
+          const double gate_fraction=durations[0]/(durations[0]+durations[1]);
+          const double recovery_time=vec(start.acceleration).norm()/3.;
+          const double stopping_duration=best->trajectory().duration_s();
+          // At most 75 extra candidates, only for an existing braking valley.
+          // Fine enough to retain nearby speed/height cases whose valid timing
+          // bracket falls between coarse 10% duration increments.
+          for(double stretch:{1.85,1.90,1.95,2.0,2.05}) {
+            const double total=distance_time*stretch;
+            if(total>stopping_duration) continue;
+            for(double recovery_factor:{2.5,2.0,1.5}) {
+              const double recovery=std::clamp(recovery_time*recovery_factor,.15,.60);
+              if(total-recovery<1.) continue;
+              const V point=head+recovery*vec(start.velocity)+
+                .25*recovery*recovery*vec(start.acceleration);
+              if((target-point).dot(direction)<.25 || (point-head).dot(direction)<=0.) continue;
+              request.interior_positions_m={array(point),o.target};
+              request.interior_yaw_states={request.start.yaw,request.start.yaw};
+              for(double offset:{0.,.01,.02,.03,.04}) {
+                const double fraction=std::clamp(gate_fraction+offset,.20,.80);
+                durations={recovery,(total-recovery)*fraction,(total-recovery)*(1.-fraction)};
+                auto flowing=candidate_at(1.);
+                if(flowing && keeps_forward_speed(flowing->trajectory(),center,direction,floor))
+                  return {std::move(flowing),"controller_aligned_trial_flowing_continuation"};
+              }
+            }
+          }
+          // Lack of a better candidate does not revoke the existing certified
+          // stopping path. It is still a valid, possibly slow, continuation.
+        }
       }
       return {std::move(best),trial ? "controller_aligned_trial_ready" : "ready"};
     }
