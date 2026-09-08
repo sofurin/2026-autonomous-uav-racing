@@ -41,6 +41,8 @@ def publisher(cls,topic,qos=q):
 def send(cls,topic,msg,qos=q):publisher(cls,topic,qos).publish(msg)
 state='';status='';epoch=0;position=[0.,0.,0.];velocity=[0.,0.,0.];armed=False;offboard=False
 history=[];events=[];setpoints=[];commands=[];drop=False;adopted=False
+brief_view=os.environ.get('RACING_HANDOFF_BRIEF_VIEW')=='1'
+brief_anchor=None;brief_sources=[]
 def on_state(m):
     global state
     if m.data!=state:events.append(dict(t=time.time(),state=m.data))
@@ -107,7 +109,12 @@ try:
             gate.crossing_target.x=-p[1];gate.crossing_target.y=-1.-p[2];gate.crossing_target.z=1.-p[0]
             gate.plane_pose.orientation.y=1.;gate.plane_pose.orientation.w=0.;shadow.planned_gates=[gate]
             if epoch==0:send(UnifiedPassageShadow,'/planning/shadow/unified_passage_result',shadow,10)
-            if index%2==0 and not drop:
+            emit=index%2==0 and not drop
+            if brief_view:
+                if brief_anchor is None and p[0]>=.96:brief_anchor=t
+                emit=(not drop and brief_anchor is not None and len(brief_sources)<4 and
+                      t-brief_anchor>=[0.,.10,.167,.20][len(brief_sources)])
+            if emit:
                 batch=GateDetectionArray();batch.header.stamp=stamp(t);batch.header.frame_id='camera_depth_optical_frame'
                 batch.source_frame_index=index;batch.source_image_width=640;batch.source_image_height=480
                 batch.is_full_frame=True;batch.evaluated_shape_mask=1;batch.valid_depth_fraction=1.
@@ -118,6 +125,7 @@ try:
                 # Use the detector's production output, independently of the
                 # controller subscription. A private test topic hid a wiring bug.
                 send(GateDetectionArray,'/perception/gates/detections',batch)
+                if brief_view:brief_sources.append(t)
         assert not state.startswith('abort'), (state,status)
         index+=1;time.sleep(.015)
     handoff_metrics=None
@@ -137,11 +145,14 @@ try:
         assert not any(e.get('state') in ('gate_search_hold','gate_align') for e in events if clear<e['t']<seam)
     result=dict(adopted=adopted,completed_gates=epoch,state=state,planner_status=status,
                 handoff_metrics=handoff_metrics,
+                brief_view_sources=brief_sources,
                 automatic_arm_command_seen=400 in commands,events=events,setpoint_count=len(setpoints))
     (root/'ros_validation.json').write_text(json.dumps(result,indent=2))
     (root/'ros_setpoints.json').write_text(json.dumps(setpoints))
     print(json.dumps(result))
     assert adopted and epoch==2, result
+    if brief_view:
+        assert len(brief_sources)==4 and .2<=brief_sources[-1]-brief_sources[0]<.3, brief_sources
     assert 400 not in commands
 finally:
     (root/"ros_events_last.json").write_text(json.dumps(events,indent=2))

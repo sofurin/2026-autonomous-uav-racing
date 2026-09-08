@@ -35,7 +35,18 @@ void ForwardGatePreviewTracker::observe(std::uint32_t epoch,const std::array<dou
   // Keep the window's oldest anchor even when the image rate exceeds 80 Hz;
   // otherwise a 32-element FIFO can never span the required 0.4 seconds.
   if(samples_.size()>32) samples_.erase(samples_.begin()+1);
-  if(samples_.size()<4 || source-samples_.front().source_time_s<.4) return;
+  if(samples_.size()<4) return;
+  const double span=source-samples_.front().source_time_s;
+  if(span<.4) {
+    // A brief view between gates can contain enough distinct observations but
+    // disappear before 0.4 s. Admit a 0.2 s window only with tighter pairwise
+    // geometry; retain the original longer window for noisier observations.
+    if(span<.2) return;
+    for(std::size_t i=0;i<samples_.size();++i)
+      for(std::size_t j=0;j<i;++j)
+        if((vec(samples_[i].target)-vec(samples_[j].target)).norm()>.08 ||
+          vec(samples_[i].normal).dot(vec(samples_[j].normal))<std::cos(.10)) return;
+  }
   V point=V::Zero(),normal=V::Zero();
   for(const auto& g:samples_) {point+=vec(g.target);normal+=vec(g.normal);}
   point/=samples_.size();normal.normalize();

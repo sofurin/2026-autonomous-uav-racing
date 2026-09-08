@@ -56,6 +56,65 @@ TEST(ForwardGatePreviewTracker, HighRateImagesRetainEnoughTimeSpanToConfirm) {
   EXPECT_TRUE(tracker.confirmed(10.55));
 }
 
+// 20:30:32 bag: four complete second-gate observations before first clearance.
+// Geometry is reconstructed on the source-time local optical convention.
+TEST(ForwardGatePreviewTracker, RecordedShortConsistentWindowConfirmsBeforeClearance) {
+  ForwardGatePreviewTracker tracker;
+  const std::array<double,3> center{-.15,1.4,-1.2};
+  const double yaw=1.67;
+  const double times[]{0.,.1000531,.1667552,.2001062};
+  const std::array<double,3> targets[]{
+    {-.4315958035,3.2462340790,-1.7538122171},
+    {-.4258320775,3.2282481721,-1.7453742419},
+    {-.4429482761,3.2206590950,-1.7167339085},
+    {-.4358011044,3.2370097064,-1.6907155774}};
+  const std::array<double,3> normals[]{
+    {.0975795397,-.9843943201,.1464447197},
+    {.1092993257,-.9811906852,.1591178703},
+    {.0925502065,-.9856403665,.1412357154},
+    {.1017257365,-.9891460478,.1060281599}};
+  for(int i=0;i<4;++i) {
+    PreviewDetection d;d.shape=1;d.quality=.8;d.gate.complete_frame=true;
+    d.gate.target=targets[i];d.gate.normal=normals[i];
+    tracker.observe(0,center,yaw,10.+times[i],10.+times[i]+.02,{d});
+    if(i<3) EXPECT_FALSE(tracker.confirmed(10.+times[i]+.02));
+  }
+  const auto confirmed=tracker.confirmed(10.2201062);ASSERT_TRUE(confirmed);
+  EXPECT_NEAR(confirmed->source_time_s,10.2001062,1e-8);
+  EXPECT_EQ(confirmed->epoch,1U);
+  EXPECT_FALSE(confirmed->error_region_checked); // No fabricated aperture proof.
+}
+
+TEST(ForwardGatePreviewTracker, FastWindowRequiresTighterGeometryAndRealTimeSpan) {
+  for(int bad=0;bad<5;++bad) {
+    ForwardGatePreviewTracker tracker;
+    PreviewDetection d;d.shape=1;d.quality=.8;d.gate=gates()[1];
+    for(int i=0;i<4;++i) {
+      auto v=d;double t=10.+i*.07;
+      if(bad==0 && i==3)v.gate.target[2]+=.09;
+      if(bad==1 && i==3)v.gate.normal={-std::cos(.12),std::sin(.12),0.};
+      if(bad==2)t=10.+i*.06;
+      if(bad==3 && i==3)t=10.+2*.07;
+      if(bad==4)v.partial=true;
+      tracker.observe(0,gates()[0].target,0.,t,t+.01,{v});
+    }
+    EXPECT_FALSE(tracker.confirmed(10.23))<<bad;
+  }
+}
+
+TEST(ForwardGatePreviewTracker, NoisierGeometryStillUsesOriginalLongWindow) {
+  ForwardGatePreviewTracker tracker;
+  PreviewDetection d;d.shape=1;d.quality=.8;d.gate=gates()[1];
+  for(int i=0;i<4;++i) {
+    auto v=d;if(i%2)v.gate.target[2]+=.09;
+    const double t=10.+i*.07;
+    tracker.observe(0,gates()[0].target,0.,t,t+.01,{v});
+  }
+  EXPECT_FALSE(tracker.confirmed(10.23));
+  tracker.observe(0,gates()[0].target,0.,10.41,10.42,{d});
+  EXPECT_TRUE(tracker.confirmed(10.42));
+}
+
 TEST(TwoGatePreview, RejectsStaleDuplicateReverseTurnAndLateStart) {
   racing_planning::TrajectoryState s;s.position={0.,0.,-1.1};
   for(int bad=0;bad<7;++bad) {
