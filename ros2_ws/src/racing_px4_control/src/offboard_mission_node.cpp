@@ -60,6 +60,14 @@ public:
     config.enable_gate_alignment = declare_parameter("enable_gate_alignment", false);
     config.enable_gate_crossing = declare_parameter("enable_gate_crossing", false);
     config.enable_planner_three_gate = declare_parameter("enable_planner_three_gate", false);
+    config.planner_continuous_handoff = declare_parameter("planner_continuous_handoff",false);
+    config.planner_handoff_clearance_m = declare_parameter("planner_handoff_clearance_m",.30);
+    config.planner_policy.post_distance_m = declare_parameter("planner_stopping_clearance_m",.50);
+    config.planner_policy.maximum_speed_m_s = declare_parameter("planner_max_speed_m_s",.65);
+    config.planner_policy.maximum_acceleration_m_s2 = declare_parameter("planner_max_acceleration_m_s2",.60);
+    config.planner_policy.tracking_allowance_m = declare_parameter("planner_tracking_allowance_m",.08);
+    config.planner_policy.tracking_full_speed_fraction = declare_parameter("planner_tracking_full_speed_fraction",.375);
+    config.planner_policy.tracking_hold_fraction = declare_parameter("planner_tracking_hold_fraction",.75);
     // Unknown-opening certification stays closed. A separate explicit trial
     // uses the original controller's alignment and crossing admission instead.
     config.planner_policy.geometry_verified = false;

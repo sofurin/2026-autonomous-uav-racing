@@ -1,10 +1,17 @@
 # Controller-aligned three-gate experiment
 
-The original controller admits GateCross using its existing guidance, alignment,
+By default, the original controller admits GateCross using its existing guidance, alignment,
 normal, freshness and VIO checks. In this explicitly selected experiment MINCO
 executes the crossing, ending at the original admitted post-gate target. It stops
 after three gates and follows the existing terminal descent. Missing/rejected
 planner observations hold alignment; they never silently execute a legacy cross.
+
+The optional `planner_continuous_handoff` mode joins subsequent gates from the
+executing reference while a stopping tail remains available. Its behavior,
+candidate parameters and validation limits are documented in
+[CONTINUOUS_HANDOFF.md](CONTINUOUS_HANDOFF.md). Initial takeoff/first-gate alignment
+still uses the existing controller. This is conditional gate-to-gate continuity,
+not a continuously retargeted global six-gate plan.
 
 `enable_planner_three_gate=true` and `planner_controller_aligned_trial=true` are
 both required. Automatic arming is forbidden. The shadow remains candidate-only
@@ -27,13 +34,13 @@ continuous certifier checks the refined spline's enclosing axis box and dynamics
 the oblique tube is checked separately against every translation control point.
 Knot insertion tightens the bounds without changing the intended spline.
 
-Reference limits: speed 0.65 m/s, duration <= 12 s. Spline acceleration is limited
+Default reference limits: speed 0.65 m/s, duration <= 12 s. Spline acceleration is limited
 to 0.40 m/s², reserving capacity for changes of the execution clock within the
 0.60 m/s² nominal reference acceleration limit. Execution sends position,
 velocity and acceleration feedforward at 50 Hz. This follows the
 [PX4 position-mode feedforward contract](https://docs.px4.io/v1.16/en/flight_modes/offboard).
 
-The 0.08 m hard tracking allowance remains. Tracking slowdown begins at 0.03 m
+The default hard tracking allowance is 0.08 m. Tracking slowdown begins at 0.03 m
 and requests zero clock speed at 0.06 m. Scale ramps integrate exactly, including
 the constant-speed remainder of a command interval. Feedforward uses
 `v = p' * scale` and `a = p'' * scale² + p' * scale_rate`.
@@ -48,12 +55,13 @@ Validation: original controller regressions; wrong epoch/staleness/normal/target
 rejections; frame yaw/origin and timing/reset checks; spline PVA/yaw preservation;
 three gates with camera dropout and 0.4 s simulated inner velocity-loop response; actual
 first-three-gate admission fixtures from the successful 20260907_215736 flight.
-Recorded target differences are 0.0103/0.0440/0.0220 m and nominal planned durations
-5.8977/4.8852/5.5625 s. These replay fixtures do not establish real-flight success.
+Recorded target differences are 0.0103/0.0440/0.0220 m. Duration search now refines
+the first feasible bracket without loosening any witness requirements. These
+replay fixtures do not establish real-flight success or global time optimality.
 
 The 20260907_232422 first-gate failure exposed a position-only execution defect:
 an 8 cm lead budget limited practical forward speed to approximately 0.075 m/s.
-A regression model with position gain 0.9/s and 0.2 s inner velocity response
+A regression model for the b13a31b feedforward change, with position gain 0.9/s and 0.2 s inner velocity response,
 reproduces the old crawl (only 0.607 m after about 9 s). The corrected executor
 completes the synthetic crossing in 5.78 s. With a 0.25 m/s² transverse
 disturbance lasting 2 s, it finishes in 6.54 s with maximum tracking error

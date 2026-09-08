@@ -38,6 +38,14 @@ TEST(PlannerCrossing, RejectsStaleFutureWrongEpochAndFourthGate) {
   auto o=gate(); o.epoch=3;
   EXPECT_FALSE(build_planner_crossing(o,start(),0.,3,10.05,policy()).witness);
 }
+TEST(PlannerCrossing, RejectsInvalidTrackingFractionsBeforeAdmission) {
+  auto p=policy();p.tracking_full_speed_fraction=.9;p.tracking_hold_fraction=.8;
+  EXPECT_FALSE(build_planner_crossing(gate(),start(),0.,0,10.05,p).witness);
+  p=policy();p.tracking_hold_fraction=1.;
+  EXPECT_FALSE(build_planner_crossing(gate(),start(),0.,0,10.05,p).witness);
+  p=policy();p.tracking_full_speed_fraction=std::numeric_limits<double>::quiet_NaN();
+  EXPECT_FALSE(build_planner_crossing(gate(),start(),0.,0,10.05,p).witness);
+}
 TEST(PlannerCrossing, RejectsPartialMalformedAndWrongSide) {
   auto o=gate(); o.complete_frame=false;
   EXPECT_FALSE(build_planner_crossing(o,start(),0.,0,10.05,policy()).witness);

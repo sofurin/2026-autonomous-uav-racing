@@ -30,7 +30,10 @@ struct PlannerCrossingPolicy {
   double post_distance_m{.5};
   // Extra execution tracking allowance beyond the upstream nominal region.
   double tracking_allowance_m{.08};
+  double tracking_full_speed_fraction{.375};
+  double tracking_hold_fraction{.75};
 };
+bool valid_planner_policy(const PlannerCrossingPolicy & policy);
 struct ControllerCrossingEnvelope {
   std::array<double,3> center{}, direction{}, terminal{};
 };

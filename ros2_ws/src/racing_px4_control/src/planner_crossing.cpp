@@ -20,6 +20,15 @@ bool matches(const racing_planning::QuinticKnot& a,const racing_planning::Quinti
     std::abs(a.yaw.yaw_acceleration_rad_s2-b.yaw.yaw_acceleration_rad_s2)<1e-7;
 }
 }
+bool valid_planner_policy(const PlannerCrossingPolicy& p)
+{
+  return positive(p.maximum_age_s) && positive(p.maximum_speed_m_s) &&
+    positive(p.maximum_acceleration_m_s2) && positive(p.maximum_duration_s) &&
+    positive(p.post_distance_m) && positive(p.tracking_allowance_m) &&
+    std::isfinite(p.tracking_full_speed_fraction) && std::isfinite(p.tracking_hold_fraction) &&
+    p.tracking_full_speed_fraction>=0. && p.tracking_full_speed_fraction<p.tracking_hold_fraction &&
+    p.tracking_hold_fraction<1.;
+}
 PlannerCrossingResult build_planner_crossing(
   const PlannerObservation & o, const racing_planning::TrajectoryState & start,
   double yaw, std::uint32_t epoch, double now_s, const PlannerCrossingPolicy & p,
@@ -31,9 +40,7 @@ PlannerCrossingResult build_planner_crossing(
   if (trial && !reference) return reject("controller_reference_missing");
   if (!trial && !p.geometry_verified) return reject("geometry_not_verified");
   if (epoch>=3 || o.epoch!=epoch || !o.track_id) return reject("wrong_target_epoch");
-  if (!positive(p.maximum_age_s) || !positive(p.maximum_speed_m_s) ||
-      !positive(p.maximum_acceleration_m_s2) || !positive(p.maximum_duration_s) ||
-      !positive(p.post_distance_m) || !positive(p.tracking_allowance_m))
+  if (!valid_planner_policy(p))
     return reject("invalid_limits");
   const double age=now_s-o.source_time_s;
   if (!std::isfinite(age) || age<0. || age>p.maximum_age_s) return reject("stale_observation");

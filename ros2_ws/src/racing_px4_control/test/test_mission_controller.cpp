@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <limits>
 #include <random>
@@ -5150,6 +5151,32 @@ TEST(MissionController, PlannerCompletesAfterBoundedTransverseDisturbance) {
   ASSERT_GT(finish,0.);EXPECT_LT(finish-start,12.);EXPECT_LT(max_error,.08);
   std::cout << "disturbed_crossing_seconds=" << finish-start << " max_tracking_error=" << max_error << std::endl;
 }
+TEST(MissionController, ConfiguredTrackingBudgetDoesNotBrakeAtRecordedEightCentimeterError) {
+  auto config=planner_trial_config();config.planner_policy.allow_controller_aligned_trial=true;
+  config.planner_policy.maximum_speed_m_s=1.;config.planner_policy.maximum_acceleration_m_s2=1.5;
+  config.planner_policy.tracking_allowance_m=.16;
+  config.planner_policy.tracking_full_speed_fraction=.6;
+  config.planner_policy.tracking_hold_fraction=.9;
+  MissionController mission{config};auto telemetry=valid_telemetry();
+  advance_gate_alignment_to_align(mission,telemetry);
+  telemetry.gate_guidance_valid=true;telemetry.gate_centered=true;
+  telemetry.gate_forward_distance_m=1.;
+  mission.set_planner_observation(trial_observation(0,.6));mission.update(.6,telemetry);
+  mission.set_planner_observation(trial_observation(0,.62));auto output=mission.update(.62,telemetry);
+  ASSERT_TRUE(output.planner_trajectory_active);
+  // Magnitudes from the failed first-gate log, rotated to this fixture's
+  // forward X direction. This tests guard policy, not a new flight outcome.
+  telemetry.x=output.target_x-.0102;
+  telemetry.y=output.target_y+.0665;
+  telemetry.z=output.target_z+.0453;
+  output=mission.update(.64,telemetry);
+  ASSERT_TRUE(output.planner_trajectory_active) << mission.reason();
+  EXPECT_DOUBLE_EQ(output.continuous_trajectory_speed_scale,1.);
+  telemetry.y=output.target_y+.17;
+  mission.update(.66,telemetry);
+  EXPECT_EQ(mission.state(),MissionState::AbortLanding);
+}
+
 // These tests use an ideal reference follower to isolate handoff state and
 // setpoint continuity. They do not model airframe dynamics or prove flight.
 MissionConfig continuous_handoff_test_config()
@@ -5160,6 +5187,7 @@ MissionConfig continuous_handoff_test_config()
   config.planner_continuous_handoff = true;
   config.planner_handoff_clearance_m = .30;
   config.gate_cross_clearance_m = .80;
+  config.planner_policy.post_distance_m = .80;
   config.gate_acquire_hold_s = .06;
   config.gate_acquire_evidence_window_s = .30;
   config.gate_acquire_min_observations = 3;
@@ -5452,11 +5480,26 @@ TEST(MissionController, PlannerHandoffDefersDistantSeamAndKeepsExistingTail)
   }
 }
 
-TEST(MissionController, PlannerHandoffThreeGateReferenceWithInertialTrackingModel)
+struct InertialHandoffResult
 {
-  auto config = continuous_handoff_test_config();
-  config.planner_policy.maximum_speed_m_s = 1.;
-  config.planner_policy.maximum_acceleration_m_s2 = 1.5;
+  double duration_s{-1.};
+  double maximum_error_m{0.};
+  std::array<double, 2> handoff_speed{};
+  unsigned handoffs{0};
+  unsigned intermediate_stops{0};
+  unsigned inactive_ticks{0};
+  unsigned completed{0};
+  MissionState state{};
+  std::string reason;
+  std::string planner_status;
+  double reported_y_correction_m{0.};
+  double reported_z_correction_m{0.};
+  double max_update_ms{0.};
+  double total_update_ms{0.};
+};
+
+InertialHandoffResult run_handoff_inertial_model(MissionConfig config, bool position_correction)
+{
   config.planner_policy.tracking_allowance_m = .16;
   MissionController mission{config};
   auto telemetry = valid_telemetry();
@@ -5468,6 +5511,10 @@ TEST(MissionController, PlannerHandoffThreeGateReferenceWithInertialTrackingMode
   std::array<double, 2> handoff_speed{};
   unsigned handoffs = 0;
   unsigned inactive_ticks_after_start = 0;
+  unsigned intermediate_stops = 0;
+  bool was_active = false;
+  double y_correction = 0., z_correction = 0.;
+  double max_update_ms = 0., total_update_ms = 0.;
   for (double now = .6; now < 65. && mission.target_epoch() < 3U; now += dt) {
     const auto before = mission.state();
     const auto epoch = mission.target_epoch();
@@ -5484,11 +5531,19 @@ TEST(MissionController, PlannerHandoffThreeGateReferenceWithInertialTrackingMode
     telemetry.gate_normal_right = 0.;
     telemetry.gate_normal_down = 0.;
     mission.set_planner_observation(trial_observation(epoch, now));
+    const auto update_started = std::chrono::steady_clock::now();
     const auto output = mission.update(now, telemetry);
+    const double update_ms = std::chrono::duration<double, std::milli>(
+      std::chrono::steady_clock::now() - update_started).count();
+    max_update_ms = std::max(max_update_ms, update_ms);
+    total_update_ms += update_ms;
     EXPECT_FALSE(output.request_arm);
     if (output.planner_trajectory_active && started < 0.) started = now;
     if (started >= 0. && mission.target_epoch() < 3U && !output.planner_trajectory_active)
       ++inactive_ticks_after_start;
+    if (was_active && !output.planner_trajectory_active && mission.target_epoch() < 3U)
+      ++intermediate_stops;
+    was_active = output.planner_trajectory_active;
     if (before == MissionState::PostGateAcquire && mission.state() == MissionState::GateCross) {
       if (handoffs < handoff_speed.size())
         handoff_speed[handoffs] = std::hypot(telemetry.vx, telemetry.vy, telemetry.vz);
@@ -5516,20 +5571,124 @@ TEST(MissionController, PlannerHandoffThreeGateReferenceWithInertialTrackingMode
       *positions[axis] += dt * *velocities[axis] + .5 * dt * dt * acceleration;
       *velocities[axis] += dt * acceleration;
     }
+    if (position_correction && started >= 0. && now - started < 2. - 1e-8) {
+      // An injected position/velocity inconsistency motivated by the log's
+      // integrated residual, not a claim about its underlying estimator cause.
+      // The report position receives this correction; report velocity does not.
+      const double correction_dt = std::min(dt, 2. - (now - started));
+      telemetry.y += .0179 * correction_dt;
+      telemetry.z += .0188 * correction_dt;
+      y_correction += .0179 * correction_dt;
+      z_correction += .0188 * correction_dt;
+    }
   }
-  std::cout << "handoff_inertial_model_seconds=" << (finished >= 0. ? finished - started : -1.)
-    << " handoffs=" << handoffs << " actual_handoff_speeds=" << handoff_speed[0] << ","
-    << handoff_speed[1] << " max_reference_error=" << maximum_error
-    << " inactive_ticks=" << inactive_ticks_after_start << " epoch=" << mission.target_epoch()
-    << " planner_status=" << mission.planner_status() << std::endl;
-  EXPECT_EQ(mission.target_epoch(), 3U) << mission.reason();
-  EXPECT_EQ(mission.state(), MissionState::SoftDescent) << mission.reason();
-  EXPECT_EQ(handoffs, 2U);
-  EXPECT_EQ(inactive_ticks_after_start, 0U);
-  EXPECT_GT(handoff_speed[0], .10);
-  EXPECT_GT(handoff_speed[1], .10);
-  EXPECT_LT(maximum_error, config.planner_policy.tracking_allowance_m);
-  EXPECT_GT(finished, started);
+  InertialHandoffResult result;
+  result.duration_s = finished >= 0. ? finished - started : -1.;
+  result.maximum_error_m = maximum_error;
+  result.handoff_speed = handoff_speed;
+  result.handoffs = handoffs;
+  result.intermediate_stops = intermediate_stops;
+  result.inactive_ticks = inactive_ticks_after_start;
+  result.completed = mission.target_epoch();
+  result.state = mission.state();
+  result.reason = mission.reason();
+  result.planner_status = mission.planner_status();
+  result.reported_y_correction_m = y_correction;
+  result.reported_z_correction_m = z_correction;
+  result.max_update_ms = max_update_ms;
+  result.total_update_ms = total_update_ms;
+  return result;
+}
+
+void print_handoff_inertial_result(const char* label, const InertialHandoffResult& result)
+{
+  std::cout << label << " seconds=" << result.duration_s << " handoffs=" << result.handoffs
+    << " actual_handoff_speeds=" << result.handoff_speed[0] << "," << result.handoff_speed[1]
+    << " max_reference_error=" << result.maximum_error_m << " stops=" << result.intermediate_stops
+    << " inactive_ticks=" << result.inactive_ticks << " epoch=" << result.completed
+    << " reported_correction_yz=" << result.reported_y_correction_m << ","
+    << result.reported_z_correction_m << " planner_status=" << result.planner_status
+    << " max_update_ms=" << result.max_update_ms << " total_update_ms=" << result.total_update_ms
+    << " reason=" << result.reason << std::endl;
+}
+
+TEST(MissionController, PlannerHandoffThreeGateReferenceWithInertialTrackingModel)
+{
+  auto config = continuous_handoff_test_config();
+  config.planner_policy.maximum_speed_m_s = 1.;
+  config.planner_policy.maximum_acceleration_m_s2 = 1.5;
+  const auto result = run_handoff_inertial_model(config, false);
+  print_handoff_inertial_result("handoff_inertial_model", result);
+  EXPECT_EQ(result.completed, 3U) << result.reason;
+  EXPECT_EQ(result.state, MissionState::SoftDescent) << result.reason;
+  EXPECT_EQ(result.handoffs, 2U);
+  EXPECT_EQ(result.inactive_ticks, 0U);
+  EXPECT_GT(result.handoff_speed[0], .10);
+  EXPECT_GT(result.handoff_speed[1], .10);
+  EXPECT_LT(result.maximum_error_m, .16);
+  EXPECT_GT(result.duration_s, 0.);
+}
+
+TEST(MissionController, PlannerHandoffModelToleratesBoundedPositionOnlyCorrections)
+{
+  auto config = continuous_handoff_test_config();
+  config.planner_policy.maximum_speed_m_s = 1.;
+  config.planner_policy.maximum_acceleration_m_s2 = 1.5;
+  const auto result = run_handoff_inertial_model(config, true);
+  print_handoff_inertial_result("handoff_position_correction_model", result);
+  EXPECT_NEAR(result.reported_y_correction_m, .0358, 1e-9);
+  EXPECT_NEAR(result.reported_z_correction_m, .0376, 1e-9);
+  EXPECT_EQ(result.completed, 3U) << result.reason;
+  EXPECT_EQ(result.state, MissionState::SoftDescent) << result.reason;
+  EXPECT_EQ(result.handoffs, 2U);
+  EXPECT_EQ(result.inactive_ticks, 0U);
+  EXPECT_GT(result.handoff_speed[0], .10);
+  EXPECT_GT(result.handoff_speed[1], .10);
+  EXPECT_LT(result.maximum_error_m, .16);
+}
+
+TEST(MissionController, PlannerHandoffInertialModelProfileComparison)
+{
+  // All four runs use the same course, estimator-correction injection and
+  // inertial model. This compares new executor configurations, not old flights.
+  for (bool fast : {false, true}) {
+    for (bool handoff : {false, true}) {
+      auto config = continuous_handoff_test_config();
+      config.planner_continuous_handoff = handoff;
+      config.planner_policy.maximum_speed_m_s = fast ? 1. : .65;
+      config.planner_policy.maximum_acceleration_m_s2 = fast ? 1.5 : .6;
+      const auto result = run_handoff_inertial_model(config, true);
+      const std::string label = std::string("new_executor_corrected_model_") +
+        (fast ? "fast_" : "baseline_") + (handoff ? "handoff" : "stop");
+      print_handoff_inertial_result(label.c_str(), result);
+      EXPECT_EQ(result.completed, 3U) << label << ": " << result.reason;
+      EXPECT_EQ(result.state, MissionState::SoftDescent) << label << ": " << result.reason;
+    }
+  }
+}
+
+TEST(MissionController, PlannerHandoffCandidateWithDeployedAcquisitionEvidence)
+{
+  auto config = continuous_handoff_test_config();
+  config.gate_acquire_hold_s = .4;
+  config.gate_acquire_evidence_window_s = .6;
+  config.gate_acquire_min_observations = 4;
+  config.planner_policy.maximum_speed_m_s = 1.;
+  config.planner_policy.maximum_acceleration_m_s2 = 1.5;
+  config.planner_policy.tracking_allowance_m = .16;
+  config.planner_policy.tracking_full_speed_fraction = .6;
+  config.planner_policy.tracking_hold_fraction = .9;
+  config.planner_policy.post_distance_m = .8;
+  const auto result = run_handoff_inertial_model(config, true);
+  print_handoff_inertial_result("candidate_deployed_evidence_position_correction_model", result);
+  EXPECT_EQ(result.completed, 3U) << result.reason;
+  EXPECT_EQ(result.state, MissionState::SoftDescent) << result.reason;
+  EXPECT_EQ(result.handoffs, 2U);
+  EXPECT_EQ(result.intermediate_stops, 0U);
+  EXPECT_EQ(result.inactive_ticks, 0U);
+  EXPECT_GT(result.handoff_speed[0], .10);
+  EXPECT_GT(result.handoff_speed[1], .10);
+  EXPECT_LT(result.maximum_error_m, config.planner_policy.tracking_allowance_m);
 }
 
 }  // namespace

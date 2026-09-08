@@ -238,9 +238,11 @@ MissionController::MissionController(MissionConfig config)
     (!config_.enable_planner_three_gate || !config_.planner_policy.allow_controller_aligned_trial ||
     !std::isfinite(config_.planner_handoff_clearance_m) ||
     config_.planner_handoff_clearance_m<.25 ||
-    config_.planner_handoff_clearance_m>=config_.gate_cross_clearance_m))
+    config_.planner_handoff_clearance_m>=config_.planner_policy.post_distance_m))
     throw std::invalid_argument("planner handoff requires explicit trial and clearance inside the stopping tail");
   if (config_.enable_planner_three_gate) {
+    if(!valid_planner_policy(config_.planner_policy))
+      throw std::invalid_argument("invalid planner dynamics or tracking limits");
     if (config_.gate_count!=3U || effective_gate_count()!=3U ||
       config_.enable_three_plus_three || config_.enable_compact_u_turn ||
       config_.enable_continuous_gate_trajectory || !config_.enable_gate_crossing ||
@@ -1378,10 +1380,12 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
     if (!std::isfinite(dt) || dt<0. || dt>.2)
       return fail(now_s,telemetry,"planner command clock discontinuity");
     // Tracking error is a correction budget, not a position-only speed lever.
-    // Start slowing at 3/8 of the budget, request a stop at 3/4, and retain
-    // the original hard limit. With the default budget these are 3/6/8 cm.
+    // The soft thresholds are configurable independently of the hard budget.
+    // Defaults preserve the original 3/6/8 cm behavior.
     const double budget=config_.planner_policy.tracking_allowance_m;
-    const double tracking_scale=std::clamp((.75*budget-error)/(.375*budget),0.,1.);
+    const double full=config_.planner_policy.tracking_full_speed_fraction*budget;
+    const double stop=config_.planner_policy.tracking_hold_fraction*budget;
+    const double tracking_scale=std::clamp((stop-error)/(stop-full),0.,1.);
     const bool hold=!vio_trajectory_allows_gate_cross(telemetry);
     const double desired=std::min(tracking_scale,vio_trajectory_speed_scale(telemetry));
     const auto& bounds=planner_witness_->bounds();
@@ -1713,13 +1717,14 @@ bool MissionController::try_planner_handoff(double now_s,const Telemetry& teleme
   // Replanning at full clock rate avoids changing the time transformation
   // across the seam. Recovery/slowdown continues on the existing tail.
   if(std::hypot(p[0]-telemetry.x,p[1]-telemetry.y,p[2]-telemetry.z)>
-      .375*config_.planner_policy.tracking_allowance_m) return false;
+      config_.planner_policy.tracking_full_speed_fraction*config_.planner_policy.tracking_allowance_m) return false;
   const double dt=now_s-planner_last_update_s_;
   const auto seam=path.sample_at(std::min(path.duration_s(),planner_elapsed_s_+dt));
   if(!seam) return false;
   const auto& next_position=seam->translation.position;
   if(std::hypot(next_position[0]-telemetry.x,next_position[1]-telemetry.y,
-      next_position[2]-telemetry.z)>.375*config_.planner_policy.tracking_allowance_m)
+      next_position[2]-telemetry.z)>config_.planner_policy.tracking_full_speed_fraction*
+      config_.planner_policy.tracking_allowance_m)
     return false;
   GateWorldCenter center{};
   if(!guidance_world_center(telemetry,center)) return false;
@@ -1738,7 +1743,7 @@ bool MissionController::try_planner_handoff(double now_s,const Telemetry& teleme
   if(reference.direction[0]*std::cos(yaw)+reference.direction[1]*std::sin(yaw)<std::cos(.35))
     return false;
   for(std::size_t i=0;i<3;++i)
-    reference.terminal[i]=reference.center[i]+config_.gate_cross_clearance_m*reference.direction[i];
+    reference.terminal[i]=reference.center[i]+config_.planner_policy.post_distance_m*reference.direction[i];
   auto result=build_planner_crossing(*planner_observation_,seam->translation,yaw,
     static_cast<std::uint32_t>(completed_gate_count_),now_s,config_.planner_policy,&reference,true);
   if(!result.witness) {planner_status_="handoff_waiting:"+result.reason;return false;}
@@ -1783,6 +1788,9 @@ bool MissionController::begin_planner_crossing(double now_s,const Telemetry & te
   reference.center={active_gate_center_.x_m,active_gate_center_.y_m,active_gate_center_z_};
   reference.direction={active_gate_direction_x_,active_gate_direction_y_,active_gate_direction_z_};
   reference.terminal={gate_cross_target_x_,gate_cross_target_y_,gate_cross_target_z_};
+  if(config_.planner_continuous_handoff)
+    for(std::size_t i=0;i<3;++i)
+      reference.terminal[i]=reference.center[i]+config_.planner_policy.post_distance_m*reference.direction[i];
   auto result=build_planner_crossing(o,start,active_gate_heading_,
     static_cast<std::uint32_t>(completed_gate_count_),now_s,config_.planner_policy,&reference);
   planner_status_=result.reason;
@@ -1796,6 +1804,11 @@ bool MissionController::begin_planner_crossing(double now_s,const Telemetry & te
   }
   const auto end=result.witness->trajectory().realized_terminal_knot().translation.position;
   gate_cross_target_x_=end[0];gate_cross_target_y_=end[1];gate_cross_target_z_=end[2];
+  if(config_.planner_continuous_handoff) {
+    gate_cross_distance_m_=0.;
+    for(std::size_t i=0;i<3;++i)
+      gate_cross_distance_m_+=(end[i]-start.position[i])*reference.direction[i];
+  }
   planner_witness_=std::move(result.witness);
   planner_elapsed_s_=0.; planner_last_update_s_=now_s;planner_speed_scale_=1.;
   planner_status_=(config_.planner_policy.allow_controller_aligned_trial ?
