@@ -31,6 +31,7 @@
 
 #include "racing_px4_control/mission_controller.hpp"
 #include "racing_px4_control/planner_frame_adapter.hpp"
+#include "racing_px4_control/source_frame_queue.hpp"
 
 namespace racing_px4_control
 {
@@ -335,6 +336,7 @@ public:
           reset_counters_, telemetry_.armed && !telemetry_.landed);
         last_position_rx_ = now();
         position_received_ = true;
+        drain_forward_gate_frames();
       });
     vehicle_status_sub_ = create_subscription<px4_msgs::msg::VehicleStatus>(
       vehicle_status_topic, input_qos,
@@ -555,6 +557,8 @@ public:
     }
 
     if(config.planner_remembered_handoff) {
+      forward_frame_queue_pub_=create_publisher<std_msgs::msg::UInt32MultiArray>(
+        "~/forward_frame_queue",rclcpp::QoS(1).reliable().transient_local());
       forward_gates_sub_=create_subscription<racing_interfaces::msg::GateDetectionArray>(
         "/perception/gates/detections",rclcpp::QoS(1).best_effort(),
         [this,planner_camera_offset](racing_interfaces::msg::GateDetectionArray::ConstSharedPtr m) {
@@ -564,24 +568,8 @@ public:
             (m->status_flags&m->STATUS_FLAG_INSUFFICIENT_DEPTH) || m->header.stamp.nanosec>=1000000000U)
             return;
           const double source=static_cast<double>(m->header.stamp.sec)+1e-9*m->header.stamp.nanosec+planner_camera_offset;
-          const auto frame=planner_frame_->optical_at(source);if(!frame)return;
-          std::vector<PreviewDetection> batch;
-          for(const auto& raw:m->detections) {
-            const auto& q=raw.pose.orientation;const auto& point=raw.pose.position;
-            Eigen::Quaterniond rotation(q.w,q.x,q.y,q.z);
-            if(!rotation.coeffs().allFinite() || std::abs(rotation.norm()-1.)>1e-5) {
-              mission_->invalidate_next_gate_hint(received);return;
-            }
-            const auto center=frame->point({point.x,point.y,point.z});
-            const Eigen::Vector3d normal=frame->rotation*(rotation.normalized()*Eigen::Vector3d::UnitZ());
-            PreviewDetection d;d.shape=raw.shape;d.quality=raw.geometry_confidence;d.partial=raw.is_partial;
-            d.gate.complete_frame=!raw.is_partial;d.gate.source_time_s=source;
-            d.gate.target={center.x(),center.y(),center.z()};d.gate.normal={normal.x(),normal.y(),normal.z()};
-            batch.push_back(std::move(d));
-          }
-          auto view=telemetry_;view.position_age_s=position_received_ ?
-            (now()-last_position_rx_).seconds() : std::numeric_limits<double>::infinity();
-          mission_->observe_forward_gates(source,received,batch,view);
+          forward_frames_.push(source,received,mission_->target_epoch(),planner_frame_->generation(),m);
+          drain_forward_gate_frames();
         });
     }
 
@@ -638,6 +626,15 @@ private:
 
   void timer_callback()
   {
+    drain_forward_gate_frames();
+    if(forward_frame_queue_pub_) {
+      const auto& c=forward_frames_.counters();std_msgs::msg::UInt32MultiArray status;
+      status.layout.dim.resize(1);
+      status.layout.dim[0].label="pending,accepted,delivered,expired,invalidated,rejected,deferred,recovered";
+      status.layout.dim[0].size=8;status.layout.dim[0].stride=8;
+      status.data={static_cast<std::uint32_t>(forward_frames_.pending()),c.accepted,c.delivered,
+        c.expired,c.invalidated,c.rejected,c.deferred,c.recovered};forward_frame_queue_pub_->publish(status);
+    }
     if (auto_start_ && !auto_start_attempted_) {
       auto_start_attempted_ = true;
       if (!mission_->start(seconds_now())) {
@@ -928,6 +925,34 @@ private:
   rclcpp::Publisher<std_msgs::msg::Float64MultiArray>::SharedPtr next_gate_hint_pub_;
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr planner_status_pub_;
   std::string last_planner_status_;
+  void drain_forward_gate_frames() {
+    if(!planner_frame_ || !mission_) return;
+    const double processed=seconds_now();
+    auto ready=forward_frames_.take_ready(processed,mission_->target_epoch(),planner_frame_->generation(),
+      [this](double source){return planner_frame_->optical_at(source).has_value();});
+    for(const auto& queued:ready) {
+      const auto frame=planner_frame_->optical_at(queued.source);if(!frame)continue;
+      std::vector<PreviewDetection> batch;
+      bool valid=true;
+      for(const auto& raw:queued.payload->detections) {
+        const auto& q=raw.pose.orientation;const auto& point=raw.pose.position;
+        Eigen::Quaterniond rotation(q.w,q.x,q.y,q.z);
+        if(!rotation.coeffs().allFinite() || std::abs(rotation.norm()-1.)>1e-5) {valid=false;break;}
+        const auto center=frame->point({point.x,point.y,point.z});
+        const Eigen::Vector3d normal=frame->rotation*(rotation.normalized()*Eigen::Vector3d::UnitZ());
+        PreviewDetection d;d.shape=raw.shape;d.quality=raw.geometry_confidence;d.partial=raw.is_partial;
+        d.gate.complete_frame=!raw.is_partial;d.gate.source_time_s=queued.source;
+        d.gate.target={center.x(),center.y(),center.z()};d.gate.normal={normal.x(),normal.y(),normal.z()};
+        batch.push_back(std::move(d));
+      }
+      if(!valid) {mission_->invalidate_next_gate_hint(processed);continue;}
+      auto view=telemetry_;view.position_age_s=position_received_ ?
+        (now()-last_position_rx_).seconds() : std::numeric_limits<double>::infinity();
+      mission_->observe_forward_gates(queued.source,processed,batch,view);
+    }
+  }
+  SourceFrameQueue<racing_interfaces::msg::GateDetectionArray::ConstSharedPtr> forward_frames_;
+  rclcpp::Publisher<std_msgs::msg::UInt32MultiArray>::SharedPtr forward_frame_queue_pub_;
   std::unique_ptr<PlannerFrameAdapter> planner_frame_;
   rclcpp::Subscription<racing_interfaces::msg::GateDetectionArray>::SharedPtr forward_gates_sub_;
   std::future<std::pair<std::uint64_t,StoppingTailPreview>> remembered_job_;

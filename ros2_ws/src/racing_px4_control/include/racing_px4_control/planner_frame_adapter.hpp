@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <deque>
+#include <cstdint>
 #include <optional>
 
 namespace racing_px4_control {
@@ -21,7 +22,8 @@ public:
   };
   PlannerFrameAdapter(Eigen::Vector3d camera_translation, Eigen::Quaterniond camera_rotation)
     : camera_translation_(std::move(camera_translation)),camera_rotation_(std::move(camera_rotation)) {}
-  void clear() { vio_.clear();local_.clear(); }
+  void clear() { vio_.clear();local_.clear();++generation_; }
+  std::uint64_t generation() const { return generation_; }
   void add_vio(Pose p) {
     if (!std::isfinite(p.t) || !p.p.allFinite() || !p.q.coeffs().allFinite() ||
         std::abs(p.q.norm()-1.)>1e-5) { clear(); return; }
@@ -82,5 +84,6 @@ private:
   Eigen::Quaterniond camera_rotation_;
   std::deque<Pose> vio_;
   std::deque<LocalPose> local_;
+  std::uint64_t generation_{};
 };
 }

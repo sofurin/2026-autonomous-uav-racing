@@ -45,6 +45,8 @@ ament_export_dependencies(geometry_msgs px4_msgs racing_planning rclcpp std_msgs
 
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
+  ament_add_gtest(test_source_frame_queue test/test_source_frame_queue.cpp)
+  target_link_libraries(test_source_frame_queue mission_controller)
   ament_add_gtest(test_mission_controller test/test_mission_controller.cpp)
   target_link_libraries(test_mission_controller mission_controller)
   ament_add_gtest(test_six_gate_mission test/test_six_gate_mission.cpp)

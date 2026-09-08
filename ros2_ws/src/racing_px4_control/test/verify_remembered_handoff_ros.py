@@ -3,7 +3,7 @@ import os, time, json, signal, subprocess, math
 from pathlib import Path
 import rclpy
 from rclpy.qos import QoSProfile, ReliabilityPolicy, DurabilityPolicy
-from std_msgs.msg import Bool, String, Float64, UInt32
+from std_msgs.msg import Bool, String, Float64, UInt32, UInt32MultiArray
 from geometry_msgs.msg import Vector3Stamped
 from nav_msgs.msg import Odometry
 from px4_msgs.msg import (VehicleLocalPosition, VehicleStatus, EstimatorStatusFlags,
@@ -42,6 +42,8 @@ def send(cls,topic,msg,qos=q):publisher(cls,topic,qos).publish(msg)
 state='';status='';epoch=0;position=[0.,0.,0.];velocity=[0.,0.,0.];armed=False;offboard=False
 history=[];events=[];setpoints=[];commands=[];drop=False;adopted=False
 brief_view=os.environ.get('RACING_HANDOFF_BRIEF_VIEW')=='1'
+delayed_pose=os.environ.get('RACING_HANDOFF_DELAYED_POSE')=='1'
+queue_status=[]
 brief_anchor=None;brief_sources=[]
 def on_state(m):
     global state
@@ -64,6 +66,8 @@ def on_setpoint(m):
 node.create_subscription(String,'/offboard_mission/state',on_state,latched)
 node.create_subscription(String,'/offboard_mission/planner_status',on_status,latched)
 node.create_subscription(UInt32,'/offboard_mission/target_epoch',on_epoch,latched)
+node.create_subscription(UInt32MultiArray,'/offboard_mission/forward_frame_queue',
+    lambda m:queue_status.append(list(m.data)),latched)
 node.create_subscription(TrajectorySetpoint,'/remembered_test/trajectory_setpoint',on_setpoint,10)
 node.create_subscription(VehicleCommand,'/remembered_test/vehicle_command',lambda m:commands.append(int(m.command)),10)
 def stamp(t):
@@ -77,8 +81,9 @@ try:
         now=time.time();history.append((now,position[:]))
         if state=='wait_for_arm':armed=True
         if state=='wait_for_offboard':offboard=True
-        local=VehicleLocalPosition(timestamp=int(now*1e6),timestamp_sample=int(now*1e6),
-            x=float(position[0]),y=float(position[1]),z=float(position[2]),
+        local_t,local_p=history[-2] if delayed_pose and len(history)>1 else history[-1]
+        local=VehicleLocalPosition(timestamp=int(now*1e6),timestamp_sample=int(local_t*1e6),
+            x=float(local_p[0]),y=float(local_p[1]),z=float(local_p[2]),
             vx=float(velocity[0]),vy=float(velocity[1]),vz=float(velocity[2]),heading=0.,
             xy_valid=True,z_valid=True,v_xy_valid=True,v_z_valid=True,heading_good_for_control=True)
         send(VehicleLocalPosition,'/fmu/out/vehicle_local_position_v1',local)
@@ -115,6 +120,14 @@ try:
                 emit=(not drop and brief_anchor is not None and len(brief_sources)<4 and
                       t-brief_anchor>=[0.,.10,.167,.20][len(brief_sources)])
             if emit:
+                if delayed_pose and len(history)>1:
+                    # Image source is newer than the latest published local
+                    # sample, but not in the future. The upper pose arrives
+                    # next iteration. Interpolate its actual source position.
+                    t=now-.003
+                    ta,pa=history[-2];tb,pb=history[-1]
+                    u=(t-ta)/(tb-ta)
+                    p=[a+u*(b-a) for a,b in zip(pa,pb)]
                 batch=GateDetectionArray();batch.header.stamp=stamp(t);batch.header.frame_id='camera_depth_optical_frame'
                 batch.source_frame_index=index;batch.source_image_width=640;batch.source_image_height=480
                 batch.is_full_frame=True;batch.evaluated_shape_mask=1;batch.valid_depth_fraction=1.
@@ -146,6 +159,7 @@ try:
     result=dict(adopted=adopted,completed_gates=epoch,state=state,planner_status=status,
                 handoff_metrics=handoff_metrics,
                 brief_view_sources=brief_sources,
+                source_frame_queue=queue_status[-1] if queue_status else [],
                 automatic_arm_command_seen=400 in commands,events=events,setpoint_count=len(setpoints))
     (root/'ros_validation.json').write_text(json.dumps(result,indent=2))
     (root/'ros_setpoints.json').write_text(json.dumps(setpoints))
@@ -154,6 +168,8 @@ try:
     if brief_view:
         assert len(brief_sources)==4 and .2<=brief_sources[-1]-brief_sources[0]<.3, brief_sources
     assert 400 not in commands
+    if delayed_pose:
+        assert queue_status and queue_status[-1][7]>=4, queue_status[-1:]
 finally:
     (root/"ros_events_last.json").write_text(json.dumps(events,indent=2))
     node.destroy_node();rclpy.shutdown()
