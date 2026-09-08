@@ -212,6 +212,57 @@ PlannerCrossingResult build_planner_crossing(
     last_status=static_cast<int>(checked.status);
     return std::move(checked.witness);
   };
+  const double gate_fraction=durations[0]/(durations[0]+durations[1]);
+  const auto recover_flow=[&](double maximum_duration) ->
+    std::optional<racing_planning::GlobalSplineContinuousWitness> {
+    if(!continuation) return std::nullopt;
+    const V direction=vec(reference->direction),center=vec(reference->center);
+    const double initial_forward=vec(start.velocity).dot(direction);
+    if(initial_forward<=.10 || vec(start.acceleration).dot(direction)>=-.10)
+      return std::nullopt;
+    const double floor=std::min(.20,.80*initial_forward);
+    const double recovery_time=vec(start.acceleration).norm()/3.;
+    // Bounded search with the same PVA, tube and continuous dynamics checks.
+    // Also useful when the two-piece family has no valid candidate: failure
+    // of one timing family does not prove that this corridor is infeasible.
+    const V transverse_velocity=vec(start.velocity)-initial_forward*direction;
+    for(int family=0;family<2;++family) {
+      if(family==1 && transverse_velocity.norm()<.10) continue;
+      const std::array<double,5> stretches=family==0 ?
+        std::array<double,5>{1.85,1.90,1.95,2.0,2.05} :
+        std::array<double,5>{1.65,1.75,1.85,1.95,2.05};
+      for(double stretch:stretches) {
+        const double total=(entry+exit)*stretch;
+        if(total>maximum_duration) continue;
+        for(double factor:{2.5,2.0,1.5}) {
+          // The second family gives lateral/height motion time to settle
+          // before the gate. Its knot proposes partial transverse braking;
+          // it never changes the actual initial velocity or acceleration.
+          const double recovery=family==0 ?
+            std::clamp(recovery_time*factor,.15,.60) :
+            std::clamp(transverse_velocity.norm()/limits.maximum_translational_acceleration_m_s2*factor,.30,1.);
+          if(total-recovery<1.) continue;
+          const V movement=recovery*vec(start.velocity)+.25*recovery*recovery*vec(start.acceleration);
+          const V transverse=movement-movement.dot(direction)*direction;
+          const V point=head+movement-(family==1 ? .25 : 0.)*transverse;
+          if((target-point).dot(direction)<.25 || (point-head).dot(direction)<=0.) continue;
+          request.interior_positions_m={array(point),o.target};
+          request.interior_yaw_states={request.start.yaw,request.start.yaw};
+          const std::array<double,5> offsets=family==0 ?
+            std::array<double,5>{0.,.01,.02,.03,.04} :
+            std::array<double,5>{-.12,-.08,-.04,0.,.04};
+          for(double offset:offsets) {
+            const double fraction=std::clamp(gate_fraction+offset,.20,.80);
+            durations={recovery,(total-recovery)*fraction,(total-recovery)*(1.-fraction)};
+            auto flowing=candidate_at(1.);
+            if(flowing && keeps_forward_speed(flowing->trajectory(),center,direction,floor))
+              return flowing;
+          }
+        }
+      }
+    }
+    return std::nullopt;
+  };
   double previous_scale=0.;
   for (double scale=1.;scale<=5.;scale*=1.2) {
     auto best=candidate_at(scale);
@@ -227,49 +278,19 @@ PlannerCrossingResult build_planner_crossing(
       }
       if(continuation) {
         const V direction=vec(reference->direction),center=vec(reference->center);
-        const double initial_forward=vec(start.velocity).dot(direction);
-        const double floor=std::min(.20,.80*initial_forward);
-        if(initial_forward>.10 && vec(start.acceleration).dot(direction)<-.10 &&
-            !keeps_forward_speed(best->trajectory(),center,direction,floor)) {
-          // A stop-to-stop timing law can preserve a braking acceleration for
-          // seconds after a PVA-continuous handoff. Add an early recovery knot
-          // without dropping the actual initial acceleration. Its position is
-          // a candidate only; the same full corridor/dynamics witness is required.
-          const double distance_time=entry+exit;
-          const double gate_fraction=durations[0]/(durations[0]+durations[1]);
-          const double recovery_time=vec(start.acceleration).norm()/3.;
-          const double stopping_duration=best->trajectory().duration_s();
-          // At most 75 extra candidates, only for an existing braking valley.
-          // Fine enough to retain nearby speed/height cases whose valid timing
-          // bracket falls between coarse 10% duration increments.
-          for(double stretch:{1.85,1.90,1.95,2.0,2.05}) {
-            const double total=distance_time*stretch;
-            if(total>stopping_duration) continue;
-            for(double recovery_factor:{2.5,2.0,1.5}) {
-              const double recovery=std::clamp(recovery_time*recovery_factor,.15,.60);
-              if(total-recovery<1.) continue;
-              const V point=head+recovery*vec(start.velocity)+
-                .25*recovery*recovery*vec(start.acceleration);
-              if((target-point).dot(direction)<.25 || (point-head).dot(direction)<=0.) continue;
-              request.interior_positions_m={array(point),o.target};
-              request.interior_yaw_states={request.start.yaw,request.start.yaw};
-              for(double offset:{0.,.01,.02,.03,.04}) {
-                const double fraction=std::clamp(gate_fraction+offset,.20,.80);
-                durations={recovery,(total-recovery)*fraction,(total-recovery)*(1.-fraction)};
-                auto flowing=candidate_at(1.);
-                if(flowing && keeps_forward_speed(flowing->trajectory(),center,direction,floor))
-                  return {std::move(flowing),"controller_aligned_trial_flowing_continuation"};
-              }
-            }
-          }
-          // Lack of a better candidate does not revoke the existing certified
-          // stopping path. It is still a valid, possibly slow, continuation.
+        const double floor=std::min(.20,.80*vec(start.velocity).dot(direction));
+        if(!keeps_forward_speed(best->trajectory(),center,direction,floor)) {
+          auto flowing=recover_flow(best->trajectory().duration_s());
+          if(flowing) return {std::move(flowing),"controller_aligned_trial_flowing_continuation"};
         }
       }
       return {std::move(best),trial ? "controller_aligned_trial_ready" : "ready"};
     }
     previous_scale=scale;
   }
-  return {std::nullopt,"continuous_limits_not_proven:"+std::to_string(last_status)};
+  const int original_status=last_status;
+  auto flowing=recover_flow(p.maximum_duration_s);
+  if(flowing) return {std::move(flowing),"controller_aligned_trial_flowing_continuation"};
+  return {std::nullopt,"continuous_limits_not_proven:"+std::to_string(original_status)};
 }
 }

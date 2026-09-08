@@ -248,6 +248,52 @@ TEST(RecordedPlannerCrossing, BrakingHandoffKeepsForwardProgressUntilNextGate) {
   EXPECT_LE(below_floor_s, .01);
 }
 
+TEST(RecordedPlannerCrossing, CandidateApproachCanHandOffWhileChangingHeight) {
+  // Published PVA from the isolated candidate/reacquisition scenario, at its
+  // first rejected handoff. This is synthetic ROS evidence, not a flight state.
+  auto fixture=recorded_braking_fixture();
+  fixture.observation.epoch=1;
+  fixture.observation.target={3.,.2,-1.5};
+  fixture.observation.normal={-1.,0.,0.};
+  fixture.reference={{3.,.2,-1.5},{1.,0.,0.},{3.8,.2,-1.5}};
+  fixture.start.position={1.906753659,.085733853,-1.214335918};
+  fixture.start.velocity={.351443022,.152814984,-.382033229};
+  fixture.start.acceleration={-.298460215,.038726039,-.096827388};
+  const auto base=fixture;
+  for(int variation=0;variation<7;++variation) {
+    SCOPED_TRACE(variation);
+    fixture=base;
+    if(variation==1 || variation==2)
+      for(auto& x:fixture.start.velocity) x*=variation==1 ? .95 : 1.05;
+    if(variation==3 || variation==4) {
+      const double dz=variation==3 ? -.02 : .02;
+      fixture.observation.target[2]+=dz;
+      fixture.reference.center[2]+=dz;fixture.reference.terminal[2]+=dz;
+    }
+    double yaw=0.;
+    if(variation>=5) {
+      yaw=variation==5 ? .7 : -2.1;
+      const Eigen::Matrix3d rotation=Eigen::AngleAxisd(yaw,RecordedVector::UnitZ()).toRotationMatrix();
+      const RecordedVector offset(2.3,-1.7,.4);
+      auto position=[&](auto value) { return recorded_array(rotation*RecordedVector(value.data())+offset); };
+      auto vector=[&](auto value) { return recorded_array(rotation*RecordedVector(value.data())); };
+      fixture.start.position=position(base.start.position);
+      fixture.start.velocity=vector(base.start.velocity);fixture.start.acceleration=vector(base.start.acceleration);
+      fixture.observation.target=position(base.observation.target);fixture.observation.normal=vector(base.observation.normal);
+      fixture.reference.center=position(base.reference.center);fixture.reference.terminal=position(base.reference.terminal);
+      fixture.reference.direction=vector(base.reference.direction);
+    }
+    const auto result=build_planner_crossing(fixture.observation,fixture.start,yaw,
+      1,10.05,fixture.policy,&fixture.reference,true);
+    ASSERT_TRUE(result.witness)<<result.reason;
+    check_recorded_witness(fixture,*result.witness);
+    const double minimum=recorded_minimum_forward(fixture,result.witness->trajectory());
+    std::cout<<"candidate_handoff variation="<<variation<<" duration="
+      <<result.witness->trajectory().duration_s()<<" min_forward="<<minimum<<std::endl;
+    EXPECT_GE(minimum,.20);
+  }
+}
+
 
 TEST(RecordedPlannerCrossing, BrakingRecoveryAcceptsTranslatedAndYawRotatedFrames) {
   using V=RecordedVector;
@@ -277,6 +323,22 @@ TEST(RecordedPlannerCrossing, BrakingRecoveryAcceptsTranslatedAndYawRotatedFrame
   }
 }
 
+TEST(RecordedPlannerCrossing, RecoveryCannotAdmitAnUnstoppableTransverseStateInNarrowTube) {
+  auto fixture=recorded_braking_fixture();
+  fixture.observation.epoch=1;fixture.observation.target={3.,.2,-1.5};
+  fixture.observation.normal={-1.,0.,0.};
+  fixture.reference={{3.,.2,-1.5},{1.,0.,0.},{3.8,.2,-1.5}};
+  fixture.start.position={1.9,.2,-1.5};
+  fixture.start.velocity={.35,0.,-.60};fixture.start.acceleration={-.30,0.,0.};
+  // Speed and acceleration initially fit the dynamic limits, but arresting
+  // .60 m/s transverse motion under 1 m/s^2 needs at least .18 m, outside the
+  // original +/- .04 m tube. Neither recovery family may bypass that tube.
+  const auto result=build_planner_crossing(fixture.observation,fixture.start,0.,
+    1,10.05,fixture.policy,&fixture.reference,true);
+  EXPECT_FALSE(result.witness);
+  EXPECT_EQ(result.reason,"continuous_limits_not_proven:8");
+}
+
 TEST(RecordedPlannerCrossing, NearbyBrakingStatesRetainCertifiedFlowOrStoppingFallback) {
   const auto base=recorded_braking_fixture();
   // One physical quantity changes per case: speed +/-10%, acceleration +/-10%,
@@ -294,20 +356,15 @@ TEST(RecordedPlannerCrossing, NearbyBrakingStatesRetainCertifiedFlowOrStoppingFa
     }
     const auto result=build_planner_crossing(fixture.observation,fixture.start,fixture.yaw,
       2,10.05,fixture.policy,&fixture.reference,true);
-    if(variation==5) {
-      // Baseline 5f76fc1 also rejects this +5 cm height case: its original
-      // controller tube cannot certify the candidate. Recovery is not allowed
-      // to turn an unproved crossing into an admitted trajectory.
-      EXPECT_FALSE(result.witness);
-      EXPECT_EQ(result.reason,"continuous_limits_not_proven:8");
-      continue;
-    }
+    // The +5 cm case used to reject because only the two-piece family was
+    // tried without a pre-existing witness. A different fully certified path
+    // may now succeed; independently check the original tube below.
     ASSERT_TRUE(result.witness)<<result.reason;
     check_recorded_witness(fixture,*result.witness);
     const double minimum=recorded_minimum_forward(fixture,result.witness->trajectory());
     std::cout<<"braking_variation="<<variation<<" reason="<<result.reason
       <<" duration="<<result.witness->trajectory().duration_s()<<" min_forward="<<minimum<<std::endl;
-    if(variation>=1 && variation<=4)
+    if(variation>=1)
       EXPECT_EQ(result.reason,"controller_aligned_trial_flowing_continuation");
     else
       EXPECT_EQ(result.reason,"controller_aligned_trial_ready");
