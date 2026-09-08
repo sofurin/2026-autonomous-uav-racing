@@ -81,6 +81,18 @@ TEST(PlannerCrossing, ControllerTrialRequiresExplicitModeAndReference) {
   o=gate();o.normal={0.,1.,0.};
   EXPECT_FALSE(build_planner_crossing(o,start(),0.,0,10.05,p,&approved).witness);
 }
+TEST(PlannerCrossing, RefinesTheFirstFeasibleDurationWithoutRelaxingLimits) {
+  auto p=policy();p.allow_controller_aligned_trial=true;
+  p.maximum_speed_m_s=1.;p.maximum_acceleration_m_s2=1.5;
+  auto o=gate();o.target[0]=1.35;
+  ControllerCrossingEnvelope reference{{1.35,0.,-1.},{1.,0.,0.},{1.85,0.,-1.}};
+  auto result=build_planner_crossing(o,start(),0.,0,10.05,p,&reference);
+  ASSERT_TRUE(result.witness) << result.reason;
+  // The old 20% duration ladder returns 3.83616 s for this fixture.
+  EXPECT_LT(result.witness->trajectory().duration_s(),3.7);
+  EXPECT_LE(result.witness->bounds().maximum_returned_velocity_field_norm_m_s,1.);
+  EXPECT_LE(result.witness->bounds().maximum_returned_acceleration_field_norm_m_s2,1.);
+}
 TEST(PlannerFrameAdapter, ConvertsArbitraryWorldYawAndOriginThroughSourceCamera) {
   const Eigen::Vector3d offset(.06,.03,-.007),world(3.,-2.,1.);
   const Eigen::Quaterniond mount(Eigen::AngleAxisd(1.1,Eigen::Vector3d::UnitY()));

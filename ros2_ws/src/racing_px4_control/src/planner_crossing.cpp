@@ -135,19 +135,20 @@ PlannerCrossingResult build_planner_crossing(
   limits.maximum_yaw_rate_consistency_error_rad_s=1e-7;
   limits.maximum_yaw_acceleration_consistency_error_rad_s2=1e-7;
   int last_status=-1;
-  for (double scale=1.;scale<=5.;scale*=1.2) {
+  const auto candidate_at=[&](double scale) ->
+    std::optional<racing_planning::GlobalSplineContinuousWitness> {
     request.piece_durations_s=durations;
     double duration=0.;for(auto& d:request.piece_durations_s) { d*=scale;duration+=d; }
-    if (duration>p.maximum_duration_s) break;
+    if (duration>p.maximum_duration_s) return std::nullopt;
     auto built=racing_planning::build_uncertified_global_spline_minimum_jerk_candidate(request);
-    if (!built.candidate) continue;
+    if (!built.candidate) return std::nullopt;
     auto refined=trial ? refine_planner_spline(built.candidate->trajectory()) :
       std::optional<racing_planning::GlobalQuinticBsplineTrajectory>(built.candidate->trajectory());
-    if(!refined) continue;
+    if(!refined) return std::nullopt;
     const auto& trajectory=*refined;
     const auto actual_start=trajectory.realized_start_knot();
     const auto actual_end=trajectory.realized_terminal_knot();
-    if (!matches(actual_start,request.start) || !matches(actual_end,request.terminal)) continue;
+    if (!matches(actual_start,request.start) || !matches(actual_end,request.terminal)) return std::nullopt;
     auto proof_corridor=corridor;
     if (trial) {
       // The existing certifier uses axis boxes; those boxes overestimate an
@@ -160,7 +161,7 @@ PlannerCrossingResult build_planner_crossing(
         for(const auto& plane:corridor)
           if (vec(plane.normal).dot(v)>plane.maximum_projection_m-1e-6) inside=false;
       }
-      if(!inside) { last_status=8;continue; }
+      if(!inside) { last_status=8;return std::nullopt; }
       proof_corridor.clear();
       for(int i=0;i<3;++i) {
         V axis=V::Unit(i);
@@ -171,7 +172,24 @@ PlannerCrossingResult build_planner_crossing(
     auto checked=racing_planning::check_global_spline_continuous_witness(
       trajectory,actual_start,actual_end,{proof_corridor},limits);
     last_status=static_cast<int>(checked.status);
-    if (checked.witness) return {std::move(checked.witness),trial ? "controller_aligned_trial_ready" : "ready"};
+    return std::move(checked.witness);
+  };
+  double previous_scale=0.;
+  for (double scale=1.;scale<=5.;scale*=1.2) {
+    auto best=candidate_at(scale);
+    if (best) {
+      // Refine only the bracket we actually checked. Every accepted shorter
+      // candidate must pass the same geometry, PVA and continuous limits.
+      // Nonzero initial derivatives mean this is not a global time optimum.
+      double low=previous_scale,high=scale;
+      if(low>0.) for(int i=0;i<8;++i) {
+        const double middle=.5*(low+high);
+        auto shorter=candidate_at(middle);
+        if(shorter) {high=middle;best=std::move(shorter);} else low=middle;
+      }
+      return {std::move(best),trial ? "controller_aligned_trial_ready" : "ready"};
+    }
+    previous_scale=scale;
   }
   return {std::nullopt,"continuous_limits_not_proven:"+std::to_string(last_status)};
 }
