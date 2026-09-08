@@ -10,4 +10,8 @@ struct TwoGatePreview {
 TwoGatePreview build_two_gate_preview(const std::array<PlannerObservation,2>& gates,
   const racing_planning::TrajectoryState& start,double yaw,double now_s,
   const PlannerCrossingPolicy& policy);
+// Same diagnostic route-envelope model for a moving start and one future gate.
+PlannerCrossingResult build_forward_gate_preview(const PlannerObservation& gate,
+  const racing_planning::TrajectoryState& start,double yaw,double now_s,
+  const PlannerCrossingPolicy& policy);
 }

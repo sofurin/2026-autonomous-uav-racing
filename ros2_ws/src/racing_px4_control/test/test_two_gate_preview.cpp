@@ -3,6 +3,7 @@
 #include <cmath>
 #include <limits>
 #include <fstream>
+#include "racing_px4_control/stopping_tail_preview.hpp"
 using namespace racing_px4_control;
 namespace {
 std::array<PlannerObservation,2> gates() {
@@ -129,4 +130,86 @@ TEST(ForwardGatePreviewTracker, RecordedFramesConfirmOnlyAfterFirstGatePlaneAndB
     }
   }
   EXPECT_TRUE(confirmed);
+}
+
+TEST(StoppingTailPreview, PreservesActivePrefixAndMatchesMovingSeamToHigherGate) {
+  auto g=gates();auto p=limits();
+  racing_planning::TrajectoryState start;start.position={0.,0.,-1.1};
+  ControllerCrossingEnvelope ref;ref.center=g[0].target;ref.direction={1.,0.,0.};
+  ref.terminal={2.15,0.,-1.1};
+  auto active=build_planner_crossing(g[0],start,0.,0,10.05,p,&ref);ASSERT_TRUE(active.witness);
+  const auto& path=active.witness->trajectory();double seam=0.;
+  while(seam<path.duration_s() && path.sample_at(seam)->translation.position[0]<1.62)seam+=.01;
+  const auto before=path.sample_at(seam);ASSERT_TRUE(before);
+  auto tail=prepare_stopping_tail_preview(*active.witness,g[0],g[1],seam-.4,.4,10.05,p);
+  ASSERT_TRUE(tail.witness)<<tail.reason;
+  auto after=tail.witness->trajectory().sample_at(0.);ASSERT_TRUE(after);
+  for(int i=0;i<3;++i) {
+    EXPECT_NEAR(after->translation.position[i],before->translation.position[i],1e-7);
+    EXPECT_NEAR(after->translation.velocity[i],before->translation.velocity[i],1e-7);
+    EXPECT_NEAR(after->translation.acceleration[i],before->translation.acceleration[i],1e-7);
+  }
+  EXPECT_GT(std::hypot(after->translation.velocity[0],after->translation.velocity[1],after->translation.velocity[2]),.3);
+  EXPECT_FALSE(tail.observation_fresh_at_seam);
+  EXPECT_NEAR(tail.observation_age_at_seam_s,.45,1e-7);
+  EXPECT_EQ(path.sample_at(seam)->translation.position,before->translation.position);
+}
+
+TEST(StoppingTailPreview, RejectsUnclearedStoppedStaleWrongEpochAndInvalidLead) {
+  auto g=gates();auto p=limits();
+  racing_planning::TrajectoryState start;start.position={0.,0.,-1.1};
+  ControllerCrossingEnvelope ref;ref.center=g[0].target;ref.direction={1.,0.,0.};ref.terminal={2.15,0.,-1.1};
+  auto active=build_planner_crossing(g[0],start,0.,0,10.05,p,&ref);ASSERT_TRUE(active.witness);
+  const auto& path=active.witness->trajectory();double seam=0.;
+  while(seam<path.duration_s() && path.sample_at(seam)->translation.position[0]<1.62)seam+=.01;
+  for(int bad=0;bad<8;++bad) {
+    auto next=g[1];double elapsed=seam-.05,lead=.05;
+    if(bad==0)elapsed=0.;
+    if(bad==1)elapsed=path.duration_s()-.05;
+    if(bad==2)next.source_time_s=9.;
+    if(bad==3)next.epoch=0;
+    if(bad==4)lead=0.;
+    if(bad==5)lead=.7;
+    if(bad==6)elapsed=std::numeric_limits<double>::quiet_NaN();
+    if(bad==7)next.target[2]-=2.;
+    EXPECT_FALSE(prepare_stopping_tail_preview(*active.witness,g[0],next,elapsed,lead,10.05,p).witness)<<bad;
+  }
+  auto ready=prepare_stopping_tail_preview(*active.witness,g[0],g[1],seam-.05,.05,10.05,p);
+  ASSERT_TRUE(ready.witness)<<ready.reason;EXPECT_TRUE(ready.observation_fresh_at_seam);
+  for(const auto& point:ready.witness->trajectory().translation_control_points_m())EXPECT_GE(point[0],1.60-1e-9);
+}
+
+TEST(StoppingTailPreview, RecordedReferenceCanBePlannedEarlyButItsObservationExpiresBeforeSeam) {
+  std::ifstream in(RACING_PREVIEW_TEST_DATA);ASSERT_TRUE(in);
+  std::array<double,3> center,normal,start;double yaw,clear_time;
+  for(auto& x:center)in>>x;for(auto& x:normal)in>>x;in>>yaw;for(auto& x:start)in>>x;in>>clear_time;
+  ForwardGatePreviewTracker tracker;std::optional<PlannerObservation> next;
+  double source,now;std::size_t count;
+  while(in>>source>>now>>count) {
+    ASSERT_LE(count,32U);std::array<double,3> position;for(auto& x:position)in>>x;
+    std::vector<PreviewDetection> batch(count);
+    for(auto& d:batch) {in>>d.shape>>d.quality>>d.partial;
+      for(auto& x:d.gate.target)in>>x;for(auto& x:d.gate.normal)in>>x;d.gate.complete_frame=!d.partial;}
+    ASSERT_TRUE(in);tracker.observe(0,center,yaw,source,now,batch);
+    next=tracker.confirmed(now);if(next)break;
+  }
+  ASSERT_TRUE(next);
+  const std::string fixture=RACING_PREVIEW_TEST_DATA;
+  std::ifstream ref(fixture.substr(0,fixture.find_last_of('/'))+"/tail_1728_reference.txt");
+  double prepare_time,seam_time; racing_planning::TrajectoryState state;
+  ref>>prepare_time>>seam_time;
+  for(auto& x:state.position)ref>>x;for(auto& x:state.velocity)ref>>x;
+  for(auto& x:state.acceleration)ref>>x;ref>>yaw;ASSERT_TRUE(ref);
+  auto r=build_forward_gate_preview(*next,state,yaw,prepare_time,limits());ASSERT_TRUE(r.witness)<<r.reason;
+  const auto seam=r.witness->trajectory().sample_at(0.);ASSERT_TRUE(seam);
+  for(int i=0;i<3;++i) {
+    EXPECT_NEAR(seam->translation.position[i],state.position[i],1e-7);
+    EXPECT_NEAR(seam->translation.velocity[i],state.velocity[i],1e-7);
+    EXPECT_NEAR(seam->translation.acceleration[i],state.acceleration[i],1e-7);
+  }
+  EXPECT_LE(r.witness->bounds().maximum_returned_velocity_field_norm_m_s,.8);
+  EXPECT_LE(r.witness->bounds().maximum_returned_acceleration_field_norm_m_s2,1.);
+  EXPECT_LT(r.witness->trajectory().duration_s(),6.);
+  EXPECT_GT(seam_time-next->source_time_s,limits().maximum_age_s);
+  EXPECT_FALSE(build_forward_gate_preview(*next,state,yaw,seam_time,limits()).witness);
 }

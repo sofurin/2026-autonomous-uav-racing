@@ -12,7 +12,7 @@ find_package(rclcpp REQUIRED)
 find_package(std_msgs REQUIRED)
 find_package(std_srvs REQUIRED)
 
-add_library(mission_controller src/mission_controller.cpp src/planner_crossing.cpp src/two_gate_preview.cpp src/forward_gate_preview_tracker.cpp)
+add_library(mission_controller src/mission_controller.cpp src/planner_crossing.cpp src/two_gate_preview.cpp src/stopping_tail_preview.cpp src/forward_gate_preview_tracker.cpp)
 target_compile_features(mission_controller PUBLIC cxx_std_17)
 ament_target_dependencies(mission_controller racing_planning)
 target_link_libraries(mission_controller Eigen3::Eigen)

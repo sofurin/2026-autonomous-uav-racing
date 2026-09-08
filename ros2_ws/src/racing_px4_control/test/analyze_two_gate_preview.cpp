@@ -5,9 +5,10 @@
 #include <iostream>
 #include <cmath>
 #include <algorithm>
+#include <chrono>
 using namespace racing_px4_control;
 int main(int argc,char** argv) {
-  if(argc!=3) return 2;
+  if(argc!=3 && argc!=4) return 2;
   std::ifstream in(argv[1]);std::string prefix=argv[2];
   PlannerObservation first;first.epoch=0;first.track_id=1;first.complete_frame=true;
   racing_planning::TrajectoryState start;double yaw,clear_time;
@@ -98,5 +99,34 @@ int main(int argc,char** argv) {
       }
     }
   } else std::cout<<",\"sequential_failure\":\""<<a.reason<<" / "<<b.reason<<"\"";
+  if(argc==4) {
+    std::ifstream seam_file(argv[3]);double prepare_time,seam_time,seam_yaw;
+    racing_planning::TrajectoryState seam;
+    seam_file>>prepare_time>>seam_time;
+    for(auto& x:seam.position)seam_file>>x;
+    for(auto& x:seam.velocity)seam_file>>x;
+    for(auto& x:seam.acceleration)seam_file>>x;
+    seam_file>>seam_yaw;if(!seam_file)return 6;
+    const auto begin=std::chrono::steady_clock::now();
+    auto suffix=build_forward_gate_preview(*found,seam,seam_yaw,prepare_time,p);
+    const double compute_ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-begin).count();
+    const double age=seam_time-found->source_time_s;
+    std::cout<<",\"recorded_tail_ready\":"<<(suffix.witness?"true":"false")
+      <<",\"recorded_tail_reason\":\""<<suffix.reason<<"\""
+      <<",\"recorded_tail_compute_ms\":"<<compute_ms
+      <<",\"recorded_tail_lead_s\":"<<seam_time-prepare_time
+      <<",\"recorded_tail_observation_age_at_seam_s\":"<<age
+      <<",\"recorded_tail_observation_fresh_at_seam\":"<<(age>=0. && age<=p.maximum_age_s?"true":"false");
+    if(suffix.witness) {
+      const auto& path=suffix.witness->trajectory();
+      std::cout<<",\"recorded_tail_duration_s\":"<<path.duration_s();
+      std::ofstream out(prefix+"_recorded_tail.csv");out<<"t,x,y,z,speed\n";
+      for(double t=0.;t<=path.duration_s();t+=.02) {
+        const auto sample=path.sample_at(t);const auto& q=sample->translation.position;
+        const auto& v=sample->translation.velocity;
+        out<<t<<","<<q[0]<<","<<q[1]<<","<<q[2]<<","<<std::hypot(v[0],v[1],v[2])<<"\n";
+      }
+    }
+  }
   std::cout<<"}\n";
 }

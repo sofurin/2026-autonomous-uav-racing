@@ -10,8 +10,7 @@ namespace {
 using V=Eigen::Vector3d;
 V vec(const std::array<double,3>& a) {return V(a.data());}
 std::array<double,3> array(const V& a) {return {a.x(),a.y(),a.z()};}
-}
-TwoGatePreview build_two_gate_preview(const std::array<PlannerObservation,2>& g,
+TwoGatePreview build_preview_path(const std::vector<PlannerObservation>& g,
   const racing_planning::TrajectoryState& start,double yaw,double now,
   const PlannerCrossingPolicy& p)
 {
@@ -29,20 +28,29 @@ TwoGatePreview build_two_gate_preview(const std::array<PlannerObservation,2>& g,
       !std::isfinite(o.source_time_s) || now<o.source_time_s || now-o.source_time_s>p.maximum_age_s)
       return reject("invalid_or_stale_gate");
   }
-  if(g[0].epoch>=2 || g[1].epoch!=g[0].epoch+1 || g[0].track_id==g[1].track_id)
+  if(g[0].epoch>=2 || (g.size()==2 &&
+    (g[1].epoch!=g[0].epoch+1 || g[0].track_id==g[1].track_id)))
     return reject("gate_order_or_identity_invalid");
   const V forward(std::cos(yaw),std::sin(yaw),0.);
-  if((-vec(g[0].normal)).dot(forward)<std::cos(.20) ||
-    (-vec(g[1].normal)).dot(forward)<std::cos(.20)) return reject("unsupported_turn");
-  const V a=vec(start.position),b=vec(g[0].target),c=vec(g[1].target);
-  const double ahead=(b-a).dot(forward),spacing=(c-b).dot(forward);
-  if(ahead<.25 || ahead>4. || spacing<1. || spacing>4. ||
-    ((c-b)-spacing*forward).norm()>1. || (b-a).dot(-vec(g[0].normal))<.25 ||
-    (c-b).dot(-vec(g[0].normal))<.5 || (c-b).dot(-vec(g[1].normal))<.5)
+  for(const auto& gate:g) if((-vec(gate.normal)).dot(forward)<std::cos(.20))
+    return reject("unsupported_turn");
+  const V a=vec(start.position),b=vec(g.front().target);
+  const double ahead=(b-a).dot(forward);
+  if(ahead<.25 || ahead>4. || (b-a).dot(-vec(g.front().normal))<.25)
     return reject("unsupported_gate_spacing");
-  const V end=c-p.post_distance_m*vec(g[1].normal);
+  if(g.size()==1 && ((b-a)-ahead*forward).norm()>1.)
+    return reject("unsupported_gate_offset");
+  if(g.size()==2) {
+    const V delta=vec(g[1].target)-b;const double spacing=delta.dot(forward);
+    if(spacing<1. || spacing>4. || (delta-spacing*forward).norm()>1. ||
+      delta.dot(-vec(g[0].normal))<.5 || delta.dot(-vec(g[1].normal))<.5)
+      return reject("unsupported_gate_spacing");
+  }
+  const V end=vec(g.back().target)-p.post_distance_m*vec(g.back().normal);
   if(p.post_distance_m<.25 || p.post_distance_m>1.) return reject("invalid_stopping_distance");
-  const std::array<V,4> points{a,b,c,end};
+  std::vector<V> points{a};
+  for(const auto& gate:g) points.push_back(vec(gate.target));
+  points.push_back(end);
   // These are mathematical route envelopes in controller coordinates. They
   // neither measure physical apertures nor certify unknown inter-gate space.
   V low=points[0],high=points[0];
@@ -54,10 +62,13 @@ TwoGatePreview build_two_gate_preview(const std::array<PlannerObservation,2>& g,
   racing_planning::MinimumJerkCandidateRequest request;
   request.start.translation=start;request.start.yaw.unwrapped_yaw_rad=yaw;
   request.terminal.translation.position=array(end);request.terminal.yaw.unwrapped_yaw_rad=yaw;
-  request.interior_positions_m={g[0].target,g[1].target};
-  request.interior_yaw_states={request.start.yaw,request.start.yaw};
-  const std::array<double,3> base{std::max(.5,(b-a).norm()/vmax),
-    std::max(.5,(c-b).norm()/vmax),std::max(.5,(end-c).norm()/vmax)};
+  for(const auto& gate:g) {
+    request.interior_positions_m.push_back(gate.target);
+    request.interior_yaw_states.push_back(request.start.yaw);
+  }
+  std::vector<double> base;
+  for(std::size_t i=1;i<points.size();++i)
+    base.push_back(std::max(.5,(points[i]-points[i-1]).norm()/vmax));
   racing_planning::GlobalSplineContinuousRequirements limits;
   limits.maximum_trajectory_duration_s=p.maximum_duration_s;
   limits.maximum_translational_speed_m_s=vmax;
@@ -74,21 +85,24 @@ TwoGatePreview build_two_gate_preview(const std::array<PlannerObservation,2>& g,
     std::vector<double>{.5,.75,1.,1.25} : std::vector<double>{1.};
   for(double entry_ratio:entry_ratios) for(double ratio:{.6,.8,1.,1.2})
     for(double scale=1.;scale<=3.6;scale+=.15) {
-    request.piece_durations_s={base[0]*scale*entry_ratio,base[1]*scale*ratio,base[2]*scale};
-    const double duration=request.piece_durations_s[0]+request.piece_durations_s[1]+request.piece_durations_s[2];
+    request.piece_durations_s=base;
+    for(auto& t:request.piece_durations_s)t*=scale;
+    request.piece_durations_s[0]*=entry_ratio;request.piece_durations_s[1]*=ratio;
+    double duration=0.;for(double t:request.piece_durations_s)duration+=t;
     if(duration>p.maximum_duration_s || (best.witness && duration>=best.witness->trajectory().duration_s())) continue;
     auto built=racing_planning::build_uncertified_global_spline_minimum_jerk_candidate(request);
     if(!built.candidate) continue;
     ++generated;
     auto refined=refine_planner_spline(built.candidate->trajectory());if(!refined) continue;
-    const std::array<double,2> times{request.piece_durations_s[0],request.piece_durations_s[0]+request.piece_durations_s[1]};
+    const std::array<double,2> times{request.piece_durations_s[0],
+      g.size()==2 ? request.piece_durations_s[0]+request.piece_durations_s[1] : 0.};
     bool ordered=true;
     const auto& controls=refined->translation_control_points_m();
     // Screen the derivative control polygon for reversal. This floating-point
     // check is not an interval-certified ordered-passage witness.
     for(std::size_t i=1;i<controls.size();++i) for(const auto& gate:g)
       if((vec(controls[i])-vec(controls[i-1])).dot(-vec(gate.normal))<-1e-10) ordered=false;
-    for(int i=0;i<2;++i) {
+    for(std::size_t i=0;i<g.size();++i) {
       auto knot=refined->sample_at(times[i]);
       if(!knot || (vec(knot->translation.position)-vec(g[i].target)).norm()>1e-7 ||
         vec(knot->translation.velocity).dot(-vec(g[i].normal))<.3) ordered=false;
@@ -109,9 +123,25 @@ TwoGatePreview build_two_gate_preview(const std::array<PlannerObservation,2>& g,
     auto checked=racing_planning::check_global_spline_continuous_witness(
       *refined,actual_start,actual_end,corridors,limits);
     last_status=static_cast<int>(checked.status);
-    if(checked.witness) best={std::move(checked.witness),times,"two_gate_preview_ready"};
+    if(checked.witness) best={std::move(checked.witness),times,"forward_preview_ready"};
   }
   if(!best.witness) best.reason+=" generated="+std::to_string(generated)+" ordered="+std::to_string(ordered_count)+" check="+std::to_string(last_status);
   return best;
+}
+}
+TwoGatePreview build_two_gate_preview(const std::array<PlannerObservation,2>& gates,
+  const racing_planning::TrajectoryState& start,double yaw,double now,
+  const PlannerCrossingPolicy& policy)
+{
+  auto result=build_preview_path({gates.begin(),gates.end()},start,yaw,now,policy);
+  if(result.witness) result.reason="two_gate_preview_ready";
+  return result;
+}
+PlannerCrossingResult build_forward_gate_preview(const PlannerObservation& gate,
+  const racing_planning::TrajectoryState& start,double yaw,double now,
+  const PlannerCrossingPolicy& policy)
+{
+  auto result=build_preview_path({gate},start,yaw,now,policy);
+  return {std::move(result.witness),std::move(result.reason)};
 }
 }
