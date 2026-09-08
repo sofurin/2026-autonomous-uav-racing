@@ -5042,12 +5042,112 @@ TEST(MissionController, ControllerAlignedTrialCompletesThreeGatesWithTrackingLag
     ASSERT_NE(m.state(),MissionState::AbortLanding) << m.reason();
     if(out.planner_trajectory_active) executed[epoch]++;
     if(out.publish_setpoint) {
-      // A first-order 0.4 s position response exercises the lead governor.
-      const double vx=(out.target_x-t.x)/.4,vy=(out.target_y-t.y)/.4,vz=(out.target_z-t.z)/.4;
-      t.x+=.02*vx;t.y+=.02*vy;t.z+=.02*vz;t.vx=vx;t.vy=vy;t.vz=vz;
+      // Inner velocity response, using the same feedforward inputs as PX4.
+      double* positions[]={&t.x,&t.y,&t.z};double* velocities[]={&t.vx,&t.vy,&t.vz};
+      const double targets[]={out.target_x,out.target_y,out.target_z};
+      for(int axis=0;axis<3;++axis) {
+        const double vcmd=targets[axis]-*positions[axis]+
+          (out.publish_kinematic_feedforward ? out.target_velocity[axis]:0.);
+        const double aff=out.publish_kinematic_feedforward ? out.target_acceleration[axis]:0.;
+        const double accel=std::clamp((vcmd-*velocities[axis])/.4+aff,-1.,1.);
+        *positions[axis]+=.02 * *velocities[axis]+.0002*accel;*velocities[axis]+=.02*accel;
+      }
     }
   }
   EXPECT_EQ(m.target_epoch(),3U);EXPECT_EQ(m.state(),MissionState::SoftDescent);
   for(int count:executed) EXPECT_GT(count,20);
+}
+TEST(MissionController, PlannerCrossingDoesNotCrawlWithPositionLoopLag) {
+  auto config=planner_trial_config();config.planner_policy.geometry_verified=false;
+  config.planner_policy.allow_controller_aligned_trial=true;
+  MissionController m{config};auto t=valid_telemetry();advance_gate_alignment_to_align(m,t);
+  bool feedforward_seen=false;double crossing_started=-1.,finished=-1.;
+  for(double now=.6;now<10.;now+=.02) {
+    t.gate_guidance_valid=true;t.gate_centered=true;t.gate_guidance_age_s=0.;
+    t.gate_forward_distance_m=1.-t.x;t.gate_guidance_observation_sequence++;
+    if(m.state()!=MissionState::GateCross) m.set_planner_observation(trial_observation(0,now));
+    const auto out=m.update(now,t);
+    ASSERT_NE(m.state(),MissionState::AbortLanding) << m.reason();
+    if(out.planner_trajectory_active) {
+      if(crossing_started<0.) crossing_started=now;
+      feedforward_seen=feedforward_seen || out.publish_kinematic_feedforward;
+    }
+    if(m.target_epoch()==1U) {finished=now;break;}
+    if(out.publish_setpoint) {
+      // Position P=0.9/s plus an inner velocity loop with 0.2 s response.
+      // Without feedforward an 8 cm lead can only request about 0.072 m/s.
+      const double vcmd=.9*(out.target_x-t.x)+
+        (out.publish_kinematic_feedforward ? out.target_velocity[0]:0.);
+      const double aff=out.publish_kinematic_feedforward ? out.target_acceleration[0]:0.;
+      const double accel=std::clamp((vcmd-t.vx)/.2+aff,-1.,1.);
+      t.x+=t.vx*.02+.5*accel*.02*.02;t.vx+=accel*.02;
+    }
+  }
+  EXPECT_TRUE(feedforward_seen);
+  ASSERT_GT(finished,0.) << "crossing did not finish; x=" << t.x;
+  EXPECT_LT(finished-crossing_started,8.);
+  std::cout << "feedforward_crossing_seconds=" << finished-crossing_started << std::endl;
+}
+TEST(MissionController, PlannerSlowdownFeedforwardMatchesClockAndVioHoldClearsIt) {
+  auto config=planner_trial_config();config.planner_policy.allow_controller_aligned_trial=true;
+  MissionController m{config};auto t=valid_telemetry();advance_gate_alignment_to_align(m,t);
+  t.gate_guidance_valid=true;t.gate_centered=true;t.gate_forward_distance_m=1.;
+  racing_px4_control::MissionOutput previous;
+  double now=.6;
+  for(;now<2.;now+=.002) {
+    m.set_planner_observation(trial_observation(0,now));previous=m.update(now,t);
+    if(previous.publish_setpoint) {t.x=previous.target_x;t.y=previous.target_y;t.z=previous.target_z;}
+  }
+  ASSERT_TRUE(previous.planner_trajectory_active);
+  for(int i=0;i<20;++i,now+=.002) {
+    t.y=previous.target_y-.04; // A bounded transverse offset invokes early slowdown.
+    const auto out=m.update(now,t);ASSERT_TRUE(out.planner_trajectory_active) << m.reason();
+    for(int axis=0;axis<3;++axis)
+      EXPECT_NEAR((out.target_velocity[axis]-previous.target_velocity[axis])/.002,
+        out.target_acceleration[axis],.01);
+    EXPECT_LE(std::hypot(out.target_acceleration[0],out.target_acceleration[1],out.target_acceleration[2]),.600001);
+    EXPECT_NEAR((out.target_x-previous.target_x)/.002,out.target_velocity[0],.002);
+    t.x=out.target_x;t.y=out.target_y;t.z=out.target_z;previous=out;
+  }
+  EXPECT_LT(previous.continuous_trajectory_speed_scale,1.);
+  t.vio_prediction_error_ratio=.9;const auto held=m.update(now,t);
+  EXPECT_EQ(held.target_x,previous.target_x);
+  EXPECT_EQ(held.continuous_trajectory_speed_scale,0.);
+  for(int axis=0;axis<3;++axis) {EXPECT_EQ(held.target_velocity[axis],0.);EXPECT_EQ(held.target_acceleration[axis],0.);}
+  t.vio_prediction_error_ratio=0.;const auto resumed=m.update(now+.002,t);
+  EXPECT_GT(resumed.continuous_trajectory_speed_scale,0.);
+  EXPECT_LT(resumed.continuous_trajectory_speed_scale,.01);
+  EXPECT_LE(std::hypot(resumed.target_acceleration[0],resumed.target_acceleration[1],resumed.target_acceleration[2]),.600001);
+}
+TEST(MissionController, PlannerCompletesAfterBoundedTransverseDisturbance) {
+  auto config=planner_trial_config();config.planner_policy.allow_controller_aligned_trial=true;
+  MissionController m{config};auto t=valid_telemetry();advance_gate_alignment_to_align(m,t);
+  double start=-1.,finish=-1.,max_error=0.;
+  for(double now=.6;now<16.;now+=.02) {
+    t.gate_guidance_valid=true;t.gate_centered=true;t.gate_guidance_age_s=0.;
+    t.gate_forward_distance_m=1.-t.x;t.gate_horizontal_error_m=-t.y;
+    t.gate_guidance_observation_sequence++;
+    if(m.state()!=MissionState::GateCross) m.set_planner_observation(trial_observation(0,now));
+    const auto out=m.update(now,t);
+    ASSERT_NE(m.state(),MissionState::AbortLanding) << m.reason();
+    if(out.planner_trajectory_active && start<0.) start=now;
+    if(m.target_epoch()==1U) {finish=now;break;}
+    if(out.publish_setpoint) {
+      double* positions[]={&t.x,&t.y};double* velocities[]={&t.vx,&t.vy};
+      const double targets[]={out.target_x,out.target_y};
+      for(int axis=0;axis<2;++axis) {
+        const double vcmd=.9*(targets[axis]-*positions[axis])+
+          (out.publish_kinematic_feedforward ? out.target_velocity[axis]:0.);
+        const double aff=out.publish_kinematic_feedforward ? out.target_acceleration[axis]:0.;
+        const double disturbance=axis==1 && now-start>1.5 && now-start<3.5 ? .25:0.;
+        const double accel=std::clamp((vcmd-*velocities[axis])/.2+aff+disturbance,-1.,1.);
+        *positions[axis]+=.02 * *velocities[axis]+.0002*accel;
+        *velocities[axis]+=.02*accel;
+      }
+      if(out.planner_trajectory_active) max_error=std::max(max_error,std::hypot(out.target_x-t.x,out.target_y-t.y));
+    }
+  }
+  ASSERT_GT(finish,0.);EXPECT_LT(finish-start,12.);EXPECT_LT(max_error,.08);
+  std::cout << "disturbed_crossing_seconds=" << finish-start << " max_tracking_error=" << max_error << std::endl;
 }
 }  // namespace

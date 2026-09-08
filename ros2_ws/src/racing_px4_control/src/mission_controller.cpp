@@ -1,4 +1,5 @@
 #include "racing_px4_control/mission_controller.hpp"
+#include "racing_px4_control/planner_execution_clock.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -1331,12 +1332,24 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
     const double dt=now_s-planner_last_update_s_;
     if (!std::isfinite(dt) || dt<0. || dt>.2)
       return fail(now_s,telemetry,"planner command clock discontinuity");
-    // Position-only tracking, as used by the existing row-transfer controller.
-    // Stop advancing the reference before its lead exceeds the proof budget.
-    const double remaining=std::max(0.,config_.planner_policy.tracking_allowance_m-error);
-    const double advance=std::min(dt,remaining/config_.planner_policy.maximum_speed_m_s);
-    if (vio_trajectory_allows_gate_cross(telemetry))
-      planner_elapsed_s_=std::min(path.duration_s(),planner_elapsed_s_+advance);
+    // Tracking error is a correction budget, not a position-only speed lever.
+    // Start slowing at 3/8 of the budget, request a stop at 3/4, and retain
+    // the original hard limit. With the default budget these are 3/6/8 cm.
+    const double budget=config_.planner_policy.tracking_allowance_m;
+    const double tracking_scale=std::clamp((.75*budget-error)/(.375*budget),0.,1.);
+    const bool hold=!vio_trajectory_allows_gate_cross(telemetry);
+    const double desired=std::min(tracking_scale,vio_trajectory_speed_scale(telemetry));
+    const auto& bounds=planner_witness_->bounds();
+    const double speed_bound=std::max(bounds.maximum_returned_velocity_field_norm_m_s,
+      bounds.maximum_ideal_velocity_field_norm_m_s);
+    const double acceleration_bound=std::max(bounds.maximum_returned_acceleration_field_norm_m_s2,
+      bounds.maximum_ideal_acceleration_field_norm_m_s2);
+    const double maximum_rate=.999*(config_.planner_policy.maximum_acceleration_m_s2-
+      acceleration_bound)/std::max(1e-9,speed_bound);
+    const auto step=planner_clock_step(dt,planner_speed_scale_,desired,maximum_rate,hold);
+    if(!step) return fail(now_s,telemetry,"invalid planner execution clock");
+    planner_elapsed_s_=std::min(path.duration_s(),planner_elapsed_s_+step->advance_s);
+    planner_speed_scale_=step->scale;
     planner_last_update_s_=now_s;
     current=path.sample_at(planner_elapsed_s_);
     if (!current) return fail(now_s,telemetry,"planner sampling failed");
@@ -1344,10 +1357,18 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
     output.target_y=current->translation.position[1];
     output.target_z=current->translation.position[2];
     output.target_yaw=current->yaw.unwrapped_yaw_rad;
-    output.publish_kinematic_feedforward=false;
+    output.publish_kinematic_feedforward=true;
+    for(std::size_t axis=0;axis<3;++axis) {
+      output.target_velocity[axis]=current->translation.velocity[axis]*step->scale;
+      // Chain rule for p(tau(t)): a = p'' * tau_dot^2 + p' * tau_ddot.
+      // Emergency VIO hold explicitly sends zero velocity/acceleration;
+      // its braking response is handled by PX4, not the nominal spline bound.
+      output.target_acceleration[axis]=current->translation.acceleration[axis]*step->scale*step->scale+
+        current->translation.velocity[axis]*step->scale_rate_s;
+    }
     output.continuous_trajectory_active=true;
     output.planner_trajectory_active=true;
-    output.continuous_trajectory_speed_scale=dt>0. && vio_trajectory_allows_gate_cross(telemetry) ? advance/dt:0.;
+    output.continuous_trajectory_speed_scale=step->scale;
     return output;
   }
   if (row_crossing()) {
@@ -1643,7 +1664,7 @@ bool MissionController::begin_planner_crossing(double now_s,const Telemetry & te
   const auto end=result.witness->trajectory().realized_terminal_knot().translation.position;
   gate_cross_target_x_=end[0];gate_cross_target_y_=end[1];gate_cross_target_z_=end[2];
   planner_witness_=std::move(result.witness);
-  planner_elapsed_s_=0.; planner_last_update_s_=now_s;
+  planner_elapsed_s_=0.; planner_last_update_s_=now_s;planner_speed_scale_=1.;
   planner_status_=(config_.planner_policy.allow_controller_aligned_trial ?
     "controller_aligned_trial_executing_gate_":"executing_gate_")+std::to_string(completed_gate_count_+1);
   return true;

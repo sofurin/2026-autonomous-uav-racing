@@ -27,17 +27,38 @@ continuous certifier checks the refined spline's enclosing axis box and dynamics
 the oblique tube is checked separately against every translation control point.
 Knot insertion tightens the bounds without changing the intended spline.
 
-Reference limits: speed 0.65 m/s, acceleration 0.60 m/s², duration <= 12 s. Execution
-uses position-only setpoints at 50 Hz with a 0.08 m lead/tracking allowance. VIO
-hold stops reference progress; tracking/clock faults follow existing landing.
-These are reference constraints and software tests, not measured flight limits.
+Reference limits: speed 0.65 m/s, duration <= 12 s. Spline acceleration is limited
+to 0.40 m/s², reserving capacity for changes of the execution clock within the
+0.60 m/s² nominal reference acceleration limit. Execution sends position,
+velocity and acceleration feedforward at 50 Hz. This follows the
+[PX4 position-mode feedforward contract](https://docs.px4.io/v1.16/en/flight_modes/offboard).
+
+The 0.08 m hard tracking allowance remains. Tracking slowdown begins at 0.03 m
+and requests zero clock speed at 0.06 m. Scale ramps integrate exactly, including
+the constant-speed remainder of a command interval. Feedforward uses
+`v = p' * scale` and `a = p'' * scale² + p' * scale_rate`.
+The scale-rate bound uses the certified speed/acceleration bounds of this spline.
+VIO emergency hold freezes the reference and sends zero velocity/acceleration;
+its physical braking transient is handled by PX4 and is not covered by the
+nominal spline/clock acceleration bound. Recovery ramps from zero clock speed.
+Tracking/clock faults follow existing landing. These are reference constraints
+and software tests, not measured flight limits.
 
 Validation: original controller regressions; wrong epoch/staleness/normal/target
 rejections; frame yaw/origin and timing/reset checks; spline PVA/yaw preservation;
-three gates with camera dropout and 0.4 s simulated position-response lag; actual
+three gates with camera dropout and 0.4 s simulated inner velocity-loop response; actual
 first-three-gate admission fixtures from the successful 20260907_215736 flight.
 Recorded target differences are 0.0103/0.0440/0.0220 m and nominal planned durations
 5.8977/4.8852/5.5625 s. These replay fixtures do not establish real-flight success.
+
+The 20260907_232422 first-gate failure exposed a position-only execution defect:
+an 8 cm lead budget limited practical forward speed to approximately 0.075 m/s.
+A regression model with position gain 0.9/s and 0.2 s inner velocity response
+reproduces the old crawl (only 0.607 m after about 9 s). The corrected executor
+completes the synthetic crossing in 5.78 s. With a 0.25 m/s² transverse
+disturbance lasting 2 s, it finishes in 6.54 s with maximum tracking error
+0.0490 m. These are model results, not a replay of the physical aircraft under
+new commands, and are not SITL or flight validation.
 
 The launch files are copies of the successful VIO-time-fix deployment with only
 the new trial parameters forwarded and planner state topics added to recording.

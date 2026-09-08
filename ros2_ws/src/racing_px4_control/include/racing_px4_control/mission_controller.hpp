@@ -323,6 +323,7 @@ private:
   std::optional<PlannerObservation> planner_observation_;
   std::optional<racing_planning::GlobalSplineContinuousWitness> planner_witness_;
   double planner_elapsed_s_{0.}, planner_last_update_s_{0.};
+  double planner_speed_scale_{1.};
   std::string planner_status_{"disabled"};
   bool position_is_fresh(const Telemetry & telemetry) const;
   bool target_reached(const Telemetry & telemetry, double x, double y, double z) const;

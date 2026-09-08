@@ -2,6 +2,7 @@
 #include "racing_px4_control/planner_crossing.hpp"
 #include "racing_px4_control/planner_frame_adapter.hpp"
 #include "racing_px4_control/planner_spline_refinement.hpp"
+#include "racing_px4_control/planner_execution_clock.hpp"
 #include <racing_planning/global_spline_minimum_jerk_candidate.hpp>
 #include <limits>
 
@@ -134,5 +135,17 @@ TEST(PlannerSplineRefinement, PreservesPositionDerivativesAndYawAcrossNonuniform
     EXPECT_NEAR(a->yaw.yaw_rate_rad_s,b->yaw.yaw_rate_rad_s,1e-9);
     EXPECT_NEAR(a->yaw.yaw_acceleration_rad_s2,b->yaw.yaw_acceleration_rad_s2,1e-8);
   }
+}
+TEST(PlannerExecutionClock, IntegratesRampAndZeroFeedforwardHold) {
+  auto step=planner_clock_step(.02,1.,0.,.3,false);ASSERT_TRUE(step);
+  EXPECT_NEAR(step->scale,.994,1e-12);EXPECT_NEAR(step->advance_s,.01994,1e-12);
+  EXPECT_NEAR(step->scale_rate_s,-.3,1e-12);
+  step=planner_clock_step(.02,.003,0.,.3,false);ASSERT_TRUE(step);
+  EXPECT_NEAR(step->advance_s,.000015,1e-12);EXPECT_EQ(step->scale,0.);
+  EXPECT_EQ(step->scale_rate_s,0.);
+  step=planner_clock_step(.02,1.,1.,.3,true);ASSERT_TRUE(step);
+  EXPECT_EQ(step->advance_s,0.);EXPECT_EQ(step->scale,0.);EXPECT_EQ(step->scale_rate_s,0.);
+  EXPECT_FALSE(planner_clock_step(.21,1.,1.,.3,false));
+  EXPECT_FALSE(planner_clock_step(.02,1.,1.,0.,false));
 }
 }

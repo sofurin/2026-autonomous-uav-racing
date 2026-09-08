@@ -124,7 +124,8 @@ PlannerCrossingResult build_planner_crossing(
   racing_planning::GlobalSplineContinuousRequirements limits;
   limits.maximum_trajectory_duration_s=p.maximum_duration_s;
   limits.maximum_translational_speed_m_s=p.maximum_speed_m_s;
-  limits.maximum_translational_acceleration_m_s2=p.maximum_acceleration_m_s2;
+  // Leave acceleration capacity for smooth changes of the execution clock.
+  limits.maximum_translational_acceleration_m_s2=p.maximum_acceleration_m_s2*(2./3.);
   limits.maximum_stored_acceleration_field_rate_m_s3=3.;
   limits.maximum_ideal_position_jerk_m_s3=3.;
   limits.maximum_yaw_rate_rad_s=.1;
