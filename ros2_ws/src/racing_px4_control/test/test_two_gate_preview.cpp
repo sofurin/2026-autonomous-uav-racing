@@ -36,6 +36,94 @@ TEST(TwoGatePreview, HigherNextGateIsPassedWithoutStoppingAtIntermediateGate) {
 }
 
 #include "racing_px4_control/forward_gate_preview_tracker.hpp"
+TEST(ForwardGatePreviewTracker, TwoBriefViewsAllowApproachButCannotConfirmPassage) {
+  ForwardGatePreviewTracker tracker;
+  PreviewDetection d;d.gate=gates()[1];d.shape=1;d.quality=.8;
+  tracker.observe(0,gates()[0].target,0.,10.,10.02,{d});
+  EXPECT_FALSE(tracker.approach_candidate(10.02));
+  tracker.observe(0,gates()[0].target,0.,10.033,10.05,{d});
+  ASSERT_TRUE(tracker.approach_candidate(10.05));
+  EXPECT_FALSE(tracker.confirmed(10.05));
+  const auto id=tracker.approach_candidate(10.05)->track_id;
+  EXPECT_NE(id,0U);
+  EXPECT_FALSE(tracker.approach_candidate(10.84));
+  d.gate.target[1]+=.3;
+  tracker.observe(0,gates()[0].target,0.,10.10,10.12,{d});
+  EXPECT_FALSE(tracker.approach_candidate(10.12));
+}
+
+TEST(CandidateGateApproach, StopsBeforeNextGateWithOriginalPvaAndDynamics) {
+  const auto g=gates();
+  racing_planning::TrajectoryState start;
+  start.position={1.70,0.,-1.10};start.velocity={.65,0.,0.};start.acceleration={-.30,0.,0.};
+  auto next=g[1];next.target[1]=.10;
+  const auto result=build_candidate_gate_approach(g[0],next,start,0.,10.05,limits());
+  ASSERT_TRUE(result.witness)<<result.reason;
+  const auto& trajectory=result.witness->trajectory();
+  auto first=trajectory.sample_at(0.),last=trajectory.sample_at(trajectory.duration_s());
+  ASSERT_TRUE(first);ASSERT_TRUE(last);
+  for(int i=0;i<3;++i) {
+    EXPECT_NEAR(first->translation.position[i],start.position[i],1e-7);
+    EXPECT_NEAR(first->translation.velocity[i],start.velocity[i],1e-7);
+    EXPECT_NEAR(first->translation.acceleration[i],start.acceleration[i],1e-7);
+    EXPECT_NEAR(last->translation.velocity[i],0.,1e-7);
+    EXPECT_NEAR(last->translation.acceleration[i],0.,1e-7);
+  }
+  EXPECT_NEAR(last->translation.position[2],next.target[2],1e-7);
+  EXPECT_NEAR(last->translation.position[0],next.target[0]-.90,1e-7);
+  for(const auto& cp:trajectory.translation_control_points_m()) {
+    EXPECT_GE(cp[0],g[0].target[0]+.25-1e-7);
+    EXPECT_LE(cp[0],next.target[0]-.90+1e-7);
+  }
+  EXPECT_LE(result.witness->bounds().maximum_returned_velocity_field_norm_m_s,.8);
+  EXPECT_LE(result.witness->bounds().maximum_returned_acceleration_field_norm_m_s2,1.);
+}
+
+TEST(CandidateGateApproach, CannotUseStaleCueOrStartInsideCandidateStandoff) {
+  const auto g=gates();racing_planning::TrajectoryState start;
+  start.position={1.7,0.,-1.1};start.velocity={.65,0.,0.};
+  EXPECT_FALSE(build_candidate_gate_approach(g[0],g[1],start,0.,10.3,limits()).witness);
+  start.position[0]=g[1].target[0]-.7;
+  EXPECT_FALSE(build_candidate_gate_approach(g[0],g[1],start,0.,10.05,limits()).witness);
+}
+
+TEST(CandidateGateApproach, RecordedTwoFrameViewCanAdjustHeightBeforeSecondGate) {
+  // 20:49 bag: frames 2312/2313 and nominal PVA at first-clear + 60 ms.
+  // Current normal is reconstructed from the stopping endpoint and frozen
+  // center; this is a recorded-geometry check, not an exact node replay.
+  using V=Eigen::Vector3d;
+  PlannerObservation current;current.epoch=0;current.track_id=1;
+  current.target={-.01227044795,1.41479831787,-1.15139874309};
+  const V forward=(V(-.10857022554,2.20773124695,-1.10686099529)-V(current.target.data())).normalized();
+  current.normal={-forward.x(),-forward.y(),-forward.z()};
+  ForwardGatePreviewTracker tracker;
+  const V centers[]{V(.0984361,3.3166131,-1.7599143),V(.0970178,3.3149489,-1.7528168)};
+  const V normals[]{V(-.0417718,-.9857256,.1630953).normalized(),V(-.0438457,-.9841276,.1719607).normalized()};
+  for(int i=0;i<2;++i) {
+    PreviewDetection d;d.shape=1;d.quality=.8;d.gate.complete_frame=true;
+    d.gate.target={centers[i].x(),centers[i].y(),centers[i].z()};
+    d.gate.normal={normals[i].x(),normals[i].y(),normals[i].z()};
+    tracker.observe(0,current.target,1.589493513,10.+i*.03335,10.02+i*.03335,{d});
+  }
+  const auto cue=tracker.approach_candidate(10.06);ASSERT_TRUE(cue);
+  EXPECT_FALSE(tracker.confirmed(10.06));
+  racing_planning::TrajectoryState start;
+  start.position={-.04155667126,1.79707396030,-1.15725648403};
+  start.velocity={-.07523647751,.58576623661,.03822250704};
+  start.acceleration={-.00176030774,-.35600596422,.05498894966};
+  const auto result=build_candidate_gate_approach(current,*cue,start,1.589493513,10.06,limits());
+  ASSERT_TRUE(result.witness)<<result.reason;
+  const auto& path=result.witness->trajectory();
+  auto end=path.sample_at(path.duration_s());ASSERT_TRUE(end);
+  EXPECT_LT(end->translation.position[2],-1.55);
+  for(const auto& cp:path.translation_control_points_m()) {
+    EXPECT_GE((V(cp.data())-V(current.target.data())).dot(forward),.25-1e-7);
+    EXPECT_GE((V(cp.data())-V(cue->target.data())).dot(V(cue->normal.data())),.90-1e-7);
+  }
+  std::cout<<"recorded_candidate_approach duration="<<path.duration_s()
+    <<" end_z="<<end->translation.position[2]<<std::endl;
+}
+
 TEST(ForwardGatePreviewTracker, FourConsistentImagesConfirmAndSingleOrRepeatedImageCannot) {
   ForwardGatePreviewTracker tracker;
   PreviewDetection d;d.gate=gates()[1];d.shape=1;d.quality=.8;

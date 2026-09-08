@@ -6,7 +6,7 @@ namespace racing_px4_control {
 StoppingTailPreview prepare_stopping_tail_preview(
   const racing_planning::GlobalSplineContinuousWitness& active,
   const PlannerObservation& current, const PlannerObservation& next,
-  double elapsed, double lead, double now, const PlannerCrossingPolicy& policy)
+  double elapsed, double lead, double now, const PlannerCrossingPolicy& policy,bool approach_only)
 {
   StoppingTailPreview out;
   const auto reject=[&](const char* reason) {out.reason=reason;return out;};
@@ -37,7 +37,8 @@ StoppingTailPreview prepare_stopping_tail_preview(
   const V next_normal(next.normal.data());
   if(!next_normal.allFinite() || (-next_normal).dot(V(std::cos(yaw),std::sin(yaw),0.))<std::cos(.20))
     return reject("unsupported_tail_turn");
-  auto candidate=build_forward_gate_preview(next,state,yaw,now,policy);
+  auto candidate=approach_only ? build_candidate_gate_approach(current,next,state,yaw,now,policy) :
+    build_forward_gate_preview(next,state,yaw,now,policy);
   if(candidate.witness) {
     // Convex-hull floating-point screen: the suffix must stay beyond the
     // first gate's clearance plane. This is not a physical aperture proof.
@@ -46,7 +47,7 @@ StoppingTailPreview prepare_stopping_tail_preview(
         return reject("suffix_reenters_current_gate_clearance");
   }
   out.witness=std::move(candidate.witness);
-  out.reason=out.witness ? "stopping_tail_preview_ready" : candidate.reason;
+  out.reason=out.witness ? (approach_only ? "candidate_gate_approach_ready" : "stopping_tail_preview_ready") : candidate.reason;
   // Full-speed prediction of the direct-observation age limit. Remembered
   // target activation has separate bounded persistence and admission checks;
   // no observation is refreshed here.

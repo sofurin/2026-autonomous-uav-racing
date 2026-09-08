@@ -21,7 +21,7 @@ void ForwardGatePreviewTracker::observe(std::uint32_t epoch,const std::array<dou
       std::abs(n.norm()-1.)>1e-6 || (-n).dot(forward)<std::cos(.35)) continue;
     const V delta=target-vec(center);const double along=delta.dot(forward);
     if(along<1. || along>4. || (delta-along*forward).norm()>1.) continue;
-    if(selected) {samples_.clear();confirmed_.reset();return;} // Ambiguous frame.
+    if(selected) {samples_.clear();confirmed_.reset();candidate_.reset();return;} // Ambiguous frame.
     selected=g;
   }
   if(!selected) return; // Missing/partial observations cannot refresh evidence.
@@ -30,11 +30,26 @@ void ForwardGatePreviewTracker::observe(std::uint32_t epoch,const std::array<dou
     vec(selected->normal).dot(vec(confirmed_->normal))>=std::cos(.20));
   for(const auto& old:samples_) if((vec(selected->target)-vec(old.target)).norm()>.15 ||
     vec(selected->normal).dot(vec(old.normal))<std::cos(.20)) consistent=false;
-  if(!consistent) {samples_.clear();confirmed_.reset();}
+  if(!consistent) {samples_.clear();confirmed_.reset();candidate_.reset();}
   samples_.push_back(*selected);
   // Keep the window's oldest anchor even when the image rate exceeds 80 Hz;
   // otherwise a 32-element FIFO can never span the required 0.4 seconds.
   if(samples_.size()>32) samples_.erase(samples_.begin()+1);
+  bool tight=samples_.size()>=2 && source-samples_.front().source_time_s>=.03;
+  for(std::size_t i=0;i<samples_.size() && tight;++i)
+    for(std::size_t j=0;j<i;++j)
+      if((vec(samples_[i].target)-vec(samples_[j].target)).norm()>.08 ||
+        vec(samples_[i].normal).dot(vec(samples_[j].normal))<std::cos(.10)) tight=false;
+  if(tight) {
+    auto cue=*selected;V point=V::Zero(),normal=V::Zero();
+    for(const auto& g:samples_) {point+=vec(g.target);normal+=vec(g.normal);}
+    point/=samples_.size();normal.normalize();
+    cue.target={point.x(),point.y(),point.z()};cue.normal={normal.x(),normal.y(),normal.z()};
+    cue.track_id=candidate_ ? candidate_->track_id : next_id_++;
+    cue.polygon.clear();cue.error_region_checked=false;cue.error_region_nonempty=false;
+    cue.center_error_m=-1.;cue.normal_error_rad=-1.;cue.in_plane_error_rad=-1.;
+    candidate_=std::move(cue);
+  } else candidate_.reset();
   if(samples_.size()<4) return;
   const double span=source-samples_.front().source_time_s;
   if(span<.4) {
@@ -52,7 +67,7 @@ void ForwardGatePreviewTracker::observe(std::uint32_t epoch,const std::array<dou
   point/=samples_.size();normal.normalize();
   selected->target={point.x(),point.y(),point.z()};
   selected->normal={normal.x(),normal.y(),normal.z()};
-  selected->track_id=confirmed_ ? confirmed_->track_id : next_id_++;
+  selected->track_id=confirmed_ ? confirmed_->track_id : candidate_ ? candidate_->track_id : next_id_++;
   // Averaging a point/normal does not manufacture a physical opening or pose
   // error certificate. The downstream preview never treats this as authority.
   selected->polygon.clear();selected->error_region_checked=false;selected->error_region_nonempty=false;
@@ -63,5 +78,10 @@ std::optional<PlannerObservation> ForwardGatePreviewTracker::confirmed(double no
   if(!confirmed_ || !std::isfinite(now) || now<confirmed_->source_time_s ||
     now-confirmed_->source_time_s>.8) return {};
   return confirmed_;
+}
+std::optional<PlannerObservation> ForwardGatePreviewTracker::approach_candidate(double now) const {
+  if(!candidate_ || !std::isfinite(now) || now<candidate_->source_time_s ||
+    now-candidate_->source_time_s>.8) return {};
+  return candidate_;
 }
 }

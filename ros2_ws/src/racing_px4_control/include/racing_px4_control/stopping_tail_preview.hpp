@@ -15,5 +15,9 @@ StoppingTailPreview prepare_stopping_tail_preview(
   const racing_planning::GlobalSplineContinuousWitness& active,
   const PlannerObservation& current_gate, const PlannerObservation& next_gate,
   double active_elapsed_s, double lead_s, double now_s,
+  const PlannerCrossingPolicy& policy, bool approach_only=false);
+PlannerCrossingResult build_candidate_gate_approach(
+  const PlannerObservation& current_gate,const PlannerObservation& candidate,
+  const racing_planning::TrajectoryState& start,double yaw,double now_s,
   const PlannerCrossingPolicy& policy);
 }
