@@ -26,9 +26,9 @@ void insert(double u,std::vector<double>& knots,std::vector<std::array<double,N>
 // bounds. The factory reconstructs its derivative fields, which are checked
 // by the existing continuous certifier before use.
 inline std::optional<racing_planning::GlobalQuinticBsplineTrajectory> refine_planner_spline(
-  const racing_planning::GlobalQuinticBsplineTrajectory& original)
+  const racing_planning::GlobalQuinticBsplineTrajectory& original,int subdivisions=4)
 {
-  if(original.piece_count()>4) return std::nullopt;
+  if(original.piece_count()>4 || subdivisions<2 || subdivisions>8) return std::nullopt;
   auto p=original.translation_control_points_m();
   std::vector<std::array<double,1>> yaw;
   for(double x:original.yaw_control_points_rad()) yaw.push_back({x});
@@ -40,8 +40,8 @@ inline std::optional<racing_planning::GlobalQuinticBsplineTrajectory> refine_pla
   tk.insert(tk.end(),6,original.duration_s());yk.insert(yk.end(),6,original.duration_s());
   for(std::size_t i=0;i<original.piece_count();++i) {
     const double a=original.break_time_s(i),b=original.break_time_s(i+1);
-    for(int j=1;j<4;++j) {
-      const double u=a+(b-a)*(j/4.);breaks.push_back(u);
+    for(int j=1;j<subdivisions;++j) {
+      const double u=a+(b-a)*(double(j)/subdivisions);breaks.push_back(u);
       planner_refinement_detail::insert(u,tk,p);
       for(int count=0;count<3;++count) planner_refinement_detail::insert(u,yk,yaw);
     }

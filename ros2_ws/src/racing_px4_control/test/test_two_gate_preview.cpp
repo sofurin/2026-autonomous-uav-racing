@@ -115,13 +115,140 @@ TEST(CandidateGateApproach, RecordedTwoFrameViewCanAdjustHeightBeforeSecondGate)
   ASSERT_TRUE(result.witness)<<result.reason;
   const auto& path=result.witness->trajectory();
   auto end=path.sample_at(path.duration_s());ASSERT_TRUE(end);
-  EXPECT_LT(end->translation.position[2],-1.55);
+  // The pitched gate normal is not a desired altitude offset. There is enough
+  // movement budget here to reach gate-center height while retaining standoff.
+  EXPECT_NEAR(end->translation.position[2],cue->target[2],1e-7);
+  // Recover the observation height while still moving, not only at the
+  // stopping endpoint. This is a height/progress proxy, not a camera proof.
+  double height_ready=-1.,forward_at_height=0.;
+  for(double t=0.;t<path.duration_s();t+=.005) {
+    const auto at=path.sample_at(t);
+    if(std::abs(at->translation.position[2]-cue->target[2])<=.10) {
+      height_ready=t;forward_at_height=V(at->translation.velocity.data()).dot(forward);break;
+    }
+  }
+  std::cout<<"height_ready="<<height_ready<<" forward_at_height="<<forward_at_height<<std::endl;
+  ASSERT_GE(height_ready,0.);
+  // Explicit synthetic visibility model: a fresh, correctly associated gate
+  // can be observed after reaching this height. This does not prove camera
+  // visibility, nor does the old two-frame cue itself authorize crossing.
+  // Allow 0.4 s of fresh confirmation, plus the existing 40 ms pose-wait
+  // budget. Test every 20 ms control tick across that delivery window.
+  constexpr double confirmation_s=.40,delivery_window_s=.04,tick_s=.02;
+  ASSERT_LT(height_ready+confirmation_s+delivery_window_s,path.duration_s());
+  for(double t=height_ready;t<=height_ready+confirmation_s+delivery_window_s;t+=.005) {
+    const auto at=path.sample_at(t);ASSERT_TRUE(at);
+    EXPECT_LE(std::abs(at->translation.position[2]-cue->target[2]),.10+1e-7);
+  }
+  ControllerCrossingEnvelope reference;reference.center=cue->target;
+  for(int axis=0;axis<3;++axis) {
+    reference.direction[axis]=-cue->normal[axis];
+    reference.terminal[axis]=reference.center[axis]+limits().post_distance_m*reference.direction[axis];
+  }
+  for(int tick=0;tick<=2;++tick) {
+    const double seam_s=height_ready+confirmation_s+tick*tick_s;
+    SCOPED_TRACE(::testing::Message()<<"confirmed handoff time="<<seam_s);
+    const auto seam=path.sample_at(seam_s);ASSERT_TRUE(seam);
+    const double now=10.06+seam_s;
+    EXPECT_FALSE(build_planner_crossing(*cue,seam->translation,1.589493513,
+      1U,now,limits(),&reference,true).witness); // Original cue is stale.
+    auto fresh=*cue;fresh.source_time_s=now-.02; // Synthetic fresh input.
+    const auto crossing=build_planner_crossing(fresh,seam->translation,1.589493513,
+      1U,now,limits(),&reference,true);
+    ASSERT_TRUE(crossing.witness)<<crossing.reason;
+    const auto& suffix=crossing.witness->trajectory();
+    const auto joined=suffix.sample_at(0.);ASSERT_TRUE(joined);
+    for(int axis=0;axis<3;++axis) {
+      EXPECT_NEAR(joined->translation.position[axis],seam->translation.position[axis],1e-7);
+      EXPECT_NEAR(joined->translation.velocity[axis],seam->translation.velocity[axis],1e-7);
+      EXPECT_NEAR(joined->translation.acceleration[axis],seam->translation.acceleration[axis],1e-7);
+    }
+    // Record complete gate-arrival timing; a higher speed at one instant
+    // must not be mistaken for faster traversal. ROS tests own mission-state
+    // admission and the full-transition performance threshold.
+    double at_plane=-1.,minimum_forward=std::numeric_limits<double>::infinity();
+    for(double t=0.;t<=suffix.duration_s();t+=.005) {
+      const auto at=suffix.sample_at(t);ASSERT_TRUE(at);
+      minimum_forward=std::min(minimum_forward,
+        V(at->translation.velocity.data()).dot(V(reference.direction.data())));
+      if((V(at->translation.position.data())-V(reference.center.data())).dot(
+          V(reference.direction.data()))>=0.) {at_plane=t;break;}
+    }
+    ASSERT_GE(at_plane,0.);
+    std::cout<<"confirmed_handoff="<<seam_s<<" remaining_approach="<<path.duration_s()-seam_s
+      <<" gate_arrival="<<seam_s+at_plane<<" minimum_crossing_forward="<<minimum_forward<<std::endl;
+  }
   for(const auto& cp:path.translation_control_points_m()) {
     EXPECT_GE((V(cp.data())-V(current.target.data())).dot(forward),.25-1e-7);
     EXPECT_GE((V(cp.data())-V(cue->target.data())).dot(V(cue->normal.data())),.90-1e-7);
   }
   std::cout<<"recorded_candidate_approach duration="<<path.duration_s()
     <<" end_z="<<end->translation.position[2]<<std::endl;
+}
+
+TEST(CandidateGateApproach, PitchedNormalsKeepGateHeightUnderYawRotation) {
+  using V=Eigen::Vector3d;
+  for(double pitch:{-.17,.17}) for(double yaw:{0.,1.48}) {
+    SCOPED_TRACE(::testing::Message()<<"pitch="<<pitch<<" yaw="<<yaw);
+    auto g=gates();g[1].target[1]=.10;
+    g[1].normal={-std::cos(pitch),0.,std::sin(pitch)};
+    racing_planning::TrajectoryState start;
+    start.position={1.70,0.,-1.10};start.velocity={.65,0.,0.};
+    start.acceleration={-.30,0.,0.};
+    const auto rotate=[&](std::array<double,3>& a) {
+      const auto old=a;
+      a[0]=std::cos(yaw)*old[0]-std::sin(yaw)*old[1];
+      a[1]=std::sin(yaw)*old[0]+std::cos(yaw)*old[1];
+    };
+    for(auto& gate:g) {rotate(gate.target);rotate(gate.normal);}
+    rotate(start.position);rotate(start.velocity);rotate(start.acceleration);
+    const auto result=build_candidate_gate_approach(g[0],g[1],start,yaw,10.05,limits());
+    ASSERT_TRUE(result.witness)<<result.reason;
+    const auto& path=result.witness->trajectory();
+    const auto first=path.sample_at(0.),end=path.sample_at(path.duration_s());
+    ASSERT_TRUE(first);ASSERT_TRUE(end);
+    EXPECT_NEAR(end->translation.position[2],g[1].target[2],1e-7);
+    EXPECT_LE((V(end->translation.position.data())-V(start.position.data())).norm(),1.2+1e-7);
+    for(int axis=0;axis<3;++axis) {
+      EXPECT_NEAR(first->translation.position[axis],start.position[axis],1e-7);
+      EXPECT_NEAR(first->translation.velocity[axis],start.velocity[axis],1e-7);
+      EXPECT_NEAR(first->translation.acceleration[axis],start.acceleration[axis],1e-7);
+      EXPECT_NEAR(end->translation.velocity[axis],0.,1e-7);
+      EXPECT_NEAR(end->translation.acceleration[axis],0.,1e-7);
+    }
+    for(const auto& cp:path.translation_control_points_m()) {
+      EXPECT_GE((V(cp.data())-V(g[0].target.data())).dot(-V(g[0].normal.data())),.25-1e-7);
+      EXPECT_GE((V(cp.data())-V(g[1].target.data())).dot(V(g[1].normal.data())),.90-1e-7);
+    }
+    EXPECT_LE(result.witness->bounds().maximum_returned_velocity_field_norm_m_s,.8);
+    EXPECT_LE(result.witness->bounds().maximum_returned_acceleration_field_norm_m_s2,1.);
+  }
+}
+
+TEST(CandidateGateApproach, DistantGateUsesMovementBudgetForHeightBeforeHorizontalAdvance) {
+  using V=Eigen::Vector3d;
+  for(double height_offset:{-.55,.55}) {
+    SCOPED_TRACE(height_offset);
+    auto g=gates();g[1].target={4.30,0.,g[0].target[2]+height_offset};
+    g[1].normal={-std::cos(.17),0.,std::sin(.17)};
+    racing_planning::TrajectoryState start;
+    start.position={1.70,0.,-1.10};start.velocity={.50,0.,0.};
+    start.acceleration={-.20,0.,0.};
+    const auto result=build_candidate_gate_approach(g[0],g[1],start,0.,10.05,limits());
+    ASSERT_TRUE(result.witness)<<result.reason;
+    const auto& path=result.witness->trajectory();
+    const auto end=path.sample_at(path.duration_s());ASSERT_TRUE(end);
+    const V movement=V(end->translation.position.data())-V(start.position.data());
+    EXPECT_NEAR(end->translation.position[2],g[1].target[2],1e-7);
+    EXPECT_LE(movement.norm(),1.2+1e-7);
+    EXPECT_GT(movement.x(),1.0); // Spend the remaining budget on useful approach.
+    for(const auto& cp:path.translation_control_points_m()) {
+      EXPECT_GE(cp[0],g[0].target[0]+.25-1e-7);
+      EXPECT_GE((V(cp.data())-V(g[1].target.data())).dot(V(g[1].normal.data())),.90-1e-7);
+    }
+    EXPECT_LE(result.witness->bounds().maximum_returned_velocity_field_norm_m_s,.8);
+    EXPECT_LE(result.witness->bounds().maximum_returned_acceleration_field_norm_m_s2,1.);
+  }
 }
 
 TEST(ForwardGatePreviewTracker, FourConsistentImagesConfirmAndSingleOrRepeatedImageCannot) {

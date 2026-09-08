@@ -15,6 +15,7 @@ assert os.environ.get('ROS_DOMAIN_ID') == '199'
 root=Path(os.environ.get("RACING_HANDOFF_TEST_OUTPUT", "/tmp/racing-remembered-handoff-ros"))
 root.mkdir(parents=True,exist_ok=True)
 candidate_mode=os.environ.get('RACING_HANDOFF_CANDIDATE_APPROACH')=='1'
+strict_height=os.environ.get('RACING_HANDOFF_STRICT_HEIGHT')=='1'
 no_reacquire=os.environ.get('RACING_HANDOFF_CANDIDATE_NO_REACQUIRE')=='1'
 params=dict(allow_mission_start=True, auto_start=True, allow_arming_command=False,
     enable_gate_alignment=True,enable_gate_crossing=True,enable_planner_three_gate=True,
@@ -27,6 +28,9 @@ params=dict(allow_mission_start=True, auto_start=True, allow_arming_command=Fals
     planner_camera_rotation_imu_xyzw='[0.0,0.0,0.0,1.0]',gate_count=3,
     task_sequence='rectangle,rectangle,circle',max_horizontal_distance_m=10.,
     preflight_stable_s=0.,warmup_duration_s=0.,hover_duration_s=0.,alignment_hold_s=0.,phase_timeout_s=30.)
+if strict_height:
+    assert candidate_mode
+    params.update(gate_acquire_hold_s=.4,gate_acquire_evidence_window_s=.6,gate_acquire_min_observations=4)
 cmd=[os.environ.get('RACING_OFFBOARD_BINARY','/tmp/three-gate-build/racing_px4_control/offboard_mission'),'--ros-args']
 for k,v in params.items():cmd+=['-p',f'{k}:={str(v).lower() if isinstance(v,bool) else v}']
 for name in ['trajectory_setpoint','vehicle_command','offboard_control_mode']:
@@ -105,9 +109,11 @@ try:
         send(Odometry,'/ov_msckf/odomimu',odom)
         # A synthetic field-of-view condition: a new selected observation is
         # available after approaching the higher second gate. This is an
-        # interface scenario, not a real-camera visibility prediction.
+        # interface scenario, not a real-camera visibility prediction. The
+        # strict variant exercises a pitched remembered cue and the aircraft
+        # acquisition hold (0.4 s), with a narrower synthetic height band.
         visible=epoch==0 or (candidate_mode and approached and not no_reacquire and
-                            epoch==1 and abs(position[2]+1.5)<.30)
+                            epoch==1 and abs(position[2]+1.5)<(.10 if strict_height else .30))
         goal=[1.,0.,-1.] if epoch==0 else [3.,.2,-1.5]
         send(Bool,'/perception/square_gate/guidance_valid',Bool(data=visible),10)
         send(Bool,'/perception/square_gate/centered',Bool(data=True),10)
@@ -115,7 +121,8 @@ try:
         guide=Vector3Stamped();guide.header.stamp=stamp(now)
         guide.vector.x=goal[1]-position[1];guide.vector.y=goal[2]-position[2];guide.vector.z=max(0.,goal[0]-position[0])
         if visible:send(Vector3Stamped,'/perception/square_gate/guidance_error',guide,10)
-        normal=Vector3Stamped();normal.header.stamp=stamp(now);normal.vector.z=-1.
+        normal=Vector3Stamped();normal.header.stamp=stamp(now);normal.vector.z=-math.cos(.17) if strict_height and epoch==1 else -1.
+        if strict_height and epoch==1:normal.vector.y=math.sin(.17)
         if visible:send(Vector3Stamped,'/perception/square_gate/normal',normal,10)
         # Delayed images use the recorded local pose at their source instant.
         old=next((x for x in reversed(history) if now-x[0]>=.04),None)
@@ -135,6 +142,8 @@ try:
             gate=UnifiedPassageTrack();gate.track_id=epoch+1;gate.complete_frame=True
             gate.crossing_target.x=goal[1]-p[1];gate.crossing_target.y=goal[2]-p[2];gate.crossing_target.z=goal[0]-p[0]
             gate.plane_pose.orientation.y=1.;gate.plane_pose.orientation.w=0.;shadow.planned_gates=[gate]
+            if strict_height and epoch==1:
+                gate.plane_pose.orientation.y=0.;gate.plane_pose.orientation.x=math.cos(.085);gate.plane_pose.orientation.w=-math.sin(.085)
             if visible:send(UnifiedPassageShadow,'/planning/shadow/unified_passage_result',shadow,10)
             emit=index%2==0 and not drop
             if brief_view:
@@ -158,6 +167,8 @@ try:
                 d=GateDetection();d.shape=1;d.geometry_confidence=.8
                 d.pose.position.x=.2-p[1];d.pose.position.y=-1.5-p[2];d.pose.position.z=3.-p[0]
                 d.pose.orientation.y=1.;d.pose.orientation.w=0.;batch.detections=[d]
+                if strict_height:
+                    d.pose.orientation.y=0.;d.pose.orientation.x=math.cos(.085);d.pose.orientation.w=-math.sin(.085)
                 # Use the detector's production output, independently of the
                 # controller subscription. A private test topic hid a wiring bug.
                 send(GateDetectionArray,'/perception/gates/detections',batch)
@@ -176,6 +187,8 @@ try:
             maximum_position_step_m=max(math.dist(a['p'],b['p']) for a,b in zip(window,window[1:])),
             maximum_velocity_step_m_s=max(math.dist(a['v'],b['v']) for a,b in zip(window,window[1:])))
         if candidate_mode:
+            # Strict-height mode checks no stop; report the actual velocity
+            # valley instead of treating an arbitrary race speed as admission.
             approach=next(e['t'] for e in events if e.get('planner')=='candidate_approach_executing_gate_2')
             handoff_metrics['clear_to_approach_s']=approach-clear
             plane=next(s['t'] for s in setpoints if s['t']>=clear and s['p'][0]>=3.)
@@ -183,8 +196,8 @@ try:
             handoff_metrics['clear_to_second_plane_s']=plane-clear
             handoff_metrics['minimum_forward_to_second_plane_m_s']=min(s['v'][0] for s in whole_approach)
             assert approached and approach-clear<.3, handoff_metrics
-            assert handoff_metrics['minimum_speed_m_s']>.2, handoff_metrics
-            assert handoff_metrics['minimum_forward_to_second_plane_m_s']>.2, handoff_metrics
+            assert handoff_metrics['minimum_speed_m_s']>(.001 if strict_height else .2), handoff_metrics
+            assert handoff_metrics['minimum_forward_to_second_plane_m_s']>(.001 if strict_height else .2), handoff_metrics
         else:
             assert handoff_metrics['clear_to_handoff_s']<.3, handoff_metrics
             assert handoff_metrics['minimum_speed_m_s']>.3, handoff_metrics

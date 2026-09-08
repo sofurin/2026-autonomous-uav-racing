@@ -151,19 +151,27 @@ TEST(PlannerSplineRefinement, PreservesPositionDerivativesAndYawAcrossNonuniform
   r.interior_yaw_states={r.start.yaw,r.terminal.yaw};r.piece_durations_s={1.8,1.3,2.1};
   auto built=racing_planning::build_uncertified_global_spline_minimum_jerk_candidate(r);
   ASSERT_TRUE(built.candidate);
-  const auto& original=built.candidate->trajectory();const auto refined=refine_planner_spline(original);
-  ASSERT_TRUE(refined);EXPECT_EQ(refined->piece_count(),12U);
-  for(int i=0;i<=520;++i) {
-    const double time=original.duration_s()*i/520.;
-    const auto a=original.sample_at(time),b=refined->sample_at(time);ASSERT_TRUE(a);ASSERT_TRUE(b);
-    for(int j=0;j<3;++j) {
-      EXPECT_NEAR(a->translation.position[j],b->translation.position[j],1e-10);
-      EXPECT_NEAR(a->translation.velocity[j],b->translation.velocity[j],1e-9);
-      EXPECT_NEAR(a->translation.acceleration[j],b->translation.acceleration[j],1e-8);
+  const auto& original=built.candidate->trajectory();
+  ASSERT_TRUE(refine_planner_spline(original));
+  EXPECT_EQ(refine_planner_spline(original)->piece_count(),12U);
+  EXPECT_FALSE(refine_planner_spline(original,1));
+  EXPECT_FALSE(refine_planner_spline(original,9));
+  for(int subdivisions:{2,4,8}) {
+    SCOPED_TRACE(subdivisions);
+    const auto refined=refine_planner_spline(original,subdivisions);
+    ASSERT_TRUE(refined);EXPECT_EQ(refined->piece_count(),3U*subdivisions);
+    for(int i=0;i<=520;++i) {
+      const double time=original.duration_s()*i/520.;
+      const auto a=original.sample_at(time),b=refined->sample_at(time);ASSERT_TRUE(a);ASSERT_TRUE(b);
+      for(int j=0;j<3;++j) {
+        EXPECT_NEAR(a->translation.position[j],b->translation.position[j],1e-10);
+        EXPECT_NEAR(a->translation.velocity[j],b->translation.velocity[j],1e-9);
+        EXPECT_NEAR(a->translation.acceleration[j],b->translation.acceleration[j],1e-8);
+      }
+      EXPECT_NEAR(a->yaw.unwrapped_yaw_rad,b->yaw.unwrapped_yaw_rad,1e-10);
+      EXPECT_NEAR(a->yaw.yaw_rate_rad_s,b->yaw.yaw_rate_rad_s,1e-9);
+      EXPECT_NEAR(a->yaw.yaw_acceleration_rad_s2,b->yaw.yaw_acceleration_rad_s2,1e-8);
     }
-    EXPECT_NEAR(a->yaw.unwrapped_yaw_rad,b->yaw.unwrapped_yaw_rad,1e-10);
-    EXPECT_NEAR(a->yaw.yaw_rate_rad_s,b->yaw.yaw_rate_rad_s,1e-9);
-    EXPECT_NEAR(a->yaw.yaw_acceleration_rad_s2,b->yaw.yaw_acceleration_rad_s2,1e-8);
   }
 }
 TEST(PlannerExecutionClock, IntegratesRampAndZeroFeedforwardHold) {
