@@ -61,6 +61,8 @@ public:
     config.enable_gate_crossing = declare_parameter("enable_gate_crossing", false);
     config.enable_planner_three_gate = declare_parameter("enable_planner_three_gate", false);
     config.planner_continuous_handoff = declare_parameter("planner_continuous_handoff",false);
+    config.next_gate_search_hint = declare_parameter("next_gate_search_hint", false);
+    config.next_gate_hint_vertical_rate_m_s = declare_parameter("next_gate_hint_vertical_rate_m_s", .30);
     config.planner_handoff_clearance_m = declare_parameter("planner_handoff_clearance_m",.30);
     config.planner_policy.post_distance_m = declare_parameter("planner_stopping_clearance_m",.50);
     config.planner_policy.maximum_speed_m_s = declare_parameter("planner_max_speed_m_s",.65);
@@ -313,12 +315,14 @@ public:
             msg->vxy_reset_counter,msg->vz_reset_counter,msg->heading_reset_counter};
           if (planner_frame_resets_ && *planner_frame_resets_!=counters) {
             planner_frame_->clear();mission_->set_planner_observation(std::nullopt);
+            mission_->invalidate_next_gate_hint(now().seconds());
           }
           planner_frame_resets_=counters;
           if (telemetry_.position_valid && msg->heading_good_for_control && !msg->dead_reckoning)
             planner_frame_->add_local({static_cast<double>(msg->timestamp_sample)*1e-6,
               {msg->x,msg->y,msg->z},msg->heading});
-          else { planner_frame_->clear();mission_->set_planner_observation(std::nullopt); }
+          else { planner_frame_->clear();mission_->set_planner_observation(std::nullopt);
+            mission_->invalidate_next_gate_hint(now().seconds()); }
         }
         reset_counters_ = EstimatorResetCounters{
           msg->xy_reset_counter, msg->z_reset_counter,
@@ -429,6 +433,13 @@ public:
         telemetry_.gate_guidance_observation_shape =
           expected_shape == GateShape::Unknown ?
           telemetry_.gate_shape : expected_shape;
+        auto view=telemetry_;
+        const auto received=now();
+        view.position_age_s=position_received_ ? (received-last_position_rx_).seconds() :
+          std::numeric_limits<double>::infinity();
+        if(msg->header.stamp.nanosec<1000000000U)
+          mission_->observe_next_gate_hint(static_cast<double>(msg->header.stamp.sec)+
+            1e-9*msg->header.stamp.nanosec,received.seconds(),view);
       });
     gate_guidance_valid_sub_ = create_subscription<std_msgs::msg::Bool>(
       gate_guidance_valid_topic, 10,
@@ -499,6 +510,7 @@ public:
       "~/continuous_trajectory_active", rclcpp::QoS(10).reliable());
     continuous_trajectory_speed_scale_pub_ = create_publisher<std_msgs::msg::Float64>(
       "~/continuous_trajectory_speed_scale", rclcpp::QoS(10).reliable());
+    next_gate_hint_pub_=create_publisher<std_msgs::msg::Float64MultiArray>("~/next_gate_hint",10);
     planner_tracking_pub_=create_publisher<std_msgs::msg::Float64MultiArray>("~/planner_tracking",10);
     planner_active_pub_=create_publisher<std_msgs::msg::Bool>("~/planner_active",10);
     planner_status_pub_=create_publisher<std_msgs::msg::String>("~/planner_status",rclcpp::QoS(1).transient_local());
@@ -650,6 +662,11 @@ private:
     std_msgs::msg::Float64MultiArray tracking;
     tracking.data.assign(output.planner_tracking_diagnostics.begin(),output.planner_tracking_diagnostics.end());
     planner_tracking_pub_->publish(tracking);
+    const auto hint=mission_->next_gate_hint();
+    std_msgs::msg::Float64MultiArray hint_message;
+    hint_message.data={hint.valid?1.:0.,hint.source_time_s,1.,
+      static_cast<double>(hint.observations),hint.center[0],hint.center[1],hint.center[2]};
+    next_gate_hint_pub_->publish(hint_message);
     const auto status=mission_->planner_status();
     if(status!=last_planner_status_) {
       std_msgs::msg::String message;message.data=status;planner_status_pub_->publish(message);
@@ -855,6 +872,7 @@ private:
   rclcpp::Subscription<racing_interfaces::msg::UnifiedPassageShadow>::SharedPtr planner_sub_;
   rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr planner_active_pub_;
   rclcpp::Publisher<std_msgs::msg::Float64MultiArray>::SharedPtr planner_tracking_pub_;
+  rclcpp::Publisher<std_msgs::msg::Float64MultiArray>::SharedPtr next_gate_hint_pub_;
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr planner_status_pub_;
   std::string last_planner_status_;
   std::unique_ptr<PlannerFrameAdapter> planner_frame_;

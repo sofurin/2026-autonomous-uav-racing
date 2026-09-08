@@ -5774,3 +5774,171 @@ TEST(MissionController, PlannerFeedbackRequiresExplicitControllerAlignedTrial) {
   config.planner_policy.allow_controller_aligned_trial=false;
   EXPECT_THROW(MissionController{config},std::invalid_argument);
 }
+
+
+TEST(MissionController, NextGateHintUsesBriefHigherGateAfterStoppingWithoutAuthorizingCrossing)
+{
+  HandoffReferenceFollower f;
+  f.config.next_gate_search_hint=true;
+  f.config.gate_search_vertical_rate_m_s=.15;
+  f.config.next_gate_hint_vertical_rate_m_s=.30;
+  f.mission=MissionController{f.config};
+  f.initialize();
+  bool observed=false;
+  while(f.now<20. && f.mission.target_epoch()==0) {
+    f.observe(0);
+    f.update();
+    if(!observed && f.mission.state()==MissionState::GateCross && f.telemetry.x>.7) {
+      auto view=f.telemetry;
+      view.gate_forward_distance_m=3.-view.x;
+      view.gate_horizontal_error_m=-view.y;
+      view.gate_vertical_error_m=-1.6-view.z;
+      view.gate_guidance_observation_shape=GateShape::Rectangle;
+      f.mission.observe_next_gate_hint(f.now,f.now,view);
+      observed=true;
+      ASSERT_TRUE(f.mission.next_gate_hint().valid);
+    }
+  }
+  ASSERT_TRUE(observed);
+  ASSERT_EQ(f.mission.target_epoch(),1U);
+  while(f.now<25. && f.mission.state()!=MissionState::GateSearchHold) {
+    f.observe(1,false);auto o=f.update();
+    EXPECT_NEAR(o.target_z,-1.,.01); // No modification of the active stopping spline.
+  }
+  ASSERT_EQ(f.mission.state(),MissionState::GateSearchHold);
+  const double start=f.now;
+  const double x=f.telemetry.x,y=f.telemetry.y;
+  while(f.now<start+1.) {
+    f.observe(1,false);auto o=f.update();
+    EXPECT_EQ(f.mission.state(),MissionState::GateSearchHold);
+    EXPECT_EQ(f.mission.target_epoch(),1U);
+    EXPECT_FALSE(o.planner_trajectory_active);
+    EXPECT_NEAR(o.target_x,x,1e-9);EXPECT_NEAR(o.target_y,y,1e-9);
+  }
+  EXPECT_LT(f.telemetry.z,-1.25);
+  EXPECT_GT(f.telemetry.z,-1.32);
+}
+
+namespace {
+HandoffReferenceFollower hint_flight() {
+  HandoffReferenceFollower f;
+  f.config.next_gate_search_hint=true;
+  f.config.gate_search_vertical_rate_m_s=.15;
+  f.mission=MissionController{f.config};
+  f.initialize();
+  while(f.now<20. && f.mission.state()!=MissionState::GateCross) {f.observe(0);f.update();}
+  return f;
+}
+Telemetry higher_gate_view(const HandoffReferenceFollower& f) {
+  auto t=f.telemetry;t.gate_forward_distance_m=3.-t.x;
+  t.gate_horizontal_error_m=-t.y;t.gate_vertical_error_m=-1.6-t.z;
+  t.gate_guidance_observation_shape=GateShape::Rectangle;return t;
+}
+}
+
+TEST(MissionController, NextGateHintRejectsCurrentWrongShapeLateAndOutOfBoundaryObservations) {
+  auto f=hint_flight();auto t=higher_gate_view(f);
+  for(int bad=0;bad<9;++bad) {
+    auto v=t;double source=f.now;
+    if(bad==0) {v.gate_forward_distance_m=1.-v.x;}
+    if(bad==1) v.gate_guidance_observation_shape=GateShape::Circle;
+    if(bad==2) source-=.2;
+    if(bad==3) source+=.01;
+    if(bad==4) v.position_age_s=.2;
+    if(bad==5) v.gate_vertical_error_m=-5.;
+    if(bad==6) v.gate_horizontal_error_m=2.;
+    if(bad==7) v.position_age_s=-.01;
+    if(bad==8) v.position_age_s=std::numeric_limits<double>::quiet_NaN();
+    f.mission.observe_next_gate_hint(source,f.now,v);
+    EXPECT_FALSE(f.mission.next_gate_hint().valid)<<bad;
+  }
+  f.mission.observe_next_gate_hint(f.now,f.now,t);
+  ASSERT_TRUE(f.mission.next_gate_hint().valid);
+  EXPECT_NEAR(f.mission.next_gate_hint().center[2],-1.6,1e-12);
+  // Invalid frame following a brief valid event must not erase the cue.
+  f.telemetry.gate_guidance_valid=false;
+  f.mission.update(f.now,f.telemetry);
+  EXPECT_TRUE(f.mission.next_gate_hint().valid);
+  EXPECT_EQ(f.mission.target_epoch(),0U);
+}
+
+TEST(MissionController, NextGateHintCannotRefreshDuplicateOrSurviveResetOrConflict) {
+  auto f=hint_flight();auto t=higher_gate_view(f);
+  const double stamp=f.now;
+  f.mission.observe_next_gate_hint(stamp,stamp,t);
+  f.mission.observe_next_gate_hint(stamp,stamp+.02,t);
+  EXPECT_EQ(f.mission.next_gate_hint().observations,1U);
+  auto other=t;other.gate_vertical_error_m+=.5;
+  f.mission.observe_next_gate_hint(stamp+.03,stamp+.03,other);
+  EXPECT_FALSE(f.mission.next_gate_hint().valid);
+  f.mission.observe_next_gate_hint(stamp+.04,stamp+.04,t);
+  ASSERT_TRUE(f.mission.next_gate_hint().valid);
+  f.mission.invalidate_next_gate_hint(stamp+.05);
+  f.mission.observe_next_gate_hint(stamp+.04,stamp+.06,t);
+  EXPECT_FALSE(f.mission.next_gate_hint().valid);
+}
+
+TEST(MissionController, NextGateHintExpiresAndCannotBypassVioHold) {
+  auto f=hint_flight();
+  while(f.now<20. && f.telemetry.x<.7) {f.observe(0);f.update();}
+  auto t=higher_gate_view(f);
+  f.mission.observe_next_gate_hint(f.now,f.now,t);const double stamp=f.now;
+  while(f.now<25. && f.mission.state()!=MissionState::GateSearchHold) {
+    f.observe(f.mission.target_epoch(),false);f.update();
+  }
+  ASSERT_EQ(f.mission.state(),MissionState::GateSearchHold);
+  ASSERT_TRUE(f.mission.next_gate_hint().valid);
+  const double z=f.previous.target_z;
+  f.telemetry.vio_prediction_error_ratio=.9;
+  for(int i=0;i<20;++i) {f.observe(1,false);auto o=f.update();EXPECT_DOUBLE_EQ(o.target_z,z);}
+  f.telemetry.vio_prediction_error_ratio=0.;
+  while(f.now<stamp+7.02) {f.observe(1,false);f.update();}
+  EXPECT_FALSE(f.mission.next_gate_hint().valid);
+  EXPECT_EQ(f.mission.target_epoch(),1U);
+}
+
+TEST(MissionController, NextGateHintDisabledAndDifferentShapeSequenceKeepOldBehavior) {
+  HandoffReferenceFollower f;f.initialize();
+  while(f.now<20. && f.mission.state()!=MissionState::GateCross) {f.observe(0);f.update();}
+  f.mission.observe_next_gate_hint(f.now,f.now,higher_gate_view(f));
+  EXPECT_FALSE(f.mission.next_gate_hint().valid);
+  auto c=continuous_handoff_test_config();c.next_gate_search_hint=true;
+  c.next_gate_hint_vertical_rate_m_s=.31;
+  EXPECT_THROW(MissionController{c},std::invalid_argument);
+  c.next_gate_hint_vertical_rate_m_s=.30;c.planner_continuous_handoff=false;
+  EXPECT_THROW(MissionController{c},std::invalid_argument);
+}
+
+
+TEST(MissionController, NextGateHintAcceptsRecorded1728BriefObservationAsSearchCueOnly) {
+  auto f=hint_flight();
+  // Recorded geometry rigidly moved into the fixture's gate frame. This is a
+  // snapshot admission test, not a replay of vehicle/camera motion after edits.
+  f.config.max_horizontal_distance_m=10.;f.mission=MissionController{f.config};
+  f.telemetry=valid_telemetry();f.now=.6;f.initialize();
+  while(f.now<20. && f.telemetry.x<.2) {f.observe(0);f.update();}
+  auto v=f.telemetry;
+  v.x=1.0178424464222906;v.y=-.01573419687647528;v.z=-.968897376168744;
+  v.heading=.004535555839538574;v.position_age_s=.01057887077331543;
+  v.gate_forward_distance_m=2.012712883117449;
+  v.gate_horizontal_error_m=-.165485473749718;
+  v.gate_vertical_error_m=-.6356867353307141;
+  v.gate_guidance_observation_shape=GateShape::Rectangle;
+  f.mission.observe_next_gate_hint(f.now-.04695572274633786,f.now,v);
+  const auto hint=f.mission.next_gate_hint();
+  ASSERT_TRUE(hint.valid);
+  EXPECT_EQ(hint.observations,1U);
+  EXPECT_NEAR(hint.center[2],-1.6045841114994581,1e-10);
+  EXPECT_EQ(f.mission.target_epoch(),0U);
+  EXPECT_EQ(f.mission.state(),MissionState::GateCross);
+}
+
+TEST(MissionController, NextGateHintRejectsRectangleCueWhenNextGateIsCircle) {
+  auto f=hint_flight();f.config.task_sequence={GateShape::Rectangle,GateShape::Circle,GateShape::Rectangle};
+  f.mission=MissionController{f.config};f.telemetry=valid_telemetry();f.now=.6;
+  f.telemetry.gate_shape=GateShape::Rectangle;f.initialize();
+  while(f.now<20. && f.mission.state()!=MissionState::GateCross) {f.observe(0);f.update();}
+  ASSERT_EQ(f.mission.state(),MissionState::GateCross);
+  f.mission.observe_next_gate_hint(f.now,f.now,higher_gate_view(f));
+  EXPECT_FALSE(f.mission.next_gate_hint().valid);
+}

@@ -135,6 +135,8 @@ struct MissionConfig
   bool enable_gate_crossing{false};
   bool enable_planner_three_gate{false};
   bool planner_continuous_handoff{false};
+  bool next_gate_search_hint{false};
+  double next_gate_hint_vertical_rate_m_s{.30};
   double planner_handoff_clearance_m{.30};
   PlannerCrossingPolicy planner_policy{};
   bool enable_gate_alignment{false};
@@ -282,6 +284,14 @@ struct Telemetry
   GateShape gate_shape{GateShape::Unknown};
 };
 
+struct NextGateSearchHint
+{
+  bool valid{false};
+  double source_time_s{-1.};
+  std::array<double,3> center{};
+  std::uint32_t observations{0};
+};
+
 struct MissionOutput
 {
   bool publish_setpoint{false};
@@ -318,11 +328,17 @@ public:
   std::size_t target_epoch() const;
   GateTargetMemory target_memory() const;
   void set_planner_observation(std::optional<PlannerObservation> observation);
+  void observe_next_gate_hint(double source_s, double now_s, const Telemetry & view);
+  void invalidate_next_gate_hint(double now_s);
+  NextGateSearchHint next_gate_hint() const { return next_gate_hint_; }
   const std::string & planner_status() const { return planner_status_; }
   bool within_flight_boundary(const Telemetry & telemetry) const;
   static const char * state_name(MissionState state);
 
 private:
+  NextGateSearchHint next_gate_hint_{};
+  double next_gate_hint_not_before_s_{-1.};
+  bool use_next_gate_hint(double now_s, const Telemetry & telemetry);
   bool begin_planner_crossing(double now_s, const Telemetry & telemetry);
   bool planner_gate_cleared(const Telemetry & telemetry) const;
   bool try_planner_handoff(double now_s, const Telemetry & telemetry);

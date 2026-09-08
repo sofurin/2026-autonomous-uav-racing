@@ -235,6 +235,11 @@ std::vector<ArenaVertex> parse_arena_polygon(const std::string & coordinates)
 MissionController::MissionController(MissionConfig config)
 : config_(std::move(config))
 {
+  if(config_.next_gate_search_hint &&
+    (!config_.planner_continuous_handoff || !config_.planner_policy.allow_controller_aligned_trial ||
+    !std::isfinite(config_.next_gate_hint_vertical_rate_m_s) ||
+    config_.next_gate_hint_vertical_rate_m_s<=0. || config_.next_gate_hint_vertical_rate_m_s>.30))
+    throw std::invalid_argument("next-gate search hint requires aligned continuous trial and rate in (0, .30]");
   if (config_.planner_continuous_handoff &&
     (!config_.enable_planner_three_gate || !config_.planner_policy.allow_controller_aligned_trial ||
     !std::isfinite(config_.planner_handoff_clearance_m) ||
@@ -455,6 +460,7 @@ bool MissionController::start(const double now_s)
   gate_acquire_last_observation_s_ = -1.0;
   gate_acquire_observation_times_s_.clear();
   target_memory_ = GateTargetMemory{};
+  invalidate_next_gate_hint(now_s);
   completed_gate_centers_.clear();
   inter_gate_ready_s_ = 0.0;
   gate_cross_start_x_ = 0.0;
@@ -475,6 +481,11 @@ bool MissionController::start(const double now_s)
 
 MissionOutput MissionController::update(const double now_s, const Telemetry & telemetry)
 {
+  if(next_gate_hint_.valid && (!std::isfinite(now_s) ||
+    now_s<next_gate_hint_.source_time_s || now_s-next_gate_hint_.source_time_s>7. ||
+    !position_is_fresh(telemetry) || !telemetry.vio_sanity_ok ||
+    !telemetry.heading_good_for_control || telemetry.dead_reckoning))
+    invalidate_next_gate_hint(now_s);
   if (state_ == MissionState::Standby || state_ == MissionState::Complete ||
     state_ == MissionState::Aborted)
   {
@@ -1273,6 +1284,7 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
           search_last_update_s_ = now_s;
           if (planner_witness_ && config_.planner_continuous_handoff) {
             inter_gate_ready_s_=now_s;
+            if(config_.next_gate_search_hint) search_is_reacquisition_=false;
             planner_observation_.reset();
             gate_guidance_not_before_s_=now_s;
             last_gate_guidance_observation_sequence_=telemetry.gate_guidance_observation_sequence;
@@ -1715,6 +1727,85 @@ bool MissionController::gate_trajectory_can_start(const Telemetry & telemetry) c
 void MissionController::set_planner_observation(std::optional<PlannerObservation> observation)
 {
   planner_observation_=std::move(observation);
+}
+
+void MissionController::observe_next_gate_hint(
+  const double source_s, const double now_s, const Telemetry & view)
+{
+  // A weak search cue, not an admitted gate. The selected-guidance channel
+  // only proves the current shape: limit this first slice to rectangle 1 -> 2.
+  if (!config_.next_gate_search_hint || !config_.planner_continuous_handoff ||
+    !config_.planner_policy.allow_controller_aligned_trial || !planner_witness_ ||
+    state_!=MissionState::GateCross || completed_gate_count_!=0U || effective_gate_count()<2U ||
+    (!config_.task_sequence.empty() && (config_.task_sequence[0]!=GateShape::Rectangle ||
+    config_.task_sequence[1]!=GateShape::Rectangle)) ||
+    view.gate_guidance_observation_shape!=GateShape::Rectangle ||
+    !std::isfinite(source_s) || !std::isfinite(now_s) || source_s>now_s ||
+    now_s-source_s>.10 || source_s<=phase_started_s_ ||
+    source_s<=next_gate_hint_not_before_s_ ||
+    !position_is_fresh(view) || !std::isfinite(view.position_age_s) ||
+    view.position_age_s<0. || view.position_age_s>.10 ||
+    !view.vio_sanity_ok || !view.heading_good_for_control || view.dead_reckoning ||
+    !std::isfinite(view.z) || !std::isfinite(view.gate_vertical_error_m) ||
+    view.gate_forward_distance_m<=.25 || view.gate_forward_distance_m>4.) return;
+  GateWorldCenter center{};
+  if(!guidance_world_center(view,center)) return;
+  const double z=view.z+view.gate_vertical_error_m;
+  if(z>home_z_-std::max(0.,config_.gate_search_vertical_min_altitude_m)) return;
+  const double dx=center.x_m-active_gate_center_.x_m;
+  const double dy=center.y_m-active_gate_center_.y_m;
+  const double c=std::cos(active_gate_heading_), sn=std::sin(active_gate_heading_);
+  // Exclude the active gate and off-row detections without changing its lock.
+  if(dx*c+dy*sn<1. || std::abs(-dx*sn+dy*c)>1. ||
+    std::abs(z-active_gate_center_z_)>1. ||
+    !target_within_flight_boundary(center.x_m,center.y_m,z) ||
+    source_s<=next_gate_hint_.source_time_s) return;
+  if(next_gate_hint_.valid && now_s-next_gate_hint_.source_time_s<=7. &&
+    std::hypot(center.x_m-next_gate_hint_.center[0],center.y_m-next_gate_hint_.center[1],
+      z-next_gate_hint_.center[2])>.30) {
+    // Contradictory far observations must not pick an arbitrary search height.
+    invalidate_next_gate_hint(now_s);
+    return;
+  }
+  if(!next_gate_hint_.valid || now_s-next_gate_hint_.source_time_s>7.)
+    next_gate_hint_={};
+  next_gate_hint_.valid=true;
+  next_gate_hint_.source_time_s=source_s;
+  next_gate_hint_.center={center.x_m,center.y_m,z};
+  ++next_gate_hint_.observations;
+}
+
+void MissionController::invalidate_next_gate_hint(const double now_s)
+{
+  next_gate_hint_={};
+  next_gate_hint_not_before_s_=now_s;
+}
+
+bool MissionController::use_next_gate_hint(const double now_s, const Telemetry & telemetry)
+{
+  if(!config_.next_gate_search_hint || !next_gate_hint_.valid ||
+    completed_gate_count_!=1U || state_!=MissionState::GateSearchHold ||
+    search_is_reacquisition_ || planner_witness_) return false;
+  const double age=now_s-next_gate_hint_.source_time_s;
+  const double dt=now_s-search_last_update_s_;
+  const auto& center=next_gate_hint_.center;
+  const double ahead=(center[0]-telemetry.x)*std::cos(gate_reference_heading_)+
+    (center[1]-telemetry.y)*std::sin(gate_reference_heading_);
+  if(!std::isfinite(age) || age<0. || age>7. || !std::isfinite(dt) || dt<0. ||
+    ahead<=.25 || !target_within_flight_boundary(center[0],center[1],center[2])) {
+    invalidate_next_gate_hint(now_s);return false;
+  }
+  const double step=config_.next_gate_hint_vertical_rate_m_s*
+    std::clamp(vio_search_rate_scale(telemetry),0.,1.)*std::min(dt,.1);
+  const double next=moved_towards(gate_search_hold_z_,center[2],step);
+  if(!target_within_flight_boundary(gate_search_hold_x_,gate_search_hold_y_,next)) {
+    invalidate_next_gate_hint(now_s);return false;
+  }
+  gate_search_hold_z_=next;
+  search_last_update_s_=now_s;
+  // Keep horizontal position and heading; no candidate or alignment evidence
+  // is synthesized. Fresh guidance still owns all passage admission.
+  return true;
 }
 
 bool MissionController::planner_gate_cleared(const Telemetry& telemetry) const
@@ -2368,6 +2459,7 @@ void MissionController::update_gate_search_vertical_target(
 void MissionController::update_search_heading(
   const double now_s, const Telemetry & telemetry)
 {
+  if(use_next_gate_hint(now_s,telemetry)) return;
   const double rate = std::max(0.0, config_.gate_search_yaw_rate_rad_s);
   const double previous_update_s = search_last_update_s_;
   search_last_update_s_ = now_s;
@@ -3171,6 +3263,9 @@ void MissionController::transition(const MissionState next, const double now_s)
     row_updated_s_ = now_s;
     row_settled_since_s_ = -1.0;
   }
+  if(next==MissionState::GateAlign || next==MissionState::AbortLanding ||
+    next==MissionState::Aborted || next==MissionState::Complete)
+    invalidate_next_gate_hint(now_s);
   state_ = next;
   phase_started_s_ = now_s;
   if (next == MissionState::GateSearchHold) {
