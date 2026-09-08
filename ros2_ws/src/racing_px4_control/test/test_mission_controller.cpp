@@ -6030,3 +6030,219 @@ TEST(MissionController, RememberedHandoffRequiresExplicitTrialAndRectangleSequen
   c.task_sequence={GateShape::Rectangle,GateShape::Rectangle};c.planner_continuous_handoff=false;
   EXPECT_THROW(MissionController{c},std::invalid_argument);
 }
+
+
+namespace {
+HandoffReferenceFollower candidate_approach_flight(bool enabled=true) {
+  HandoffReferenceFollower f;
+  f.config.planner_remembered_handoff=true;
+  f.config.planner_candidate_approach=enabled;
+  f.config.planner_policy.maximum_speed_m_s=1.;
+  f.config.planner_policy.maximum_acceleration_m_s2=1.5;
+  f.config.planner_policy.cross_track_feedback=true;
+  f.config.task_sequence={GateShape::Rectangle,GateShape::Rectangle,GateShape::Circle};
+  f.mission=MissionController(f.config);f.initialize();
+  f.telemetry.gate_shape=GateShape::Rectangle;
+  f.telemetry.gate_guidance_observation_shape=GateShape::Rectangle;
+  return f;
+}
+void observe_two_candidate_frames(HandoffReferenceFollower& f) {
+  // Latest flight had two consistent images separated by only one camera period.
+  // They are a cue for an approach, never four-frame crossing confirmation.
+  for(const double offset:{.033,0.}) {
+    const double source=f.now-offset;
+    f.mission.observe_forward_gates(source,f.now,{remembered_detection(source)},f.telemetry);
+  }
+}
+std::optional<racing_px4_control::RememberedHandoffRequest>
+two_frame_candidate_request(HandoffReferenceFollower& f) {
+  bool observed=false;
+  for(int i=0;i<1400;++i) {
+    f.observe(0,f.mission.target_epoch()==0);f.update();
+    if(!observed && f.mission.state()==MissionState::GateCross && f.telemetry.x>=1.) {
+      observe_two_candidate_frames(f);observed=true;
+    }
+    if(auto request=f.mission.take_remembered_handoff_request(f.now,f.telemetry)) return request;
+    if(f.mission.target_epoch()!=0) break;
+  }
+  return {};
+}
+}
+
+TEST(MissionController, TwoFrameCandidateMovesToStandOffWithoutAuthorizingSecondCrossing) {
+  auto f=candidate_approach_flight();
+  const auto request=two_frame_candidate_request(f);
+  ASSERT_TRUE(request)<<f.mission.planner_status();
+  ASSERT_TRUE(request->approach_only);
+  auto result=racing_px4_control::prepare_stopping_tail_preview(request->active,request->current,
+    request->next,request->elapsed_s,request->lead_s,request->now_s,request->policy,
+    request->approach_only);
+  ASSERT_TRUE(result.witness)<<result.reason;
+  const auto& path=result.witness->trajectory();
+  const auto seam=request->active.trajectory().sample_at(result.seam_elapsed_s);
+  const auto begin=path.sample_at(0.);const auto end=path.sample_at(path.duration_s());
+  ASSERT_TRUE(seam);ASSERT_TRUE(begin);ASSERT_TRUE(end);
+  for(int i=0;i<3;++i) {
+    EXPECT_NEAR(begin->translation.position[i],seam->translation.position[i],1e-7);
+    EXPECT_NEAR(begin->translation.velocity[i],seam->translation.velocity[i],1e-7);
+    EXPECT_NEAR(begin->translation.acceleration[i],seam->translation.acceleration[i],1e-7);
+    EXPECT_NEAR(end->translation.position[i],request->next.target[i]+.90*request->next.normal[i],1e-7);
+    EXPECT_NEAR(end->translation.velocity[i],0.,1e-7);
+    EXPECT_NEAR(end->translation.acceleration[i],0.,1e-7);
+  }
+  for(const auto& point:path.translation_control_points_m()) {
+    double stand_off=0.;
+    for(int i=0;i<3;++i)stand_off+=(point[i]-request->next.target[i])*request->next.normal[i];
+    EXPECT_GE(stand_off,.90-1e-7);
+  }
+  EXPECT_LE(result.witness->bounds().maximum_returned_velocity_field_norm_m_s,.8+1e-7);
+  EXPECT_LE(result.witness->bounds().maximum_returned_acceleration_field_norm_m_s2,1.+1e-7);
+  f.mission.submit_remembered_handoff(request->id,std::move(result));
+  bool approached=false;
+  const double deadline=f.now+25.;
+  while(f.now<deadline && f.mission.state()!=MissionState::GateSearchHold) {
+    f.observe(0,f.mission.target_epoch()==0);
+    const auto out=f.update();
+    ASSERT_NE(f.mission.state(),MissionState::AbortLanding)<<f.mission.reason();
+    EXPECT_LE(f.mission.target_epoch(),1U);
+    if(f.mission.target_epoch()==1U) {
+      EXPECT_NE(f.mission.state(),MissionState::GateCross);
+      EXPECT_LE(out.target_x,2.10+1e-7);
+      if(out.target_x>1.90) {
+        approached=true;
+        if(f.mission.state()!=MissionState::GateSearchHold)
+          EXPECT_EQ(f.mission.state(),MissionState::PostGateAcquire);
+      }
+    }
+  }
+  EXPECT_TRUE(approached); // Original stopping tail ends at x=1.8, before this cue.
+  EXPECT_EQ(f.mission.state(),MissionState::GateSearchHold);
+  EXPECT_EQ(f.mission.target_epoch(),1U);
+  EXPECT_NEAR(f.telemetry.x,2.10,.03);
+}
+
+TEST(MissionController, TwoFrameCandidateOptOutRetainsOriginalStoppingTail) {
+  auto f=candidate_approach_flight(false);
+  EXPECT_FALSE(two_frame_candidate_request(f));
+  while(f.now<25. && f.mission.state()!=MissionState::GateSearchHold) {
+    f.observe(0,false);f.update();
+    EXPECT_FALSE(f.mission.take_remembered_handoff_request(f.now,f.telemetry));
+    EXPECT_LE(f.mission.target_epoch(),1U);
+  }
+  EXPECT_EQ(f.mission.state(),MissionState::GateSearchHold);
+  EXPECT_EQ(f.mission.target_epoch(),1U);
+  EXPECT_NEAR(f.telemetry.x,1.80,.03);
+}
+
+TEST(MissionController, CandidateConflictInvalidationWrongIdAndLateResultCannotReplaceStoppingTail) {
+  for(int fault=0;fault<4;++fault) {
+    SCOPED_TRACE(fault);
+    auto f=candidate_approach_flight();
+    const auto request=two_frame_candidate_request(f);
+    ASSERT_TRUE(request);ASSERT_TRUE(request->approach_only);
+    auto result=racing_px4_control::prepare_stopping_tail_preview(request->active,request->current,
+      request->next,request->elapsed_s,request->lead_s,request->now_s,request->policy,true);
+    ASSERT_TRUE(result.witness)<<result.reason;
+    if(fault==0) {
+      auto conflict=remembered_detection(f.now+.001);conflict.gate.target[2]-=.35;
+      f.mission.observe_forward_gates(f.now+.001,f.now+.001,{conflict},f.telemetry);
+    }
+    if(fault==1)f.mission.invalidate_next_gate_hint(f.now); // Changed localization generation.
+    if(fault!=3)f.mission.submit_remembered_handoff(request->id+(fault==2?1:0),std::move(result));
+    for(int i=0;i<800 && f.mission.state()!=MissionState::GateSearchHold;++i) {
+      f.observe(0,f.mission.target_epoch()==0);const auto out=f.update();
+      ASSERT_NE(f.mission.state(),MissionState::AbortLanding)<<f.mission.reason();
+      EXPECT_LE(out.target_x,1.80+1e-7);
+      EXPECT_LE(f.mission.target_epoch(),1U);
+      if(f.mission.target_epoch()==1U)EXPECT_NE(f.mission.state(),MissionState::GateCross);
+      if(fault==3 && i==100)f.mission.submit_remembered_handoff(request->id,std::move(result));
+    }
+    EXPECT_EQ(f.mission.state(),MissionState::GateSearchHold);
+    EXPECT_NEAR(f.telemetry.x,1.80,.03);
+  }
+}
+
+
+TEST(MissionController, CandidateRequestRejectsCrossingWitnessEvenWithMatchingIdAndSeam) {
+  auto f=candidate_approach_flight();
+  const auto request=two_frame_candidate_request(f);
+  ASSERT_TRUE(request);ASSERT_TRUE(request->approach_only);
+  // Simulate a worker that accidentally forgot the approach_only argument.
+  // The witness has valid dynamics and the exact requested PVA seam, but its
+  // terminal point is beyond the unconfirmed gate. Admission must recheck it.
+  auto wrong_result=racing_px4_control::prepare_stopping_tail_preview(request->active,
+    request->current,request->next,request->elapsed_s,request->lead_s,request->now_s,
+    request->policy,false);
+  ASSERT_TRUE(wrong_result.witness)<<wrong_result.reason;
+  const auto& path=wrong_result.witness->trajectory();
+  const auto begin=path.sample_at(0.);
+  const auto seam=request->active.trajectory().sample_at(wrong_result.seam_elapsed_s);
+  const auto end=path.sample_at(path.duration_s());
+  ASSERT_TRUE(begin);ASSERT_TRUE(seam);ASSERT_TRUE(end);
+  for(int i=0;i<3;++i) {
+    EXPECT_NEAR(begin->translation.position[i],seam->translation.position[i],1e-7);
+    EXPECT_NEAR(begin->translation.velocity[i],seam->translation.velocity[i],1e-7);
+    EXPECT_NEAR(begin->translation.acceleration[i],seam->translation.acceleration[i],1e-7);
+  }
+  double terminal_stand_off=0.;
+  for(int i=0;i<3;++i)
+    terminal_stand_off+=(end->translation.position[i]-request->next.target[i])*request->next.normal[i];
+  ASSERT_LT(terminal_stand_off,0.);
+  f.mission.submit_remembered_handoff(request->id,std::move(wrong_result));
+  for(int i=0;i<800 && f.mission.state()!=MissionState::GateSearchHold;++i) {
+    f.observe(0,f.mission.target_epoch()==0);const auto out=f.update();
+    ASSERT_NE(f.mission.state(),MissionState::AbortLanding)<<f.mission.reason();
+    EXPECT_NE(f.mission.planner_status(),"candidate_approach_executing_gate_2");
+    EXPECT_LE(out.target_x,1.80+1e-7);
+    EXPECT_LE(f.mission.target_epoch(),1U);
+    if(f.mission.target_epoch()==1U)EXPECT_NE(f.mission.state(),MissionState::GateCross);
+  }
+  EXPECT_EQ(f.mission.state(),MissionState::GateSearchHold);
+  EXPECT_EQ(f.mission.target_epoch(),1U);
+  EXPECT_NEAR(f.telemetry.x,1.80,.03);
+}
+
+TEST(MissionController, ConfirmedFramesUpgradePendingApproachAndInvalidateItsWorkerResult) {
+  auto f=candidate_approach_flight();
+  const auto approach=two_frame_candidate_request(f);
+  ASSERT_TRUE(approach);ASSERT_TRUE(approach->approach_only);
+  auto old_result=racing_px4_control::prepare_stopping_tail_preview(approach->active,
+    approach->current,approach->next,approach->elapsed_s,approach->lead_s,approach->now_s,
+    approach->policy,true);
+  ASSERT_TRUE(old_result.witness)<<old_result.reason;
+  const double first_two_received=f.now;
+  std::optional<racing_px4_control::RememberedHandoffRequest> crossing;
+  int extra_frames=0;
+  for(int i=0;i<30 && !crossing;++i) {
+    f.observe(0);f.update();
+    ASSERT_EQ(f.mission.state(),MissionState::GateCross);
+    if((extra_frames==0 && f.now-first_two_received>=.08) ||
+        (extra_frames==1 && f.now-first_two_received>=.17)) {
+      f.mission.observe_forward_gates(f.now,f.now,{remembered_detection(f.now)},f.telemetry);
+      ++extra_frames;
+    }
+    crossing=f.mission.take_remembered_handoff_request(f.now,f.telemetry);
+  }
+  ASSERT_EQ(extra_frames,2);
+  ASSERT_TRUE(crossing)<<f.mission.planner_status();
+  EXPECT_FALSE(crossing->approach_only);
+  EXPECT_NE(crossing->id,approach->id);
+  auto crossing_result=racing_px4_control::prepare_stopping_tail_preview(crossing->active,
+    crossing->current,crossing->next,crossing->elapsed_s,crossing->lead_s,crossing->now_s,
+    crossing->policy,crossing->approach_only);
+  ASSERT_TRUE(crossing_result.witness)<<crossing_result.reason;
+  f.mission.submit_remembered_handoff(crossing->id,std::move(crossing_result));
+  // The older worker finishes last. It must neither overwrite nor invalidate
+  // the new accepted result, even though it belongs to the same visual target.
+  f.mission.submit_remembered_handoff(approach->id,std::move(old_result));
+  bool adopted=false;
+  for(int i=0;i<300 && !adopted;++i) {
+    f.observe(0,f.mission.target_epoch()==0);f.update();
+    ASSERT_NE(f.mission.state(),MissionState::AbortLanding)<<f.mission.reason();
+    EXPECT_NE(f.mission.planner_status(),"candidate_approach_executing_gate_2");
+    adopted=f.mission.planner_status()=="remembered_handoff_executing_gate_2";
+  }
+  EXPECT_TRUE(adopted)<<f.mission.planner_status();
+  EXPECT_EQ(f.mission.target_epoch(),1U);
+  EXPECT_EQ(f.mission.state(),MissionState::GateCross);
+}

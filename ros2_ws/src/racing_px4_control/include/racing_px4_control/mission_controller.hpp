@@ -138,6 +138,7 @@ struct MissionConfig
   bool enable_planner_three_gate{false};
   bool planner_continuous_handoff{false};
   bool planner_remembered_handoff{false};
+  bool planner_candidate_approach{false};
   bool next_gate_search_hint{false};
   double next_gate_hint_vertical_rate_m_s{.30};
   double planner_handoff_clearance_m{.30};
@@ -321,6 +322,7 @@ struct RememberedHandoffRequest {
   PlannerObservation current, next;
   double elapsed_s, lead_s, now_s;
   PlannerCrossingPolicy policy;
+  bool approach_only{false};
 };
 
 class MissionController
@@ -356,6 +358,7 @@ private:
   std::optional<StoppingTailPreview> remembered_result_;
   std::uint64_t remembered_request_id_{0};
   double remembered_last_source_s_{-1.};
+  bool candidate_approach_active_{false};
   bool try_remembered_handoff(double now_s, const Telemetry& telemetry);
   void commit_planner_handoff(racing_planning::GlobalSplineContinuousWitness witness,
     const ControllerCrossingEnvelope& reference, const racing_planning::CanonicalTrajectorySample& seam,

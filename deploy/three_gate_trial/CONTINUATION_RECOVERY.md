@@ -36,8 +36,9 @@ on localhost domain 199 and output commands are remapped to test topics.
 
 This does **not** by itself solve the actual 20:49 first-to-second fallback:
 the prior source-order reconstruction found only about three eligible frames
-even with a 40 ms pose wait. Candidate-guided movement before full confirmation
-and earlier preview of the third gate remain separate work.
+even with a 40 ms pose wait. Candidate-guided movement before full confirmation is now implemented as an
+opt-in extension described in [CANDIDATE_APPROACH.md](CANDIDATE_APPROACH.md).
+Earlier preview of the third gate remains separate work.
 
 ## Avoiding a braking valley after the seam
 
@@ -46,7 +47,7 @@ The old candidate passes PVA, corridor and dynamics checks, but reaches only
 0.0414 m/s forward speed and spends 2.21 s below 0.20 m/s before the next gate.
 Its duration is 9.402 s. Merely matching PVA at the seam permits this behavior.
 
-For an already admitted continuation with forward speed above 0.10 m/s and
+For a continuation request with forward speed above 0.10 m/s and
 forward acceleration below -0.10 m/s², the planner checks a conservative forward
 speed floor: `min(0.20 m/s, 0.80 * initial_forward_speed)`.
 
@@ -55,31 +56,36 @@ the first break beyond the controller gate center plane. It therefore covers
 the interval continuously, not just a few sampled velocities. Deliberate braking
 at the terminal point beyond the gate remains allowed.
 
-If the original continuation cannot meet this floor, the planner tries at most
-75 additional candidates. Each adds an early position knot derived from the
-initial PVA and acceleration-recovery timescale. A bounded timing grid then
-varies the approach and departure durations. Every candidate must retain the
-exact initial PVA, zero terminal velocity/acceleration, original controller tube,
-and full continuous dynamics witness. Candidates longer than the original
-stopping trajectory are not considered. The first candidate meeting all checks
-is returned; if none qualifies, the original independently owned stopping
-witness is returned unchanged.
+If the original continuation cannot meet this floor, or its two-piece timing
+family finds no certified trajectory, the planner tries up to 150 additional
+candidates. Each adds an early position knot derived from the initial PVA.
+The first 75 recover forward braking; the second 75 are considered only with
+at least 0.10 m/s transverse velocity and allow lateral/height motion to settle
+before the gate. A bounded timing grid varies approach/departure duration.
+Every candidate retains the exact initial PVA, zero terminal derivatives,
+original controller tube and full continuous dynamics witness. When an original
+stopping witness exists, recovery duration is capped at its duration; otherwise
+the configured maximum applies. Failure returns that original witness unchanged
+or preserves rejection if no witness exists. Failure of one timing family is
+not proof that all trajectories in the original corridor are infeasible.
 
 In the recorded regression the resulting trajectory takes 5.852 s, has sampled
 minimum forward speed 0.2243 m/s, and spends no time below 0.20 m/s before the gate.
 Translation and yaw rotation of the scenario preserve the result. Nearby speed,
 acceleration and height cases exercise improved continuations, original-witness
-fallback, and unchanged rejection when the original tube cannot be certified.
+fallback, and independently checked controller-tube containment.
 
 The timing grid is a bounded candidate search, not a global time optimum or a
 proof that every physically feasible scenario has a non-stopping solution.
 Initial speed reduced by 10% still uses the original stopping fallback in the
-tested neighborhood. An additional +5 cm NED target-height variation is rejected
-by both the old and new implementations' original corridor check.
+tested neighborhood. The additional +5 cm NED target-height variation, previously rejected by the
+two-piece family, now has a fully certified recovery trajectory inside the
+unchanged tube. A separate narrow-tube case with excessive transverse stopping
+distance remains rejected by both candidate families.
 
 ## Verification and evidence
 
-- Final package build and all 269 gtest cases (eight executables) pass.
+- The earlier queue/forward-recovery package build and all 269 gtest cases (eight executables) pass.
 - Queue unit cases: late pose recovery exactly once; source-age/receipt deadline;
   repeated sources; epoch, history reset and clock rollback; bounded capacity.
 - Recorded regression: old implementation fails on the full-approach speed

@@ -14,9 +14,12 @@ assert os.environ.get('ROS_LOCALHOST_ONLY') == '1'
 assert os.environ.get('ROS_DOMAIN_ID') == '199'
 root=Path(os.environ.get("RACING_HANDOFF_TEST_OUTPUT", "/tmp/racing-remembered-handoff-ros"))
 root.mkdir(parents=True,exist_ok=True)
+candidate_mode=os.environ.get('RACING_HANDOFF_CANDIDATE_APPROACH')=='1'
+no_reacquire=os.environ.get('RACING_HANDOFF_CANDIDATE_NO_REACQUIRE')=='1'
 params=dict(allow_mission_start=True, auto_start=True, allow_arming_command=False,
     enable_gate_alignment=True,enable_gate_crossing=True,enable_planner_three_gate=True,
     planner_controller_aligned_trial=True,planner_continuous_handoff=True,planner_remembered_handoff=True,
+    planner_candidate_approach=candidate_mode,
     planner_cross_track_feedback=True,planner_max_speed_m_s=1.,planner_max_acceleration_m_s2=1.5,
     planner_stopping_clearance_m=.8,gate_cross_clearance_m=.8,planner_tracking_allowance_m=.16,
     planner_tracking_full_speed_fraction=.6,planner_tracking_hold_fraction=.9,
@@ -41,20 +44,23 @@ def publisher(cls,topic,qos=q):
 def send(cls,topic,msg,qos=q):publisher(cls,topic,qos).publish(msg)
 state='';status='';epoch=0;position=[0.,0.,0.];velocity=[0.,0.,0.];armed=False;offboard=False
 history=[];events=[];setpoints=[];commands=[];drop=False;adopted=False
-brief_view=os.environ.get('RACING_HANDOFF_BRIEF_VIEW')=='1'
+brief_view=candidate_mode or os.environ.get('RACING_HANDOFF_BRIEF_VIEW')=='1'
 delayed_pose=os.environ.get('RACING_HANDOFF_DELAYED_POSE')=='1'
 queue_status=[]
 brief_anchor=None;brief_sources=[]
+approached=False
 def on_state(m):
     global state
     if m.data!=state:events.append(dict(t=time.time(),state=m.data))
     state=m.data
 def on_status(m):
-    global status,drop,adopted
+    global status,drop,adopted,approached
     if m.data!=status:events.append(dict(t=time.time(),planner=m.data))
     status=m.data
     if status=='remembered_handoff_preparing':drop=True
     if status=='remembered_handoff_executing_gate_2':adopted=True
+    if status=='candidate_approach_executing_gate_2':approached=True
+    if candidate_mode and status=='continuous_handoff_executing_gate_2':adopted=True
 def on_epoch(m):
     global epoch
     epoch=m.data
@@ -79,6 +85,7 @@ try:
         assert process.poll() is None, 'node exited'
         for _ in range(12):rclpy.spin_once(node,timeout_sec=0.)
         now=time.time();history.append((now,position[:]))
+        if no_reacquire and approached and state=='gate_search_hold':break
         if state=='wait_for_arm':armed=True
         if state=='wait_for_offboard':offboard=True
         local_t,local_p=history[-2] if delayed_pose and len(history)>1 else history[-1]
@@ -96,29 +103,45 @@ try:
         odom=Odometry();odom.header.stamp=stamp(now);odom.pose.pose.orientation.w=1.
         for k in [0,7,14]:odom.pose.covariance[k]=.001
         send(Odometry,'/ov_msckf/odomimu',odom)
-        send(Bool,'/perception/square_gate/guidance_valid',Bool(data=epoch==0),10)
+        # A synthetic field-of-view condition: a new selected observation is
+        # available after approaching the higher second gate. This is an
+        # interface scenario, not a real-camera visibility prediction.
+        visible=epoch==0 or (candidate_mode and approached and not no_reacquire and
+                            epoch==1 and abs(position[2]+1.5)<.30)
+        goal=[1.,0.,-1.] if epoch==0 else [3.,.2,-1.5]
+        send(Bool,'/perception/square_gate/guidance_valid',Bool(data=visible),10)
         send(Bool,'/perception/square_gate/centered',Bool(data=True),10)
         send(String,'/perception/square_gate/shape',String(data='rectangle'),10)
         guide=Vector3Stamped();guide.header.stamp=stamp(now)
-        guide.vector.x=-position[1];guide.vector.y=-1.-position[2];guide.vector.z=max(0.,1.-position[0])
-        send(Vector3Stamped,'/perception/square_gate/guidance_error',guide,10)
+        guide.vector.x=goal[1]-position[1];guide.vector.y=goal[2]-position[2];guide.vector.z=max(0.,goal[0]-position[0])
+        if visible:send(Vector3Stamped,'/perception/square_gate/guidance_error',guide,10)
         normal=Vector3Stamped();normal.header.stamp=stamp(now);normal.vector.z=-1.
-        send(Vector3Stamped,'/perception/square_gate/normal',normal,10)
+        if visible:send(Vector3Stamped,'/perception/square_gate/normal',normal,10)
         # Delayed images use the recorded local pose at their source instant.
         old=next((x for x in reversed(history) if now-x[0]>=.04),None)
+        if candidate_mode:
+            # Put the synthetic image strictly inside a known, already
+            # published pose bracket. Exact float timestamps at a local-sample
+            # boundary can otherwise land just outside it after ns/us rounding.
+            bracket=next(((a,b) for a,b in reversed(list(zip(history,history[1:])))
+                          if now-b[0]>=.04 and 0.<b[0]-a[0]<.04),None)
+            if bracket:
+                a,b=bracket
+                old=((a[0]+b[0])*.5,[(x+y)*.5 for x,y in zip(a[1],b[1])])
         if old:
             t,p=old
             shadow=UnifiedPassageShadow();shadow.header.stamp=stamp(t);shadow.header.frame_id='global'
-            shadow.status=1;shadow.target_id=1;shadow.target_epoch=0
-            gate=UnifiedPassageTrack();gate.track_id=1;gate.complete_frame=True
-            gate.crossing_target.x=-p[1];gate.crossing_target.y=-1.-p[2];gate.crossing_target.z=1.-p[0]
+            shadow.status=1;shadow.target_id=epoch+1;shadow.target_epoch=epoch
+            gate=UnifiedPassageTrack();gate.track_id=epoch+1;gate.complete_frame=True
+            gate.crossing_target.x=goal[1]-p[1];gate.crossing_target.y=goal[2]-p[2];gate.crossing_target.z=goal[0]-p[0]
             gate.plane_pose.orientation.y=1.;gate.plane_pose.orientation.w=0.;shadow.planned_gates=[gate]
-            if epoch==0:send(UnifiedPassageShadow,'/planning/shadow/unified_passage_result',shadow,10)
+            if visible:send(UnifiedPassageShadow,'/planning/shadow/unified_passage_result',shadow,10)
             emit=index%2==0 and not drop
             if brief_view:
                 if brief_anchor is None and p[0]>=.96:brief_anchor=t
-                emit=(not drop and brief_anchor is not None and len(brief_sources)<4 and
-                      t-brief_anchor>=[0.,.10,.167,.20][len(brief_sources)])
+                source_offsets=[0.,.033] if candidate_mode else [0.,.10,.167,.20]
+                emit=(not drop and brief_anchor is not None and len(brief_sources)<len(source_offsets) and
+                      t-brief_anchor>=source_offsets[len(brief_sources)])
             if emit:
                 if delayed_pose and len(history)>1:
                     # Image source is newer than the latest published local
@@ -144,29 +167,50 @@ try:
     handoff_metrics=None
     if adopted:
         clear=next(e['t'] for e in events if e.get('state')=='post_gate_acquire')
-        seam=next(e['t'] for e in events if e.get('planner')=='remembered_handoff_executing_gate_2')
+        seam_status='continuous_handoff_executing_gate_2' if candidate_mode else 'remembered_handoff_executing_gate_2'
+        seam=next(e['t'] for e in events if e.get('planner')==seam_status)
         window=[s for s in setpoints if clear-.04<=s['t']<=seam+.10]
         assert len(window)>=3, 'missing handoff setpoints'
         handoff_metrics=dict(clear_to_handoff_s=seam-clear,
             minimum_speed_m_s=min(math.dist(s['v'],[0.,0.,0.]) for s in window),
             maximum_position_step_m=max(math.dist(a['p'],b['p']) for a,b in zip(window,window[1:])),
             maximum_velocity_step_m_s=max(math.dist(a['v'],b['v']) for a,b in zip(window,window[1:])))
-        assert handoff_metrics['clear_to_handoff_s']<.3, handoff_metrics
-        assert handoff_metrics['minimum_speed_m_s']>.3, handoff_metrics
+        if candidate_mode:
+            approach=next(e['t'] for e in events if e.get('planner')=='candidate_approach_executing_gate_2')
+            handoff_metrics['clear_to_approach_s']=approach-clear
+            plane=next(s['t'] for s in setpoints if s['t']>=clear and s['p'][0]>=3.)
+            whole_approach=[s for s in setpoints if clear<=s['t']<=plane]
+            handoff_metrics['clear_to_second_plane_s']=plane-clear
+            handoff_metrics['minimum_forward_to_second_plane_m_s']=min(s['v'][0] for s in whole_approach)
+            assert approached and approach-clear<.3, handoff_metrics
+            assert handoff_metrics['minimum_speed_m_s']>.2, handoff_metrics
+            assert handoff_metrics['minimum_forward_to_second_plane_m_s']>.2, handoff_metrics
+        else:
+            assert handoff_metrics['clear_to_handoff_s']<.3, handoff_metrics
+            assert handoff_metrics['minimum_speed_m_s']>.3, handoff_metrics
         assert handoff_metrics['maximum_position_step_m']<.08, handoff_metrics
         assert handoff_metrics['maximum_velocity_step_m_s']<.08, handoff_metrics
         assert not any(e.get('state') in ('gate_search_hold','gate_align') for e in events if clear<e['t']<seam)
-    result=dict(adopted=adopted,completed_gates=epoch,state=state,planner_status=status,
+    result=dict(adopted=adopted,candidate_approached=approached,completed_gates=epoch,state=state,planner_status=status,
                 handoff_metrics=handoff_metrics,
                 brief_view_sources=brief_sources,
                 source_frame_queue=queue_status[-1] if queue_status else [],
                 automatic_arm_command_seen=400 in commands,events=events,setpoint_count=len(setpoints))
     (root/'ros_validation.json').write_text(json.dumps(result,indent=2))
     (root/'ros_setpoints.json').write_text(json.dumps(setpoints))
+    (root/'ros_input_history.json').write_text(json.dumps(history))
     print(json.dumps(result))
-    assert adopted and epoch==2, result
+    if no_reacquire:
+        assert approached and not adopted and epoch==1 and state=='gate_search_hold',result
+        after=next(e['t'] for e in events if e.get('planner')=='candidate_approach_executing_gate_2')
+        assert all(s['p'][0]<=2.10+1e-5 for s in setpoints if s['t']>=after)
+    else:
+        assert adopted and epoch==2, result
     if brief_view:
-        assert len(brief_sources)==4 and .2<=brief_sources[-1]-brief_sources[0]<.3, brief_sources
+        if candidate_mode:
+            assert len(brief_sources)==2 and .03<=brief_sources[-1]-brief_sources[0]<.1, brief_sources
+        else:
+            assert len(brief_sources)==4 and .2<=brief_sources[-1]-brief_sources[0]<.3, brief_sources
     assert 400 not in commands
     if delayed_pose:
         assert queue_status and queue_status[-1][7]>=4, queue_status[-1:]

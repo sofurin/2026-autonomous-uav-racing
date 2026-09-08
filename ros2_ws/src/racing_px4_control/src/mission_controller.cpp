@@ -235,6 +235,8 @@ std::vector<ArenaVertex> parse_arena_polygon(const std::string & coordinates)
 MissionController::MissionController(MissionConfig config)
 : config_(std::move(config))
 {
+  if(config_.planner_candidate_approach && !config_.planner_remembered_handoff)
+    throw std::invalid_argument("candidate approach requires the explicit remembered forward-gate trial");
   if(config_.next_gate_search_hint &&
     (!config_.planner_continuous_handoff || !config_.planner_policy.allow_controller_aligned_trial ||
     !std::isfinite(config_.next_gate_hint_vertical_rate_m_s) ||
@@ -668,7 +670,8 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
       {
         if (planner_witness_ && config_.planner_continuous_handoff) {
           if(try_remembered_handoff(now_s,telemetry)) {
-            transition(MissionState::GateCross,now_s);break;
+            if(!candidate_approach_active_) transition(MissionState::GateCross,now_s);
+            break;
           }
           const bool acquired=gate_acquisition_confirmed(telemetry,now_s);
           if (acquired && gate_acquisition_guidance_fresh_ && try_planner_handoff(now_s,telemetry)) {
@@ -1758,11 +1761,20 @@ void MissionController::observe_forward_gates(double source,double now,
 std::optional<RememberedHandoffRequest> MissionController::take_remembered_handoff_request(
   double now,const Telemetry& t)
 {
+  const auto confirmed=forward_gate_tracker_.confirmed(now);
+  // Fresh full confirmation can supersede an unadopted approach proposal.
+  // Its in-flight worker result is ignored using the unchanged request-id check.
+  if(remembered_request_ && remembered_request_->approach_only && confirmed &&
+      state_==MissionState::GateCross && completed_gate_count_==0) {
+    remembered_request_.reset();remembered_result_.reset();++remembered_request_id_;
+  }
   if(!config_.planner_remembered_handoff || remembered_request_ || !planner_witness_ ||
     state_!=MissionState::GateCross || completed_gate_count_!=0 || !position_is_fresh(t) ||
     !vio_trajectory_allows_gate_cross(t) || vio_trajectory_speed_scale(t)<1.-1e-9 ||
     planner_speed_scale_<1.-1e-9) return {};
-  const auto next=forward_gate_tracker_.confirmed(now);
+  const bool approach_only=!confirmed && config_.planner_candidate_approach;
+  const auto next=confirmed ? confirmed : approach_only ? forward_gate_tracker_.approach_candidate(now) :
+    std::optional<PlannerObservation>{};
   if(!next || next->source_time_s<=remembered_last_source_s_ ||
     now-next->source_time_s>config_.planner_policy.maximum_age_s) return {};
   PlannerObservation current;current.epoch=0;current.track_id=1;
@@ -1775,8 +1787,8 @@ std::optional<RememberedHandoffRequest> MissionController::take_remembered_hando
     if(along<config_.planner_handoff_clearance_m+.04) continue;
     remembered_last_source_s_=next->source_time_s;
     remembered_request_=RememberedHandoffRequest{++remembered_request_id_,*planner_witness_,
-      current,*next,planner_elapsed_s_,lead,now,config_.planner_policy};
-    planner_status_="remembered_handoff_preparing";
+      current,*next,planner_elapsed_s_,lead,now,config_.planner_policy,approach_only};
+    planner_status_=approach_only ? "candidate_approach_preparing" : "remembered_handoff_preparing";
     return remembered_request_;
   }
   return {};
@@ -1801,7 +1813,8 @@ bool MissionController::try_remembered_handoff(double now,const Telemetry& t)
     planner_status_=std::string("remembered_handoff_discarded:")+reason;
     remembered_request_.reset();remembered_result_.reset();return false;
   };
-  const auto fresh=forward_gate_tracker_.confirmed(now);
+  const bool approach_only=remembered_request_->approach_only;
+  const auto fresh=approach_only ? forward_gate_tracker_.approach_candidate(now) : forward_gate_tracker_.confirmed(now);
   const auto& target=remembered_request_->next;
   if(!fresh || fresh->track_id!=target.track_id || fresh->source_time_s<target.source_time_s ||
     now<target.source_time_s || now-target.source_time_s>.8) return reject("target_expired_or_changed");
@@ -1833,12 +1846,31 @@ bool MissionController::try_remembered_handoff(double now,const Telemetry& t)
   if(std::abs(seam->yaw.unwrapped_yaw_rad-next_start->yaw.unwrapped_yaw_rad)>1e-7)
     return reject("yaw_seam_changed");
   for(const auto& v:remembered_result_->witness->trajectory().translation_control_points_m())
+  {
     if(!target_within_flight_boundary(v[0],v[1],v[2])) return reject("path_outside_boundary");
+    if(approach_only) {
+      double before_candidate=0.;
+      for(int i=0;i<3;++i) before_candidate+=(v[i]-target.target[i])*target.normal[i];
+      if(before_candidate<.90-1e-10) return reject("candidate_standoff_not_preserved");
+    }
+  }
   ControllerCrossingEnvelope reference;reference.center=target.target;
   for(int i=0;i<3;++i) {reference.direction[i]=-target.normal[i];
     reference.terminal[i]=target.target[i]-config_.planner_policy.post_distance_m*target.normal[i];}
   const double suffix_elapsed=planner_elapsed_s_+dt-seam_time;
   auto witness=std::move(*remembered_result_->witness);
+  if(approach_only) {
+    const auto end=witness.trajectory().realized_terminal_knot().translation.position;
+    planner_witness_=std::move(witness);planner_elapsed_s_=suffix_elapsed;
+    planner_last_update_s_=now;planner_speed_scale_=1.;candidate_approach_active_=true;
+    // Keep the current gate lock and epoch. This is still acquisition; the
+    // normal fresh-guidance confirmation path is the only passage admission.
+    // If no evidence arrives, search must start at this new stopping point.
+    gate_search_hold_x_=end[0];gate_search_hold_y_=end[1];gate_search_hold_z_=end[2];
+    remembered_request_.reset();remembered_result_.reset();++remembered_request_id_;
+    planner_status_="candidate_approach_executing_gate_2";
+    return true;
+  }
   commit_planner_handoff(std::move(witness),reference,*seam,suffix_elapsed,now);
   invalidate_next_gate_hint(now);
   planner_status_="remembered_handoff_executing_gate_2";
@@ -2004,6 +2036,7 @@ void MissionController::commit_planner_handoff(
   racing_planning::GlobalSplineContinuousWitness witness,const ControllerCrossingEnvelope& reference,
   const racing_planning::CanonicalTrajectorySample& seam,double elapsed_s,double now_s)
 {
+  candidate_approach_active_=false;
   // Call only after candidate geometry, live tracking and the seam pass.
   GateWorldCenter center{reference.center[0],reference.center[1]};
   const double yaw=seam.yaw.unwrapped_yaw_rad;
@@ -3376,6 +3409,7 @@ void MissionController::transition(const MissionState next, const double now_s)
   if (planner_witness_ && next!=MissionState::GateCross &&
     !(config_.planner_continuous_handoff && next==MissionState::PostGateAcquire)) {
     planner_witness_.reset();
+    candidate_approach_active_=false;
     remembered_request_.reset();remembered_result_.reset();++remembered_request_id_;
     planner_feedback_velocity_={};planner_feedback_acceleration_={};
     planner_observation_.reset();

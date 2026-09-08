@@ -65,6 +65,7 @@ public:
     config.enable_planner_three_gate = declare_parameter("enable_planner_three_gate", false);
     config.planner_continuous_handoff = declare_parameter("planner_continuous_handoff",false);
     config.planner_remembered_handoff = declare_parameter("planner_remembered_handoff",false);
+    config.planner_candidate_approach = declare_parameter("planner_candidate_approach",false);
     config.next_gate_search_hint = declare_parameter("next_gate_search_hint", false);
     config.next_gate_hint_vertical_rate_m_s = declare_parameter("next_gate_hint_vertical_rate_m_s", .30);
     config.planner_handoff_clearance_m = declare_parameter("planner_handoff_clearance_m",.30);
@@ -691,7 +692,7 @@ private:
       try {
       if(auto request=mission_->take_remembered_handoff_request(seconds_now(),telemetry_))
         remembered_job_=std::async(std::launch::async,[r=std::move(*request)]() mutable {
-          auto result=prepare_stopping_tail_preview(r.active,r.current,r.next,r.elapsed_s,r.lead_s,r.now_s,r.policy);
+          auto result=prepare_stopping_tail_preview(r.active,r.current,r.next,r.elapsed_s,r.lead_s,r.now_s,r.policy,r.approach_only);
           return std::make_pair(r.id,std::move(result));
         });
       } catch(const std::exception& e) {

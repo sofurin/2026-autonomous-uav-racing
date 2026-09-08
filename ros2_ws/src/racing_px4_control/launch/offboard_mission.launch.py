@@ -39,6 +39,7 @@ def generate_launch_description():
             DeclareLaunchArgument("planner_controller_aligned_trial", default_value="false"),
             DeclareLaunchArgument("planner_continuous_handoff", default_value="false"),
             DeclareLaunchArgument("planner_remembered_handoff", default_value="false"),
+            DeclareLaunchArgument("planner_candidate_approach", default_value="false"),
             DeclareLaunchArgument("planner_cross_track_feedback", default_value="false"),
             DeclareLaunchArgument("next_gate_search_hint", default_value="false"),
             DeclareLaunchArgument("next_gate_hint_vertical_rate_m_s", default_value="0.30"),
@@ -190,6 +191,7 @@ def generate_launch_description():
                         "planner_controller_aligned_trial": LaunchConfiguration("planner_controller_aligned_trial"),
                         "planner_continuous_handoff": LaunchConfiguration("planner_continuous_handoff"),
                         "planner_remembered_handoff": LaunchConfiguration("planner_remembered_handoff"),
+                        "planner_candidate_approach": LaunchConfiguration("planner_candidate_approach"),
                         "next_gate_search_hint": LaunchConfiguration("next_gate_search_hint"),
                         "next_gate_hint_vertical_rate_m_s": LaunchConfiguration("next_gate_hint_vertical_rate_m_s"),
                         "planner_cross_track_feedback": ParameterValue(
