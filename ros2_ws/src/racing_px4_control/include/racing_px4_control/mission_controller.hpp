@@ -343,12 +343,14 @@ public:
   void set_planner_observation(std::optional<PlannerObservation> observation);
   void observe_next_gate_hint(double source_s, double now_s, const Telemetry & view);
   void invalidate_next_gate_hint(double now_s);
+  void observe_partial_approach(double now_s, const PlannerObservation& observation, const Telemetry& telemetry);
   void observe_forward_gates(double source_s, double now_s,
     const std::vector<PreviewDetection>& batch, const Telemetry& telemetry);
   std::optional<RememberedHandoffRequest> take_remembered_handoff_request(double now_s, const Telemetry& telemetry);
   void submit_remembered_handoff(std::uint64_t id, StoppingTailPreview result);
   NextGateSearchHint next_gate_hint() const { return next_gate_hint_; }
   const std::string & planner_status() const { return planner_status_; }
+  const std::string & last_candidate_approach_evidence() const { return candidate_approach_evidence_; }
   bool within_flight_boundary(const Telemetry & telemetry) const;
   static const char * state_name(MissionState state);
 
@@ -358,7 +360,9 @@ private:
   std::optional<StoppingTailPreview> remembered_result_;
   std::uint64_t remembered_request_id_{0};
   double remembered_last_source_s_{-1.};
+  unsigned remembered_recovery_requests_{0};
   bool candidate_approach_active_{false};
+  std::string candidate_approach_evidence_{"none"};
   bool try_remembered_handoff(double now_s, const Telemetry& telemetry);
   void commit_planner_handoff(racing_planning::GlobalSplineContinuousWitness witness,
     const ControllerCrossingEnvelope& reference, const racing_planning::CanonicalTrajectorySample& seam,

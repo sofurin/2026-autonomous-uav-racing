@@ -553,6 +553,17 @@ public:
           const Eigen::Vector3d n=frame->rotation*(Eigen::Quaterniond(q.w,q.x,q.y,q.z)*Eigen::Vector3d::UnitZ());
           o.normal={n.x(),n.y(),n.z()};
           for(const auto & p:g.nominal_region) o.polygon.push_back(local(p));
+          const auto& assessment=m->source_assessment;
+          if(!o.complete_frame && g.shape==1 && (g.source_mask&2U) &&
+            assessment.status==assessment.STATUS_CONDITIONAL_REGION &&
+            assessment.region_candidate_count==1 && assessment.target_epoch==m->target_epoch &&
+            assessment.source_frame_index==m->source_frame_index &&
+            assessment.header.stamp==m->header.stamp) {
+            auto view=telemetry_;
+            view.position_age_s=position_received_ ? (now()-last_position_rx_).seconds() :
+              std::numeric_limits<double>::infinity();
+            mission_->observe_partial_approach(seconds_now(),o,view);
+          }
           mission_->set_planner_observation(std::move(o));
         });
     }
@@ -722,6 +733,8 @@ private:
     if(status!=last_planner_status_) {
       std_msgs::msg::String message;message.data=status;planner_status_pub_->publish(message);
       RCLCPP_INFO(get_logger(),"planner_status=%s",status.c_str());last_planner_status_=status;
+      if(status=="candidate_approach_executing_gate_2")
+        RCLCPP_INFO(get_logger(),"candidate_approach_evidence=%s",mission_->last_candidate_approach_evidence().c_str());
     }
     std_msgs::msg::Bool trajectory_active{};
     trajectory_active.data = output.continuous_trajectory_active;

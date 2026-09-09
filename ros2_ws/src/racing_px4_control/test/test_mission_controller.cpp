@@ -5,6 +5,7 @@
 #include <cmath>
 #include <limits>
 #include <random>
+#include <sstream>
 
 #include "racing_px4_control/mission_controller.hpp"
 
@@ -6022,6 +6023,130 @@ TEST(MissionController, RememberedHandoffFailureModesKeepOriginalStoppingTail) {
     EXPECT_EQ(f.mission.state(),MissionState::GateSearchHold)<<fault;
   }
 }
+
+TEST(MissionController, RememberedHandoffRecoversBoundedTrackingLagWithoutRefreshingTarget) {
+  // The 23:13 flight cleared gate 1 after the nominal seam because the vehicle
+  // lagged its reference by a few centimetres. Model that timing mismatch at
+  // the real 20 ms mission period, rather than the ideal follower above. This
+  // is a state/trajectory regression, not an airframe or camera simulation.
+  for (const double forward_lag : {0., .03, .05, .07}) {
+    SCOPED_TRACE(forward_lag);
+    auto f = remembered_flight();
+    // Match the deployed trial values verified in
+    // analysis_outputs/handoff_stability_20260908/deployment/wait_for_arm_verification.json.
+    // The default fixture's 0.08 * 0.375 = 0.03 m full-speed budget would
+    // deliberately reject these flight-sized lags before seam recovery.
+    f.config.planner_policy.tracking_allowance_m = .16;
+    f.config.planner_policy.tracking_full_speed_fraction = .6;
+    f.config.planner_policy.tracking_hold_fraction = .9;
+    f.mission = MissionController(f.config);
+    f.telemetry = valid_telemetry();
+    f.initialize();
+    f.telemetry.gate_shape = GateShape::Rectangle;
+    f.telemetry.gate_guidance_observation_shape = GateShape::Rectangle;
+    std::optional<racing_px4_control::RememberedHandoffRequest> pending;
+    std::optional<racing_px4_control::StoppingTailPreview> prepared;
+    double ready_at = 0.;
+    double first_source = 0.;
+    double first_request_time = 0.;
+    std::uint64_t first_id = 0;
+    unsigned requests = 0;
+    bool adopted = false;
+    bool missed_seam = false;
+    bool recovered_with_new_request = false;
+    bool searched = false;
+    std::ostringstream trace;
+    std::string previous_status;
+    for (int tick = 0; tick < 1200 && !adopted; ++tick) {
+      const double current_tick = f.now;
+      // A bounded worker delay must not be mistaken for a result that is
+      // arbitrarily stale. Source timestamps never advance after requesting.
+      if (pending && current_tick + 1e-9 >= ready_at) {
+        trace << "submit t=" << current_tick << " id=" << pending->id << '\n';
+        f.mission.submit_remembered_handoff(pending->id, std::move(*prepared));
+        pending.reset();
+        prepared.reset();
+      }
+      f.observe(0, f.mission.target_epoch() == 0U);
+      const auto control_telemetry = f.telemetry;
+      const auto out = f.update(false);
+      f.now += HandoffReferenceFollower::dt;  // 10 ms fixture + 10 ms = 20 ms.
+      if (f.mission.planner_status() != previous_status) {
+        previous_status = f.mission.planner_status();
+        trace << "update t=" << current_tick << " x=" << f.telemetry.x
+          << " ref=" << out.target_x << " epoch=" << f.mission.target_epoch()
+          << " state=" << MissionController::state_name(f.mission.state())
+          << " status=" << previous_status << '\n';
+      }
+      ASSERT_NE(f.mission.state(), MissionState::AbortLanding) << f.mission.reason();
+      if (out.publish_setpoint) {
+        // Build the offset by waiting for the reference to move ahead; do
+        // not inject an instantaneous backwards position jump at activation.
+        const double next_x = out.planner_trajectory_active ?
+          std::max(f.telemetry.x, out.target_x - forward_lag) : out.target_x;
+        f.telemetry.vx = (next_x - f.telemetry.x) / .02;
+        f.telemetry.vy = (out.target_y - f.telemetry.y) / .02;
+        f.telemetry.vz = (out.target_z - f.telemetry.z) / .02;
+        f.telemetry.x = next_x;
+        f.telemetry.y = out.target_y;
+        f.telemetry.z = out.target_z;
+      }
+      missed_seam |= f.mission.planner_status() == "remembered_handoff_discarded:missed_seam";
+      searched |= f.mission.target_epoch() == 1U &&
+        f.mission.state() == MissionState::GateSearchHold;
+      adopted = f.mission.planner_status() == "remembered_handoff_executing_gate_2";
+      if (adopted) break;
+      if (first_id == 0 && f.mission.state() == MissionState::GateCross) {
+        f.mission.observe_forward_gates(current_tick, current_tick,
+          {remembered_detection(current_tick)}, control_telemetry);
+      }
+      if (!pending) {
+        // update() advances the fixture clock. Production submits the worker
+        // request in the same cycle as that update, not one cycle in the future.
+        if (auto request = f.mission.take_remembered_handoff_request(current_tick, control_telemetry)) {
+          ++requests;
+          trace << "request t=" << current_tick << " id=" << request->id
+            << " elapsed=" << request->elapsed_s << " lead=" << request->lead_s
+            << " age=" << current_tick-request->next.source_time_s << '\n';
+          if (first_id == 0) {
+            first_id = request->id;
+            first_source = request->next.source_time_s;
+            first_request_time = current_tick;
+          } else {
+            EXPECT_GT(request->id, first_id);
+            EXPECT_DOUBLE_EQ(request->next.source_time_s, first_source);
+            recovered_with_new_request = true;
+          }
+          prepared = racing_px4_control::prepare_stopping_tail_preview(
+            request->active, request->current, request->next,
+            request->elapsed_s, request->lead_s, request->now_s, request->policy);
+          ASSERT_TRUE(prepared->witness) << prepared->reason;
+          pending = std::move(request);
+          ready_at = current_tick + .08;
+        }
+      }
+      if (searched) break;
+    }
+    ASSERT_GT(first_id, 0U);
+    EXPECT_FALSE(searched);
+    ASSERT_TRUE(adopted) << "status=" << f.mission.planner_status()
+      << " requests=" << requests << " missed_seam=" << missed_seam << '\n' << trace.str();
+    if (missed_seam) EXPECT_TRUE(recovered_with_new_request);
+    EXPECT_LT(f.now - first_source, .8 + .02);
+    EXPECT_LT(f.now - first_request_time, .8);
+    EXPECT_EQ(f.mission.target_epoch(), 1U);
+    EXPECT_EQ(f.mission.state(), MissionState::GateCross);
+    EXPECT_GT(f.telemetry.vx, .1);
+    // The admitted crossing must finish even though no new gate image arrived.
+    for (int tick = 0; tick < 700 && f.mission.target_epoch() == 1U; ++tick) {
+      f.observe(1, false);
+      f.update();
+      ASSERT_NE(f.mission.state(), MissionState::AbortLanding) << f.mission.reason();
+    }
+    EXPECT_EQ(f.mission.target_epoch(), 2U);
+  }
+}
+
 TEST(MissionController, RememberedHandoffRequiresExplicitTrialAndRectangleSequence) {
   auto c=continuous_handoff_test_config();c.planner_remembered_handoff=true;
   EXPECT_THROW(MissionController{c},std::invalid_argument);
@@ -6132,6 +6257,102 @@ TEST(MissionController, TwoFrameCandidateOptOutRetainsOriginalStoppingTail) {
   EXPECT_EQ(f.mission.state(),MissionState::GateSearchHold);
   EXPECT_EQ(f.mission.target_epoch(),1U);
   EXPECT_NEAR(f.telemetry.x,1.80,.03);
+}
+
+TEST(MissionController, FreshPartialFramesExecuteApproachAfterFullCandidateExpiresWithoutCrossing) {
+  auto f = candidate_approach_flight();
+  bool anchored = false;
+  double anchor_source = 0.;
+  // Two full observations establish association early, but no worker request
+  // is made while that complete-frame candidate is fresh. Four-frame passage
+  // confirmation is deliberately never supplied.
+  while (f.now < 15. && f.mission.target_epoch() == 0U) {
+    const double current_tick = f.now;
+    f.observe(0);
+    f.update();
+    f.now += HandoffReferenceFollower::dt;
+    if (!anchored && f.mission.state() == MissionState::GateCross && f.telemetry.x >= .40) {
+      for (const double offset : {.04, 0.}) {
+        auto detection = remembered_detection(current_tick - offset);
+        f.mission.observe_forward_gates(current_tick - offset, current_tick,
+          {detection}, f.telemetry);
+      }
+      anchored = true;
+      anchor_source = current_tick;
+    }
+    ASSERT_NE(f.mission.state(), MissionState::AbortLanding) << f.mission.reason();
+  }
+  ASSERT_TRUE(anchored);
+  ASSERT_EQ(f.mission.state(), MissionState::PostGateAcquire);
+  ASSERT_GT(f.now - anchor_source, .8);
+  ASSERT_LT(f.now - anchor_source, 2.);
+  ASSERT_FALSE(f.mission.take_remembered_handoff_request(f.now, f.telemetry));
+
+  std::optional<racing_px4_control::RememberedHandoffRequest> pending;
+  std::optional<racing_px4_control::StoppingTailPreview> prepared;
+  double ready_at = 0.;
+  double last_partial = -1.;
+  unsigned partial_frames = 0;
+  bool requested = false;
+  bool executed = false;
+  bool moving_while_climbing = false;
+  const double start_z = f.telemetry.z;
+  for (int tick = 0; tick < 700 && f.mission.state() != MissionState::GateSearchHold; ++tick) {
+    const double current_tick = f.now;
+    f.observe(1, false);
+    const auto control_telemetry = f.telemetry;
+    if (!executed && (last_partial < 0. || current_tick - last_partial >= .04 - 1e-9)) {
+      auto partial = remembered_detection(current_tick).gate;
+      partial.complete_frame = false;
+      partial.error_region_checked = true;
+      partial.error_region_nonempty = false;  // No certified opening for passage.
+      partial.center_error_m = .10;
+      partial.target[2] -= .05;  // Bounded update of the earlier associated gate.
+      f.mission.observe_partial_approach(current_tick, partial, control_telemetry);
+      last_partial = current_tick;
+      ++partial_frames;
+    }
+    if (pending && current_tick + 1e-9 >= ready_at) {
+      f.mission.submit_remembered_handoff(pending->id, std::move(*prepared));
+      pending.reset();
+      prepared.reset();
+    }
+    const auto out = f.update();
+    f.now += HandoffReferenceFollower::dt;
+    ASSERT_NE(f.mission.state(), MissionState::AbortLanding) << f.mission.reason();
+    EXPECT_EQ(f.mission.target_epoch(), 1U);
+    EXPECT_NE(f.mission.state(), MissionState::GateCross);
+    EXPECT_LE(out.target_x, 2.10 + 1e-7);
+    executed |= f.mission.planner_status() == "candidate_approach_executing_gate_2";
+    if (executed && out.publish_kinematic_feedforward &&
+        out.target_z < start_z - .05 && out.target_velocity[0] > .05 &&
+        out.target_velocity[2] < -.05) moving_while_climbing = true;
+    if (!requested) {
+      if (auto request = f.mission.take_remembered_handoff_request(current_tick, control_telemetry)) {
+        ASSERT_GE(partial_frames, 2U);
+        ASSERT_TRUE(request->approach_only);
+        ASSERT_FALSE(request->next.complete_frame);
+        ASSERT_TRUE(request->next.approach_anchor);
+        EXPECT_DOUBLE_EQ(request->next.approach_anchor->source_time_s, anchor_source);
+        EXPECT_GT(request->next.source_time_s - anchor_source, .8);
+        prepared = racing_px4_control::prepare_stopping_tail_preview(
+          request->active, request->current, request->next, request->elapsed_s,
+          request->lead_s, request->now_s, request->policy, true);
+        ASSERT_TRUE(prepared->witness) << prepared->reason;
+        ready_at = current_tick + .08;
+        pending = std::move(request);
+        requested = true;
+      }
+    }
+  }
+  EXPECT_TRUE(requested) << f.mission.planner_status();
+  EXPECT_TRUE(executed) << f.mission.planner_status();
+  EXPECT_TRUE(moving_while_climbing);
+  EXPECT_EQ(f.mission.target_epoch(), 1U);
+  EXPECT_EQ(f.mission.state(), MissionState::GateSearchHold);
+  EXPECT_GT(f.telemetry.x, 1.80);
+  EXPECT_LE(f.telemetry.x, 2.10 + 1e-7);
+  EXPECT_NEAR(f.telemetry.z, -1.55, .03);
 }
 
 TEST(MissionController, CandidateConflictInvalidationWrongIdAndLateResultCannotReplaceStoppingTail) {

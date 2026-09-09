@@ -17,6 +17,11 @@ root.mkdir(parents=True,exist_ok=True)
 candidate_mode=os.environ.get('RACING_HANDOFF_CANDIDATE_APPROACH')=='1'
 strict_height=os.environ.get('RACING_HANDOFF_STRICT_HEIGHT')=='1'
 no_reacquire=os.environ.get('RACING_HANDOFF_CANDIDATE_NO_REACQUIRE')=='1'
+partial_mode=os.environ.get('RACING_HANDOFF_PARTIAL_APPROACH')=='1'
+if partial_mode: assert candidate_mode
+reject_partial_join=os.environ.get('RACING_HANDOFF_REJECT_PARTIAL_JOIN')=='1'
+if reject_partial_join: assert partial_mode and no_reacquire
+partial_sources=[]
 params=dict(allow_mission_start=True, auto_start=True, allow_arming_command=False,
     enable_gate_alignment=True,enable_gate_crossing=True,enable_planner_three_gate=True,
     planner_controller_aligned_trial=True,planner_continuous_handoff=True,planner_remembered_handoff=True,
@@ -89,7 +94,7 @@ try:
         assert process.poll() is None, 'node exited'
         for _ in range(12):rclpy.spin_once(node,timeout_sec=0.)
         now=time.time();history.append((now,position[:]))
-        if no_reacquire and approached and state=='gate_search_hold':break
+        if no_reacquire and (approached or reject_partial_join and epoch==1) and state=='gate_search_hold':break
         if state=='wait_for_arm':armed=True
         if state=='wait_for_offboard':offboard=True
         local_t,local_p=history[-2] if delayed_pose and len(history)>1 else history[-1]
@@ -144,10 +149,22 @@ try:
             gate.plane_pose.orientation.y=1.;gate.plane_pose.orientation.w=0.;shadow.planned_gates=[gate]
             if strict_height and epoch==1:
                 gate.plane_pose.orientation.y=0.;gate.plane_pose.orientation.x=math.cos(.085);gate.plane_pose.orientation.w=-math.sin(.085)
-            if visible:send(UnifiedPassageShadow,'/planning/shadow/unified_passage_result',shadow,10)
+            if partial_mode and epoch==1 and not visible:
+                gate.complete_frame=False;gate.shape=1;gate.source_mask=2
+                gate.error_region_checked=True;gate.error_region_nonempty=False;gate.center_error_m=.1
+                gate.crossing_target.y-=.05
+                shadow.source_frame_index=index
+                assessment=shadow.source_assessment
+                assessment.header=shadow.header;assessment.source_frame_index=index
+                assessment.target_epoch=epoch;assessment.status=assessment.STATUS_CONDITIONAL_REGION
+                assessment.region_candidate_count=1;assessment.assessment_only=True
+                if reject_partial_join:assessment.source_frame_index+=1
+                send(UnifiedPassageShadow,'/planning/shadow/unified_passage_result',shadow,10)
+                partial_sources.append(t)
+            elif visible:send(UnifiedPassageShadow,'/planning/shadow/unified_passage_result',shadow,10)
             emit=index%2==0 and not drop
             if brief_view:
-                if brief_anchor is None and p[0]>=.96:brief_anchor=t
+                if brief_anchor is None and p[0]>=(.40 if partial_mode else .96):brief_anchor=t
                 source_offsets=[0.,.033] if candidate_mode else [0.,.10,.167,.20]
                 emit=(not drop and brief_anchor is not None and len(brief_sources)<len(source_offsets) and
                       t-brief_anchor>=source_offsets[len(brief_sources)])
@@ -187,7 +204,7 @@ try:
             maximum_position_step_m=max(math.dist(a['p'],b['p']) for a,b in zip(window,window[1:])),
             maximum_velocity_step_m_s=max(math.dist(a['v'],b['v']) for a,b in zip(window,window[1:])))
         if candidate_mode:
-            # Strict-height mode checks no stop; report the actual velocity
+            # Partial/strict-height modes check no stop; report the actual velocity
             # valley instead of treating an arbitrary race speed as admission.
             approach=next(e['t'] for e in events if e.get('planner')=='candidate_approach_executing_gate_2')
             handoff_metrics['clear_to_approach_s']=approach-clear
@@ -196,8 +213,8 @@ try:
             handoff_metrics['clear_to_second_plane_s']=plane-clear
             handoff_metrics['minimum_forward_to_second_plane_m_s']=min(s['v'][0] for s in whole_approach)
             assert approached and approach-clear<.3, handoff_metrics
-            assert handoff_metrics['minimum_speed_m_s']>(.001 if strict_height else .2), handoff_metrics
-            assert handoff_metrics['minimum_forward_to_second_plane_m_s']>(.001 if strict_height else .2), handoff_metrics
+            assert handoff_metrics['minimum_speed_m_s']>(.001 if strict_height or partial_mode else .2), handoff_metrics
+            assert handoff_metrics['minimum_forward_to_second_plane_m_s']>(.001 if strict_height or partial_mode else .2), handoff_metrics
         else:
             assert handoff_metrics['clear_to_handoff_s']<.3, handoff_metrics
             assert handoff_metrics['minimum_speed_m_s']>.3, handoff_metrics
@@ -206,19 +223,28 @@ try:
         assert not any(e.get('state') in ('gate_search_hold','gate_align') for e in events if clear<e['t']<seam)
     result=dict(adopted=adopted,candidate_approached=approached,completed_gates=epoch,state=state,planner_status=status,
                 handoff_metrics=handoff_metrics,
-                brief_view_sources=brief_sources,
+                brief_view_sources=brief_sources,partial_source_count=len(partial_sources),
                 source_frame_queue=queue_status[-1] if queue_status else [],
                 automatic_arm_command_seen=400 in commands,events=events,setpoint_count=len(setpoints))
     (root/'ros_validation.json').write_text(json.dumps(result,indent=2))
     (root/'ros_setpoints.json').write_text(json.dumps(setpoints))
     (root/'ros_input_history.json').write_text(json.dumps(history))
     print(json.dumps(result))
-    if no_reacquire:
+    if reject_partial_join:
+        assert not approached and not adopted and epoch==1 and state=='gate_search_hold',result
+    elif no_reacquire:
         assert approached and not adopted and epoch==1 and state=='gate_search_hold',result
         after=next(e['t'] for e in events if e.get('planner')=='candidate_approach_executing_gate_2')
         assert all(s['p'][0]<=2.10+1e-5 for s in setpoints if s['t']>=after)
     else:
         assert adopted and epoch==2, result
+    if partial_mode and not reject_partial_join:
+        assert len(partial_sources)>=2
+        after=next(e['t'] for e in events if e.get('planner')=='candidate_approach_executing_gate_2')
+        assert after-brief_sources[-1]>.8, 'full-view candidate was still fresh'
+        if no_reacquire:assert abs(position[2]+1.55)<.02, position
+        assert 'candidate_approach_evidence=partial' in (root/'ros_node.log').read_text()
+        assert any(s['v'][0]>.1 and s['v'][2]<-.02 for s in setpoints if s['t']>=after)
     if brief_view:
         if candidate_mode:
             assert len(brief_sources)==2 and .03<=brief_sources[-1]-brief_sources[0]<.1, brief_sources

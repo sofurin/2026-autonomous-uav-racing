@@ -16,7 +16,8 @@ PlannerCrossingResult build_candidate_gate_approach(
   const auto reject=[](const char* reason){return PlannerCrossingResult{{},reason};};
   if(!valid_planner_policy(policy) || !policy.allow_controller_aligned_trial ||
     !std::isfinite(now) || !std::isfinite(yaw) || current.epoch!=0 || cue.epoch!=1 ||
-    !current.track_id || !cue.track_id || current.track_id==cue.track_id || !cue.complete_frame ||
+    !current.track_id || !cue.track_id || current.track_id==cue.track_id ||
+    (!cue.complete_frame && !valid_partial_approach_observation(cue,now)) ||
     !std::isfinite(cue.source_time_s) || now<cue.source_time_s ||
     now-cue.source_time_s>policy.maximum_age_s)
     return reject("invalid_candidate_approach_request");

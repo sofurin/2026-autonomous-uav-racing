@@ -494,3 +494,101 @@ TEST(StoppingTailPreview, RecordedReferenceCanBePlannedEarlyButItsObservationExp
   EXPECT_GT(seam_time-next->source_time_s,limits().maximum_age_s);
   EXPECT_FALSE(build_forward_gate_preview(*next,state,yaw,seam_time,limits()).witness);
 }
+
+
+TEST(ForwardGatePreviewTracker, MatchedPartialRefreshesOnlyBoundedApproach) {
+  ForwardGatePreviewTracker tracker;
+  auto g=gates();g[1].target[1]=.10; PreviewDetection d;d.gate=g[1];d.shape=1;d.quality=.8;
+  tracker.observe(0,g[0].target,0.,10.,10.,{d});
+  tracker.observe(0,g[0].target,0.,10.04,10.04,{d});
+  auto partial=g[1];partial.complete_frame=false;partial.error_region_checked=true;
+  partial.error_region_nonempty=false;partial.center_error_m=.10;partial.target[2]-=.08;
+  partial.source_time_s=10.90;
+  tracker.observe_partial(partial,10.90);
+  EXPECT_FALSE(tracker.approach_candidate(10.90));
+  partial.source_time_s=10.94;tracker.observe_partial(partial,10.94);
+  auto cue=tracker.approach_candidate(10.95);ASSERT_TRUE(cue);
+  EXPECT_FALSE(cue->complete_frame);EXPECT_FALSE(cue->error_region_nonempty);
+  EXPECT_DOUBLE_EQ(cue->source_time_s,10.94);
+  EXPECT_DOUBLE_EQ(cue->target[2],partial.target[2]);
+  EXPECT_FALSE(tracker.confirmed(10.95));
+  racing_planning::TrajectoryState start;start.position={1.70,0.,-1.1};start.velocity={.65,0.,0.};start.acceleration={-.30,0.,0.};
+  auto approach=build_candidate_gate_approach(g[0],*cue,start,0.,10.95,limits());
+  ASSERT_TRUE(approach.witness)<<approach.reason;
+  const auto end=approach.witness->trajectory().realized_terminal_knot();
+  EXPECT_NEAR(end.translation.position[2],partial.target[2],1e-7);
+  EXPECT_NEAR(end.translation.velocity[0],0.,1e-7);
+  for(const auto& cp:approach.witness->trajectory().translation_control_points_m())
+    EXPECT_LE(cp[0],partial.target[0]-.90+1e-7);
+  EXPECT_FALSE(build_forward_gate_preview(*cue,start,0.,10.95,limits()).witness);
+  EXPECT_FALSE(tracker.approach_candidate(11.15));
+  // Repeated partials cannot keep a full anchor alive indefinitely.
+  for(double t=11.;t<12.3;t+=.04) {partial.source_time_s=t;tracker.observe_partial(partial,t);}
+  EXPECT_FALSE(tracker.approach_candidate(12.3));
+}
+
+TEST(ForwardGatePreviewTracker, PartialNeedsAnchorFreshnessIdentityAndConsistency) {
+  for(int fault=0;fault<8;++fault) {
+    SCOPED_TRACE(fault);ForwardGatePreviewTracker tracker;
+    auto g=gates();PreviewDetection d;d.gate=g[1];d.shape=1;d.quality=.8;
+    if(fault!=0) {
+      tracker.observe(0,g[0].target,0.,10.,10.,{d});
+      tracker.observe(0,g[0].target,0.,10.04,10.04,{d});
+    }
+    auto p=g[1];p.complete_frame=false;p.error_region_checked=true;p.center_error_m=.1;
+    for(int i=0;i<2;++i) {
+      p.source_time_s=10.90+.04*i;
+      if(fault==1)p.target[2]=g[1].target[2]-.30;
+      if(fault==2)p.epoch=2;
+      if(fault==3)p.center_error_m=-1.;
+      if(fault==4)p.normal={0.,-1.,0.};
+      if(fault==5 && i)p.target[2]-=.12;
+      tracker.observe_partial(p,p.source_time_s+(fault==6 ? .21 : fault==7 ? -.01 : 0.));
+    }
+    EXPECT_FALSE(tracker.approach_candidate(10.95));
+    EXPECT_FALSE(tracker.confirmed(10.95));
+  }
+}
+
+TEST(ForwardGatePreviewTracker, HighRatePartialsRetainDistinctObservationSpan) {
+  ForwardGatePreviewTracker tracker;auto g=gates();
+  PreviewDetection d;d.gate=g[1];d.shape=1;d.quality=.8;
+  tracker.observe(0,g[0].target,0.,10.,10.,{d});
+  tracker.observe(0,g[0].target,0.,10.04,10.04,{d});
+  auto p=g[1];p.complete_frame=false;p.error_region_checked=true;p.center_error_m=.10;
+  for(int i=0;i<7;++i) {p.source_time_s=10.9+.01*i;tracker.observe_partial(p,p.source_time_s);}
+  ASSERT_TRUE(tracker.approach_candidate(10.97));
+  EXPECT_FALSE(tracker.approach_candidate(10.97)->complete_frame);
+  tracker.reset(11.);
+  p.source_time_s=11.01;tracker.observe_partial(p,11.01);
+  EXPECT_FALSE(tracker.approach_candidate(11.01));
+}
+
+TEST(ForwardGatePreviewTracker, PartialWindowRejectsAccumulatedDriftAndFutureStampDoesNotPoisonIt) {
+  ForwardGatePreviewTracker tracker;auto g=gates();
+  PreviewDetection d;d.gate=g[1];d.shape=1;d.quality=.8;
+  tracker.observe(0,g[0].target,0.,10.,10.,{d});
+  tracker.observe(0,g[0].target,0.,10.04,10.04,{d});
+  auto p=g[1];p.complete_frame=false;p.error_region_checked=true;p.center_error_m=.10;
+  for(int i=0;i<4;++i) {
+    p.source_time_s=10.90+i*.0105;p.target[1]=g[1].target[1]-.105+i*.07;
+    tracker.observe_partial(p,p.source_time_s);
+  }
+  EXPECT_FALSE(tracker.approach_candidate(10.95));
+  p.source_time_s=99.;tracker.observe_partial(p,11.);
+  p.target=g[1].target;
+  p.source_time_s=11.;tracker.observe_partial(p,11.);
+  p.source_time_s=11.04;tracker.observe_partial(p,11.04);
+  EXPECT_TRUE(tracker.approach_candidate(11.04));
+}
+TEST(ForwardGatePreviewTracker, ContradictoryFullViewInvalidatesOlderPartialAnchor) {
+  ForwardGatePreviewTracker tracker;auto g=gates();
+  PreviewDetection d;d.gate=g[1];d.shape=1;d.quality=.8;
+  tracker.observe(0,g[0].target,0.,10.,10.,{d});
+  tracker.observe(0,g[0].target,0.,10.04,10.04,{d});
+  d.gate.target[1]+=.30;
+  tracker.observe(0,g[0].target,0.,10.90,10.90,{d});
+  auto p=g[1];p.complete_frame=false;p.error_region_checked=true;p.center_error_m=.1;
+  for(int i=0;i<2;++i) {p.source_time_s=11.+.04*i;tracker.observe_partial(p,p.source_time_s);}
+  EXPECT_FALSE(tracker.approach_candidate(11.04));
+}

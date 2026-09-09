@@ -21,16 +21,19 @@ void ForwardGatePreviewTracker::observe(std::uint32_t epoch,const std::array<dou
       std::abs(n.norm()-1.)>1e-6 || (-n).dot(forward)<std::cos(.35)) continue;
     const V delta=target-vec(center);const double along=delta.dot(forward);
     if(along<1. || along>4. || (delta-along*forward).norm()>1.) continue;
-    if(selected) {samples_.clear();confirmed_.reset();candidate_.reset();return;} // Ambiguous frame.
+    if(selected) {samples_.clear();confirmed_.reset();candidate_.reset();anchor_.reset();partial_samples_.clear();partial_candidate_.reset();return;} // Ambiguous frame.
     selected=g;
   }
   if(!selected) return; // Missing/partial observations cannot refresh evidence.
   selected->source_time_s=source;selected->epoch=epoch+1;
   bool consistent=!confirmed_ || ((vec(selected->target)-vec(confirmed_->target)).norm()<=.15 &&
     vec(selected->normal).dot(vec(confirmed_->normal))>=std::cos(.20));
+  if(anchor_ && source-anchor_->source_time_s<=2. &&
+    ((vec(selected->target)-vec(anchor_->target)).norm()>.15 ||
+    vec(selected->normal).dot(vec(anchor_->normal))<std::cos(.20))) consistent=false;
   for(const auto& old:samples_) if((vec(selected->target)-vec(old.target)).norm()>.15 ||
     vec(selected->normal).dot(vec(old.normal))<std::cos(.20)) consistent=false;
-  if(!consistent) {samples_.clear();confirmed_.reset();candidate_.reset();}
+  if(!consistent) {samples_.clear();confirmed_.reset();candidate_.reset();anchor_.reset();partial_samples_.clear();partial_candidate_.reset();}
   samples_.push_back(*selected);
   // Keep the window's oldest anchor even when the image rate exceeds 80 Hz;
   // otherwise a 32-element FIFO can never span the required 0.4 seconds.
@@ -49,6 +52,7 @@ void ForwardGatePreviewTracker::observe(std::uint32_t epoch,const std::array<dou
     cue.polygon.clear();cue.error_region_checked=false;cue.error_region_nonempty=false;
     cue.center_error_m=-1.;cue.normal_error_rad=-1.;cue.in_plane_error_rad=-1.;
     candidate_=std::move(cue);
+    anchor_=candidate_;partial_samples_.clear();partial_candidate_.reset();
   } else candidate_.reset();
   if(samples_.size()<4) return;
   const double span=source-samples_.front().source_time_s;
@@ -72,7 +76,45 @@ void ForwardGatePreviewTracker::observe(std::uint32_t epoch,const std::array<dou
   // error certificate. The downstream preview never treats this as authority.
   selected->polygon.clear();selected->error_region_checked=false;selected->error_region_nonempty=false;
   selected->center_error_m=-1.;selected->normal_error_rad=-1.;selected->in_plane_error_rad=-1.;
-  confirmed_=*selected;
+  confirmed_=*selected;anchor_=confirmed_;
+}
+
+bool valid_partial_approach_observation(const PlannerObservation& o,double now) {
+  if(o.complete_frame || !o.approach_anchor || o.epoch!=1 || !o.track_id ||
+    !o.error_region_checked || !std::isfinite(o.center_error_m) || o.center_error_m<0. ||
+    o.center_error_m>.15 || !std::isfinite(now) || !std::isfinite(o.source_time_s) ||
+    now<o.source_time_s || now-o.source_time_s>.2) return false;
+  const auto& a=*o.approach_anchor;
+  return std::isfinite(a.source_time_s) && a.source_time_s<=o.source_time_s &&
+    now-a.source_time_s<=2. && vec(o.target).allFinite() && vec(o.normal).allFinite() &&
+    vec(a.target).allFinite() && vec(a.normal).allFinite() &&
+    std::abs(vec(o.normal).norm()-1.)<=1e-6 && std::abs(vec(a.normal).norm()-1.)<=1e-6 &&
+    (vec(o.target)-vec(a.target)).norm()<=.25 && vec(o.normal).dot(vec(a.normal))>=std::cos(.10);
+}
+void ForwardGatePreviewTracker::observe_partial(const PlannerObservation& observation,double now) {
+  if(!anchor_ || !std::isfinite(now) || !std::isfinite(observation.source_time_s) ||
+    observation.source_time_s>now || now-observation.source_time_s>.2 ||
+    observation.source_time_s<=last_partial_source_) return;
+  last_partial_source_=observation.source_time_s;
+  auto cue=observation;
+  cue.track_id=anchor_->track_id;
+  cue.approach_anchor=ApproachAnchor{anchor_->source_time_s,anchor_->target,anchor_->normal};
+  if(!valid_partial_approach_observation(cue,now)) {
+    partial_samples_.clear();partial_candidate_.reset();return;
+  }
+  bool consistent=partial_samples_.empty() ||
+    cue.source_time_s-partial_samples_.back().source_time_s<=.3;
+  for(const auto& old:partial_samples_) if((vec(cue.target)-vec(old.target)).norm()>.08 ||
+    vec(cue.normal).dot(vec(old.normal))<std::cos(.10)) consistent=false;
+  if(!consistent) {partial_samples_.clear();partial_candidate_.reset();}
+  partial_samples_.push_back(cue);
+  while(partial_samples_.size()>16) partial_samples_.erase(partial_samples_.begin()+1);
+  if(partial_samples_.size()>=2 && cue.source_time_s-partial_samples_.front().source_time_s>=.03) {
+    // Keep the original source stamp and partial classification. This refreshes
+    // neither the full anchor nor confirmed(), and never grants gate passage.
+    partial_candidate_=std::move(cue);
+    partial_samples_.clear();partial_samples_.push_back(*partial_candidate_);
+  }
 }
 std::optional<PlannerObservation> ForwardGatePreviewTracker::confirmed(double now) const {
   if(!confirmed_ || !std::isfinite(now) || now<confirmed_->source_time_s ||
@@ -80,6 +122,7 @@ std::optional<PlannerObservation> ForwardGatePreviewTracker::confirmed(double no
   return confirmed_;
 }
 std::optional<PlannerObservation> ForwardGatePreviewTracker::approach_candidate(double now) const {
+  if(partial_candidate_ && valid_partial_approach_observation(*partial_candidate_,now)) return partial_candidate_;
   if(!candidate_ || !std::isfinite(now) || now<candidate_->source_time_s ||
     now-candidate_->source_time_s>.8) return {};
   return candidate_;

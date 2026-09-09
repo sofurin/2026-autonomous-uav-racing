@@ -9,6 +9,10 @@
 namespace racing_px4_control {
 // All geometry is in the PX4 controller's local frame. This is an observation,
 // not an execution command; the controller separately checks identity/alignment.
+struct ApproachAnchor {
+  double source_time_s{0.};
+  std::array<double,3> target{}, normal{};
+};
 struct PlannerObservation {
   std::uint32_t epoch{0};
   std::uint64_t track_id{0};
@@ -17,7 +21,10 @@ struct PlannerObservation {
   double center_error_m{-1.}, normal_error_rad{-1.}, in_plane_error_rad{-1.};
   std::array<double,3> target{}, normal{};
   std::vector<std::array<double,3>> polygon;
+  // Full-view association retained only for a bounded partial-view approach.
+  std::optional<ApproachAnchor> approach_anchor;
 };
+bool valid_partial_approach_observation(const PlannerObservation& observation, double now_s);
 struct PlannerCrossingPolicy {
   bool geometry_verified{false};
   // Experimental execution under the existing controller's GateAlign admission.

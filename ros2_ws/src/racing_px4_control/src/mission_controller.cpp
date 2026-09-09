@@ -1758,6 +1758,16 @@ void MissionController::observe_forward_gates(double source,double now,
     active_gate_heading_,source,now,batch);
 }
 
+void MissionController::observe_partial_approach(double now,const PlannerObservation& o,const Telemetry& t)
+{
+  const bool first_tail=(state_==MissionState::GateCross && completed_gate_count_==0) ||
+    (state_==MissionState::PostGateAcquire && completed_gate_count_==1);
+  if(!config_.planner_candidate_approach || !config_.planner_remembered_handoff ||
+    !planner_witness_ || !first_tail || o.source_time_s<=next_gate_hint_not_before_s_ ||
+    !position_is_fresh(t) || !t.vio_sanity_ok || !t.heading_good_for_control || t.dead_reckoning) return;
+  forward_gate_tracker_.observe_partial(o,now);
+}
+
 std::optional<RememberedHandoffRequest> MissionController::take_remembered_handoff_request(
   double now,const Telemetry& t)
 {
@@ -1768,15 +1778,23 @@ std::optional<RememberedHandoffRequest> MissionController::take_remembered_hando
       state_==MissionState::GateCross && completed_gate_count_==0) {
     remembered_request_.reset();remembered_result_.reset();++remembered_request_id_;
   }
+  const bool recovering=state_==MissionState::PostGateAcquire && completed_gate_count_==1 &&
+    !candidate_approach_active_;
   if(!config_.planner_remembered_handoff || remembered_request_ || !planner_witness_ ||
-    state_!=MissionState::GateCross || completed_gate_count_!=0 || !position_is_fresh(t) ||
+    (!(state_==MissionState::GateCross && completed_gate_count_==0) && !recovering) || !position_is_fresh(t) ||
     !vio_trajectory_allows_gate_cross(t) || vio_trajectory_speed_scale(t)<1.-1e-9 ||
     planner_speed_scale_<1.-1e-9) return {};
   const bool approach_only=!confirmed && config_.planner_candidate_approach;
   const auto next=confirmed ? confirmed : approach_only ? forward_gate_tracker_.approach_candidate(now) :
     std::optional<PlannerObservation>{};
-  if(!next || next->source_time_s<=remembered_last_source_s_ ||
-    now-next->source_time_s>config_.planner_policy.maximum_age_s) return {};
+  // A missed future seam does not invalidate its observed gate. Rebuild from
+  // the live tail, retaining the original source stamp and the existing 0.8 s
+  // activation deadline. Only bounded recovery can reuse the same observation.
+  const double maximum_age=recovering && next && next->complete_frame ? .8 : config_.planner_policy.maximum_age_s;
+  if(!next || next->source_time_s<remembered_last_source_s_ ||
+    (!recovering && next->source_time_s==remembered_last_source_s_) ||
+    now-next->source_time_s>maximum_age ||
+    (recovering && next->source_time_s==remembered_last_source_s_ && remembered_recovery_requests_>=3)) return {};
   PlannerObservation current;current.epoch=0;current.track_id=1;
   current.target={active_gate_center_.x_m,active_gate_center_.y_m,active_gate_center_z_};
   current.normal={-active_gate_direction_x_,-active_gate_direction_y_,-active_gate_direction_z_};
@@ -1785,9 +1803,14 @@ std::optional<RememberedHandoffRequest> MissionController::take_remembered_hando
     if(!seam) break;
     double along=0.;for(int i=0;i<3;++i)along+=(seam->translation.position[i]-current.target[i])*(-current.normal[i]);
     if(along<config_.planner_handoff_clearance_m+.04) continue;
+    if(next->source_time_s>remembered_last_source_s_) remembered_recovery_requests_=0;
     remembered_last_source_s_=next->source_time_s;
     remembered_request_=RememberedHandoffRequest{++remembered_request_id_,*planner_witness_,
       current,*next,planner_elapsed_s_,lead,now,config_.planner_policy,approach_only};
+    if(recovering) {
+      ++remembered_recovery_requests_;
+      remembered_request_->policy.maximum_age_s=maximum_age;
+    }
     planner_status_=approach_only ? "candidate_approach_preparing" : "remembered_handoff_preparing";
     return remembered_request_;
   }
@@ -1817,7 +1840,8 @@ bool MissionController::try_remembered_handoff(double now,const Telemetry& t)
   const auto fresh=approach_only ? forward_gate_tracker_.approach_candidate(now) : forward_gate_tracker_.confirmed(now);
   const auto& target=remembered_request_->next;
   if(!fresh || fresh->track_id!=target.track_id || fresh->source_time_s<target.source_time_s ||
-    now<target.source_time_s || now-target.source_time_s>.8) return reject("target_expired_or_changed");
+    now<target.source_time_s || now-target.source_time_s>(target.complete_frame ? .8 : .2) ||
+    (!target.complete_frame && !valid_partial_approach_observation(target,now))) return reject("target_expired_or_changed");
   double drift=0.,normal_dot=0.;for(int i=0;i<3;++i) {
     drift+=std::pow(fresh->target[i]-target.target[i],2);normal_dot+=fresh->normal[i]*target.normal[i];
   }
@@ -1867,6 +1891,9 @@ bool MissionController::try_remembered_handoff(double now,const Telemetry& t)
     // normal fresh-guidance confirmation path is the only passage admission.
     // If no evidence arrives, search must start at this new stopping point.
     gate_search_hold_x_=end[0];gate_search_hold_y_=end[1];gate_search_hold_z_=end[2];
+    candidate_approach_evidence_=std::string(target.complete_frame ? "full" : "partial")+
+      " source_s="+std::to_string(target.source_time_s)+" anchor_s="+
+      std::to_string(target.approach_anchor ? target.approach_anchor->source_time_s : target.source_time_s);
     remembered_request_.reset();remembered_result_.reset();++remembered_request_id_;
     planner_status_="candidate_approach_executing_gate_2";
     return true;
@@ -1928,7 +1955,7 @@ void MissionController::invalidate_next_gate_hint(const double now_s)
   next_gate_hint_={};
   next_gate_hint_not_before_s_=now_s;
   forward_gate_tracker_.reset(now_s);remembered_request_.reset();remembered_result_.reset();
-  ++remembered_request_id_;remembered_last_source_s_=now_s;
+  ++remembered_request_id_;remembered_last_source_s_=now_s;remembered_recovery_requests_=0;
 }
 
 bool MissionController::use_next_gate_hint(const double now_s, const Telemetry & telemetry)
