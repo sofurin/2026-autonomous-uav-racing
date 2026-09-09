@@ -138,6 +138,7 @@ struct MissionConfig
   std::vector<ArenaVertex> arena_polygon{};
   bool enable_gate_crossing{false};
   bool enable_planner_three_gate{false};
+  bool enable_planner_gate_sequence{false};
   bool planner_continuous_handoff{false};
   bool planner_remembered_handoff{false};
   bool planner_candidate_approach{false};
@@ -348,6 +349,7 @@ public:
   std::optional<FirstGateCrossingRequest> take_first_gate_request(double now_s, const Telemetry& telemetry);
   void submit_first_gate_result(std::uint64_t id, PlannerCrossingResult result);
   void invalidate_first_gate_plan();
+  GateShape next_gate_preview_shape() const;
   void observe_next_gate_hint(double source_s, double now_s, const Telemetry & view);
   void invalidate_next_gate_hint(double now_s);
   void observe_partial_approach(double now_s, const PlannerObservation& observation, const Telemetry& telemetry);
@@ -366,6 +368,7 @@ private:
   std::optional<PlannerCrossingResult> first_gate_result_;
   std::uint64_t first_gate_request_id_{0};
   double first_gate_last_request_s_{-1.};
+  std::optional<std::uint32_t> preview_current_epoch() const;
   bool first_gate_preview_state() const;
   bool try_first_gate_handoff(double now_s, const Telemetry& telemetry);
   ForwardGatePreviewTracker forward_gate_tracker_;

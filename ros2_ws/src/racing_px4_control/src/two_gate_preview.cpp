@@ -24,7 +24,7 @@ TwoGatePreview build_preview_path(const std::vector<PlannerObservation>& g,
   if(vec(start.velocity).norm()>vmax || vec(start.acceleration).norm()>p.maximum_acceleration_m_s2*2./3.)
     return reject("start_outside_dynamics");
   for(const auto& o:g) {
-    if(!o.track_id || !o.complete_frame || !vec(o.target).allFinite() ||
+    if(o.epoch>=p.maximum_gate_count || !o.track_id || !o.complete_frame || !vec(o.target).allFinite() ||
       !vec(o.normal).allFinite() || std::abs(vec(o.normal).norm()-1.)>1e-6 ||
       !std::isfinite(o.source_time_s) || now<o.source_time_s || now-o.source_time_s>p.maximum_age_s)
       return reject("invalid_or_stale_gate");

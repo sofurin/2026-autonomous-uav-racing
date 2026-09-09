@@ -36,6 +36,7 @@ def generate_launch_description():
             ),
             DeclareLaunchArgument("gate_count", default_value="1"),
             DeclareLaunchArgument("enable_planner_three_gate", default_value="false"),
+            DeclareLaunchArgument("enable_planner_gate_sequence", default_value="false"),
             DeclareLaunchArgument("planner_controller_aligned_trial", default_value="false"),
             DeclareLaunchArgument("planner_continuous_handoff", default_value="false"),
             DeclareLaunchArgument("planner_remembered_handoff", default_value="false"),
@@ -190,6 +191,7 @@ def generate_launch_description():
                             "enable_gate_crossing"
                         ),
                         "enable_planner_three_gate": LaunchConfiguration("enable_planner_three_gate"),
+                        "enable_planner_gate_sequence": LaunchConfiguration("enable_planner_gate_sequence"),
                         "planner_controller_aligned_trial": LaunchConfiguration("planner_controller_aligned_trial"),
                         "planner_continuous_handoff": LaunchConfiguration("planner_continuous_handoff"),
                         "planner_remembered_handoff": LaunchConfiguration("planner_remembered_handoff"),

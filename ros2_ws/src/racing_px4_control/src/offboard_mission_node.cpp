@@ -62,7 +62,9 @@ public:
       declare_parameter("arena_polygon_forward_right_m", std::string{}));
     config.enable_gate_alignment = declare_parameter("enable_gate_alignment", false);
     config.enable_gate_crossing = declare_parameter("enable_gate_crossing", false);
-    config.enable_planner_three_gate = declare_parameter("enable_planner_three_gate", false);
+    config.enable_planner_gate_sequence = declare_parameter("enable_planner_gate_sequence", false);
+    const bool legacy_planner_trial = declare_parameter("enable_planner_three_gate", false);
+    config.enable_planner_three_gate = legacy_planner_trial || config.enable_planner_gate_sequence;
     config.planner_continuous_handoff = declare_parameter("planner_continuous_handoff",false);
     config.planner_remembered_handoff = declare_parameter("planner_remembered_handoff",false);
     config.planner_candidate_approach = declare_parameter("planner_candidate_approach",false);
@@ -586,7 +588,7 @@ public:
         [this,planner_camera_offset](racing_interfaces::msg::GateDetectionArray::ConstSharedPtr m) {
           const double received=seconds_now();
           if(m->header.frame_id!="camera_depth_optical_frame" || !m->is_full_frame || m->is_truncated ||
-            !(m->evaluated_shape_mask&m->EVALUATED_RECTANGLE) ||
+            !(m->evaluated_shape_mask&(m->EVALUATED_RECTANGLE|m->EVALUATED_CIRCLE)) ||
             (m->status_flags&m->STATUS_FLAG_INSUFFICIENT_DEPTH) || m->header.stamp.nanosec>=1000000000U)
             return;
           const double source=static_cast<double>(m->header.stamp.sec)+1e-9*m->header.stamp.nanosec+planner_camera_offset;
@@ -974,9 +976,14 @@ private:
       [this](double source){return planner_frame_->optical_at(source).has_value();});
     for(const auto& queued:ready) {
       const auto frame=planner_frame_->optical_at(queued.source);if(!frame)continue;
+      const auto shape=mission_->next_gate_preview_shape();
+      const auto mask=shape==GateShape::Rectangle ? queued.payload->EVALUATED_RECTANGLE :
+        shape==GateShape::Circle ? queued.payload->EVALUATED_CIRCLE : 0;
+      if(!mask || !(queued.payload->evaluated_shape_mask&mask)) continue;
       std::vector<PreviewDetection> batch;
       bool valid=true;
       for(const auto& raw:queued.payload->detections) {
+        if(raw.shape!=static_cast<unsigned>(shape)) continue;
         const auto& q=raw.pose.orientation;const auto& point=raw.pose.position;
         Eigen::Quaterniond rotation(q.w,q.x,q.y,q.z);
         if(!rotation.coeffs().allFinite() || std::abs(rotation.norm()-1.)>1e-5) {valid=false;break;}

@@ -30,6 +30,7 @@ struct PlannerCrossingPolicy {
   // Experimental execution under the existing controller's GateAlign admission.
   // This does not certify an unknown opening or change shadow authorization.
   bool allow_controller_aligned_trial{false};
+  std::uint32_t maximum_gate_count{3};
   double maximum_age_s{.2};
   double maximum_speed_m_s{.65};
   double maximum_acceleration_m_s2{.6};

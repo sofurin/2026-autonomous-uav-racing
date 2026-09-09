@@ -70,3 +70,5 @@ new commands, and are not SITL or flight validation.
 
 The launch files are copies of the successful VIO-time-fix deployment with only
 the new trial parameters forwarded and planner state topics added to recording.
+
+The optional `enable_planner_gate_sequence` mode now supports explicitly ordered rectangle/circle sequences. See [generic sequence behavior and limits](../../docs/generic_gate_sequence_20260909.md). It does not enable the legacy 3+3 U-turn mode or automatically deploy/arm.

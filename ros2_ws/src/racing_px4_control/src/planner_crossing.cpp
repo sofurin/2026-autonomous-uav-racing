@@ -46,7 +46,7 @@ bool keeps_forward_speed(const racing_planning::GlobalQuinticBsplineTrajectory& 
 }
 bool valid_planner_policy(const PlannerCrossingPolicy& p)
 {
-  return positive(p.maximum_age_s) && positive(p.maximum_speed_m_s) &&
+  return p.maximum_gate_count>0 && p.maximum_gate_count<=64 && positive(p.maximum_age_s) && positive(p.maximum_speed_m_s) &&
     positive(p.maximum_acceleration_m_s2) && positive(p.maximum_duration_s) &&
     positive(p.post_distance_m) && positive(p.tracking_allowance_m) &&
     std::isfinite(p.tracking_full_speed_fraction) && std::isfinite(p.tracking_hold_fraction) &&
@@ -64,7 +64,7 @@ PlannerCrossingResult build_planner_crossing(
   if (continuation && !trial) return reject("continuation_requires_trial");
   if (trial && !reference) return reject("controller_reference_missing");
   if (!trial && !p.geometry_verified) return reject("geometry_not_verified");
-  if (epoch>=3 || o.epoch!=epoch || !o.track_id) return reject("wrong_target_epoch");
+  if (epoch>=p.maximum_gate_count || o.epoch!=epoch || !o.track_id) return reject("wrong_target_epoch");
   if (!valid_planner_policy(p))
     return reject("invalid_limits");
   const double nominal_speed_limit=p.maximum_speed_m_s-planner_feedback_speed_reserve(p);
@@ -291,6 +291,49 @@ PlannerCrossingResult build_planner_crossing(
       return {std::move(best),trial ? "controller_aligned_trial_ready" : "ready"};
     }
     previous_scale=scale;
+  }
+  // A climbing start has transverse velocity but no forward momentum. The
+  // stop-to-stop gate-time ratio can overshoot the same narrow route tube even
+  // when another two-piece timing is feasible. Search timings, not looser limits.
+  if(continuation && std::abs(vec(start.velocity).dot(vec(reference->direction)))<=.10 &&
+    vec(start.velocity).norm()>.10) {
+    std::optional<racing_planning::GlobalSplineContinuousWitness> best;
+    const double base=entry+exit;
+    for(double fraction:{.35,.40,.45,.50,.55,.60,.65,.70,.75}) {
+      durations={base*fraction,base*(1.-fraction)};
+      for(double scale=1.;scale<=3.6;scale+=.15) {
+        if(best && base*scale>=best->trajectory().duration_s()) continue;
+        auto candidate=candidate_at(scale);
+        if(!candidate) continue;
+        bool forward=true;
+        for(const auto& velocity:candidate->trajectory().translation_velocity_control_points_m_s())
+          if(vec(velocity).dot(vec(reference->direction))< -1e-8) forward=false;
+        if(forward) best=std::move(candidate);
+      }
+    }
+    if(!best) {
+      // Give the initial climb an interior braking point before the gate.
+      // Its PVA is still solved globally and checked against the original tube.
+      const V direction=vec(reference->direction);
+      for(double recovery:{.4,.6,.8,1.}) for(double advance:{.05,.10,.15,.20}) {
+        const V point=head+.65*recovery*vec(start.velocity)+advance*direction;
+        if((target-point).dot(direction)<.25) continue;
+        request.interior_positions_m={array(point),o.target};
+        request.interior_yaw_states={request.start.yaw,request.start.yaw};
+        for(double fraction:{.45,.55,.65}) for(double stretch:{1.5,1.8,2.1,2.4,2.7}) {
+          const double total=base*stretch;
+          if(total<=recovery+1. || (best && total>=best->trajectory().duration_s()))continue;
+          durations={recovery,(total-recovery)*fraction,(total-recovery)*(1.-fraction)};
+          auto candidate=candidate_at(1.);
+          if(!candidate)continue;
+          bool forward=true;
+          for(const auto& velocity:candidate->trajectory().translation_velocity_control_points_m_s())
+            if(vec(velocity).dot(direction)< -1e-8)forward=false;
+          if(forward)best=std::move(candidate);
+        }
+      }
+    }
+    if(best) return {std::move(best),"controller_aligned_trial_climbing_timing_recovery"};
   }
   const int original_status=last_status;
   auto flowing=recover_flow(p.maximum_duration_s);

@@ -606,7 +606,7 @@ TEST(ForwardGatePreviewTracker, EveryOrdinalSupportsRequestedRectangleOrCircle) 
   }
 }
 TEST(StoppingTailPreview, AdjacentLaterGatesKeepMovingSeamAndRejectSkippedOrder) {
-  auto g=gates();auto p=limits();
+  auto g=gates();auto p=limits();p.maximum_gate_count=64;
   racing_planning::TrajectoryState start;start.position={0.,0.,-1.1};
   ControllerCrossingEnvelope ref;ref.center=g[0].target;ref.direction={1.,0.,0.};ref.terminal={2.15,0.,-1.1};
   auto active=build_planner_crossing(g[0],start,0.,0,10.05,p,&ref);ASSERT_TRUE(active.witness);

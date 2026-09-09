@@ -7169,3 +7169,123 @@ TEST(MissionController, ConfirmedFramesUpgradePendingApproachAndInvalidateItsWor
   EXPECT_EQ(f.mission.target_epoch(),1U);
   EXPECT_EQ(f.mission.state(),MissionState::GateCross);
 }
+
+TEST(MissionController, RememberedHandoffRepeatsAcrossMixedThreeAndSixGateSequences) {
+  for(unsigned count:{3U,6U}) {
+    SCOPED_TRACE(count);
+    HandoffReferenceFollower f;
+    f.config.enable_planner_gate_sequence=count!=3;
+    f.config.gate_count=count;f.config.max_horizontal_distance_m=20.;
+    f.config.planner_remembered_handoff=true;f.config.planner_policy.cross_track_feedback=true;
+    f.config.planner_policy.maximum_speed_m_s=1.;f.config.planner_policy.maximum_acceleration_m_s2=1.5;
+    f.config.task_sequence.clear();
+    for(unsigned i=0;i<count;++i)f.config.task_sequence.push_back(i%2 ? GateShape::Circle:GateShape::Rectangle);
+    f.mission=MissionController(f.config);f.initialize();
+    std::vector<bool> early(count,false),adopted(count,false);
+    double last_frame=-1.;
+    for(int i=0;i<14000 && f.mission.target_epoch()<count;++i) {
+      const auto epoch=f.mission.target_epoch();
+      f.telemetry.gate_shape=f.config.task_sequence[epoch];
+      f.telemetry.gate_guidance_observation_shape=f.telemetry.gate_shape;
+      f.observe(epoch,epoch==0);
+      f.update();
+      ASSERT_NE(f.mission.state(),MissionState::AbortLanding)<<f.mission.reason();
+      const auto current=f.mission.target_epoch();
+      if(current>=count)break;
+      if(!adopted[current] && f.mission.planner_status()=="remembered_handoff_executing_gate_"+std::to_string(current+1)) {
+        adopted[current]=true;
+        EXPECT_GT(std::hypot(f.telemetry.vx,f.telemetry.vy,f.telemetry.vz),.1);
+      }
+      const unsigned next=current+(f.mission.state()==MissionState::GateCross ? 1:0);
+      if(next>=count || next==0)continue;
+      if(f.now-last_frame>=.04) {
+        auto d=remembered_detection(f.now);d.shape=next%2 ? 2:1;
+        d.gate.target={1.+2.*next,.15*(next%2),-1.-.20*(next%3)};
+        f.mission.observe_forward_gates(f.now,f.now,{d},f.telemetry);last_frame=f.now;
+      }
+      if(auto r=f.mission.take_remembered_handoff_request(f.now,f.telemetry)) {
+        EXPECT_EQ(r->next.epoch,r->current.epoch+1);
+        if(f.mission.state()==MissionState::GateCross)early[r->next.epoch]=true;
+        auto result=racing_px4_control::prepare_stopping_tail_preview(r->active,r->current,r->next,
+          r->elapsed_s,r->lead_s,r->now_s,r->policy,r->approach_only);
+        ASSERT_TRUE(result.witness)<<r->next.epoch<<":"<<result.reason;
+        f.mission.submit_remembered_handoff(r->id,std::move(result));
+      }
+    }
+    EXPECT_EQ(f.mission.target_epoch(),count)<<f.mission.planner_status();
+    EXPECT_EQ(f.mission.state(),MissionState::SoftDescent);
+    for(unsigned i=1;i<count;++i){EXPECT_TRUE(early[i])<<i;EXPECT_TRUE(adopted[i])<<i;}
+  }
+}
+
+TEST(MissionController, GateSequenceRequiresExplicitFiniteKnownOrderAndManualArm) {
+  auto c=continuous_handoff_test_config();c.enable_planner_gate_sequence=true;c.gate_count=6;
+  c.task_sequence=std::vector<GateShape>(6,GateShape::Circle);
+  EXPECT_NO_THROW(MissionController{c});
+  for(int fault=0;fault<6;++fault) {
+    auto invalid=c;
+    if(fault==0)invalid.task_sequence.pop_back();
+    if(fault==1)invalid.task_sequence[3]=GateShape::Unknown;
+    if(fault==2)invalid.allow_arming_command=true;
+    if(fault==3)invalid.enable_three_plus_three=true;
+    if(fault==4){invalid.gate_count=65;invalid.task_sequence.resize(65,GateShape::Circle);}
+    if(fault==5){invalid.gate_count=1;invalid.task_sequence.resize(1);}
+    EXPECT_THROW(MissionController{invalid},std::invalid_argument)<<fault;
+  }
+}
+TEST(MissionController, LaterGateFailedResetConflictingAndLatePlansRetainStoppingTail) {
+  for(int fault=0;fault<5;++fault) {
+    SCOPED_TRACE(fault);auto f=remembered_flight();bool injected=false;
+    std::optional<racing_px4_control::StoppingTailPreview> late;
+    std::uint64_t late_id=0;double late_at=0.;
+    double last_frame=-1.;
+    for(int i=0;i<6000 && f.mission.state()!=MissionState::GateSearchHold;++i) {
+      f.observe(f.mission.target_epoch(),f.mission.target_epoch()==0);f.update();
+      ASSERT_NE(f.mission.state(),MissionState::AbortLanding)<<f.mission.reason();
+      ASSERT_LE(f.mission.target_epoch(),2U);
+      if(late && f.now>late_at){f.mission.submit_remembered_handoff(late_id,std::move(*late));late.reset();}
+      if(injected)continue;
+      const auto epoch=f.mission.target_epoch();
+      const auto next=epoch+(f.mission.state()==MissionState::GateCross ? 1:0);
+      if(next==0 || next>=3)continue;
+      if(f.now-last_frame>=.04) {
+        auto d=remembered_detection(f.now);d.shape=next==2 ? 2:1;
+        d.gate.target={1.+2.*next,0.,-1.};
+        f.mission.observe_forward_gates(f.now,f.now,{d},f.telemetry);last_frame=f.now;
+      }
+      if(auto r=f.mission.take_remembered_handoff_request(f.now,f.telemetry)) {
+        auto result=racing_px4_control::prepare_stopping_tail_preview(r->active,r->current,r->next,
+          r->elapsed_s,r->lead_s,r->now_s,r->policy);
+        ASSERT_TRUE(result.witness)<<result.reason;
+        if(r->next.epoch==2) {
+          injected=true;
+          if(fault==0)result.witness.reset();
+          if(fault==1)f.mission.invalidate_next_gate_hint(f.now);
+          if(fault==2) {
+            auto d=remembered_detection(f.now+.001);d.shape=2;d.gate.target={5.,.4,-1.};
+            f.mission.observe_forward_gates(f.now+.001,f.now+.001,{d},f.telemetry);
+          }
+          if(fault==3){late=std::move(result);late_id=r->id;late_at=f.now+1.;continue;}
+        }
+        f.mission.submit_remembered_handoff(r->id+(injected && fault==4?1:0),std::move(result));
+      }
+    }
+    EXPECT_TRUE(injected);EXPECT_EQ(f.mission.target_epoch(),2U);
+    EXPECT_EQ(f.mission.state(),MissionState::GateSearchHold);
+    EXPECT_NE(f.mission.planner_status(),"remembered_handoff_executing_gate_3");
+    EXPECT_NEAR(f.telemetry.x,3.8,.02);
+  }
+}
+
+TEST(FirstGateCrossing, ClimbingStartsRemainFeasibleWithTrackingFeedbackReserve) {
+  for(double height:{.55,.65,.75,.85}) {
+    auto r=climbing_first_gate_request();r.policy.cross_track_feedback=true;
+    r.policy.post_distance_m=.8;r.reference.terminal={2.3,0.,-1.};
+    r.start.position[2]=-height;
+    auto result=racing_px4_control::prepare_first_gate_crossing(r);
+    ASSERT_TRUE(result.witness)<<height<<":"<<result.reason;
+    EXPECT_NEAR(result.witness->trajectory().sample_at(0.)->translation.velocity[2],-.3,1e-7);
+    EXPECT_LE(result.witness->bounds().maximum_returned_velocity_field_norm_m_s,.8+1e-7);
+    EXPECT_LE(result.witness->bounds().maximum_returned_acceleration_field_norm_m_s2,1.+1e-7);
+  }
+}
