@@ -90,6 +90,7 @@ enum class MissionState
   RowBrake,
   RowShift,
   RowTurn,
+  FirstGateApproach,
 };
 
 struct ArenaVertex
@@ -150,6 +151,7 @@ struct MissionConfig
   bool gate_search_hold_mode{false};
   bool smooth_first_gate_capture{false};
   bool planner_first_gate_handoff{false};
+  bool planner_first_gate_approach{false};
   std::size_t gate_count{1};
   std::vector<GateShape> task_sequence{};
   double inter_gate_settle_s{0.5};
@@ -374,6 +376,8 @@ private:
   std::optional<std::array<double,3>> first_gate_guidance_center_;
   double first_gate_guidance_source_s_{-1.};
   bool first_gate_confirmed_{false};
+  std::uint64_t first_gate_guidance_sequence_{0};
+  bool first_gate_approach_frame_invalid_{false};
   void clear_first_gate_evidence();
   void update_first_gate_evidence(double now, const Telemetry& telemetry, bool legacy_confirmed);
   bool first_gate_preview_state() const;

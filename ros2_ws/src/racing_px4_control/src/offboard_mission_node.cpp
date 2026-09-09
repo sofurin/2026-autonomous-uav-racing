@@ -1,3 +1,4 @@
+#include "racing_px4_control/first_gate_approach.hpp"
 #include <geometry_msgs/msg/vector3_stamped.hpp>
 #include <nav_msgs/msg/odometry.hpp>
 #include <racing_interfaces/msg/unified_passage_shadow.hpp>
@@ -95,6 +96,7 @@ public:
     config.gate_search_hold_mode = declare_parameter("gate_search_hold_mode", false);
     config.smooth_first_gate_capture = declare_parameter("smooth_first_gate_capture", false);
     config.planner_first_gate_handoff = declare_parameter("planner_first_gate_handoff", false);
+    config.planner_first_gate_approach = declare_parameter("planner_first_gate_approach", false);
     const auto gate_count = declare_parameter<int64_t>("gate_count", 1);
     if (gate_count < 1) {
       throw std::invalid_argument("gate_count must be at least one");
@@ -527,7 +529,7 @@ public:
     if (config.enable_planner_three_gate) {
       planner_sub_=create_subscription<racing_interfaces::msg::UnifiedPassageShadow>(
         "/planning/shadow/unified_passage_result",rclcpp::QoS(1).reliable(),
-        [this,planner_camera_offset](racing_interfaces::msg::UnifiedPassageShadow::ConstSharedPtr m) {
+        [this,planner_camera_offset,first_gate_shape_check=config.planner_first_gate_handoff](racing_interfaces::msg::UnifiedPassageShadow::ConstSharedPtr m) {
           // Waiting publications do not erase a previous image: its source
           // age is checked at adoption. An invalid/new epoch cannot refresh it.
           if (m->status!=m->STATUS_CANDIDATE_BUILT) return;
@@ -537,6 +539,12 @@ public:
             mission_->set_planner_observation(std::nullopt); return;
           }
           const auto & g=m->planned_gates[0]; const auto & q=g.plane_pose.orientation;
+          // The guidance event's shape is a task-routing label. The typed
+          // perception result must independently identify the expected gate.
+          if(first_gate_shape_check && m->target_epoch==0 &&
+            g.shape!=static_cast<std::uint8_t>(mission_->expected_gate_shape())) {
+            mission_->set_planner_observation(std::nullopt);return;
+          }
           const double q2=q.x*q.x+q.y*q.y+q.z*q.z+q.w*q.w;
           if (!std::isfinite(q2) || std::abs(q2-1.)>1e-5) {
             mission_->set_planner_observation(std::nullopt); return;
@@ -722,7 +730,8 @@ private:
       try {
         if(auto request=mission_->take_first_gate_request(seconds_now(),telemetry_))
           first_gate_job_=std::async(std::launch::async,[r=std::move(*request)] {
-            return std::make_pair(r.id,racing_px4_control::prepare_first_gate_crossing(r));
+            return std::make_pair(r.id,r.approach_only ? racing_px4_control::prepare_first_gate_approach(r) :
+              racing_px4_control::prepare_first_gate_crossing(r));
           });
       } catch(const std::exception& e) {
         mission_->invalidate_first_gate_plan();

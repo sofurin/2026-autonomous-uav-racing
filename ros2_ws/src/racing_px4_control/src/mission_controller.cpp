@@ -269,6 +269,9 @@ MissionController::MissionController(MissionConfig config)
     config_.smooth_first_gate_capture || config_.task_sequence.empty() ||
     (config_.task_sequence.front()!=GateShape::Rectangle && config_.task_sequence.front()!=GateShape::Circle)))
     throw std::invalid_argument("first gate handoff requires explicit known-shape trial without height capture");
+  if(config_.planner_first_gate_approach && (!config_.planner_first_gate_handoff ||
+    config_.planner_policy.tracking_allowance_m>=.90))
+    throw std::invalid_argument("first gate approach requires handoff and tracking budget smaller than standoff");
   if (config_.enable_planner_three_gate) {
     if(!valid_planner_policy(config_.planner_policy))
       throw std::invalid_argument("invalid planner dynamics or tracking limits");
@@ -471,6 +474,7 @@ bool MissionController::start(const double now_s)
   }
 
   reason_.clear();
+  first_gate_approach_frame_invalid_=false;
   invalidate_first_gate_plan();clear_first_gate_evidence();first_gate_last_request_s_=-1.;
   home_captured_ = false;
   alignment_centered_ = false;
@@ -621,6 +625,8 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
       return fail(now_s, telemetry, fault);
     }
   }
+  if(state_==MissionState::FirstGateApproach && first_gate_approach_frame_invalid_)
+    return fail(now_s,telemetry,"first gate approach localization frame reset");
   if(config_.planner_first_gate_handoff) try_first_gate_handoff(now_s,telemetry);
   switch (state_) {
     case MissionState::Warmup:
@@ -775,6 +781,20 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
           telemetry, home_x_, home_y_, home_z_ - config_.takeoff_altitude_m))
       {
         transition(MissionState::Hover, now_s);
+      }
+      break;
+    case MissionState::FirstGateApproach:
+      if(!planner_witness_) return fail(now_s,telemetry,"first gate approach reference missing");
+      if(planner_elapsed_s_>=planner_witness_->trajectory().duration_s() &&
+        std::hypot(telemetry.x-gate_cross_target_x_,telemetry.y-gate_cross_target_y_,
+          telemetry.z-gate_cross_target_z_)<=.08 &&
+        std::hypot(telemetry.vx,telemetry.vy,telemetry.vz)<=.10) {
+        gate_search_hold_x_=gate_cross_target_x_;gate_search_hold_y_=gate_cross_target_y_;
+        gate_search_hold_z_=gate_cross_target_z_;
+        search_center_heading_=search_heading_=active_gate_heading_;search_is_reacquisition_=false;
+        clear_first_gate_evidence();
+        transition(MissionState::GateSearchHold,now_s);
+        planner_status_="first_gate_approach_stopped_awaiting_confirmation";
       }
       break;
     case MissionState::PostGateAcquire:
@@ -1515,7 +1535,8 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
     begin_gate_trajectory(telemetry, now_s);
   }
   auto output = output_for_state();
-  if ((state_ == MissionState::GateCross || state_ == MissionState::PostGateAcquire) && planner_witness_) {
+  if ((state_ == MissionState::GateCross || state_ == MissionState::PostGateAcquire ||
+    state_ == MissionState::FirstGateApproach) && planner_witness_) {
     const auto & path=planner_witness_->trajectory();
     auto current=path.sample_at(planner_elapsed_s_);
     if (!current) return fail(now_s,telemetry,"planner sampling failed");
@@ -1745,6 +1766,7 @@ const char * MissionController::state_name(const MissionState state)
     case MissionState::GateAlign: return "gate_align";
     case MissionState::GateApproach: return "gate_approach";
     case MissionState::GateCross: return "gate_cross";
+    case MissionState::FirstGateApproach: return "first_gate_approach";
     case MissionState::SoftDescent: return "soft_descent";
     case MissionState::Forward: return "forward";
     case MissionState::Return: return "return";
@@ -1865,7 +1887,8 @@ bool MissionController::first_gate_preview_state() const {
   return config_.planner_first_gate_handoff && completed_gate_count_==0 && home_captured_ &&
     (state_==MissionState::WaitForArm || state_==MissionState::Warmup ||
     state_==MissionState::WaitForOffboard || state_==MissionState::Takeoff ||
-    state_==MissionState::GateSearchHold || state_==MissionState::GateAlign);
+    state_==MissionState::GateSearchHold || state_==MissionState::GateAlign ||
+    state_==MissionState::FirstGateApproach);
 }
 void MissionController::invalidate_first_gate_plan() {
   first_gate_request_.reset();first_gate_result_.reset();++first_gate_request_id_;
@@ -1880,11 +1903,24 @@ std::optional<FirstGateCrossingRequest> MissionController::take_first_gate_reque
   const auto& o=*planner_observation_;
   if(o.epoch!=0 || !o.track_id || !o.complete_frame || !std::isfinite(o.source_time_s) ||
     now<o.source_time_s || now+.10-o.source_time_s>.50) return {};
+  const bool on_approach=state_==MissionState::FirstGateApproach;
+  const bool approach_only=config_.planner_first_gate_approach && !first_gate_confirmed_;
+  if(on_approach && (approach_only || !planner_witness_ || planner_speed_scale_<1.-1e-9)) return {};
   FirstGateCrossingRequest r;
+  r.approach_only=approach_only;
   r.id=++first_gate_request_id_;r.observation=o;r.requested_s=now;r.activation_s=now+.10;
   r.start.position={t.x+.10*t.vx,t.y+.10*t.vy,t.z+.10*t.vz};
   r.start.velocity={t.vx,t.vy,t.vz};r.yaw=t.heading;r.policy=config_.planner_policy;
   r.policy.maximum_age_s=.50;
+  if(on_approach) {
+    // Request dispatch follows update(); both clocks must name the same seam.
+    r.activation_s=planner_last_update_s_+.10;
+    if(now>r.activation_s) return {};
+    r.active_seam_s=planner_elapsed_s_+.10;
+    const auto seam=planner_witness_->trajectory().sample_at(r.active_seam_s);
+    if(!seam) return {};
+    r.start=seam->translation;r.yaw=seam->yaw.unwrapped_yaw_rad;
+  }
   r.reference.center=o.target;
   double norm=0.;
   for(int i=0;i<3;++i) {
@@ -1911,7 +1947,8 @@ void MissionController::submit_first_gate_result(std::uint64_t id, PlannerCrossi
 }
 bool MissionController::try_first_gate_handoff(double now, const Telemetry& t) {
   if(!first_gate_preview_state() ||
-    (state_!=MissionState::Takeoff && state_!=MissionState::GateSearchHold && state_!=MissionState::GateAlign) ||
+    (state_!=MissionState::Takeoff && state_!=MissionState::GateSearchHold &&
+    state_!=MissionState::GateAlign && state_!=MissionState::FirstGateApproach) ||
     !t.armed || !t.offboard || t.landed || home_z_-t.z<config_.gate_search_min_altitude_m) return false;
   const bool confirmed=gate_acquisition_confirmed(t,now);
   update_first_gate_evidence(now,t,confirmed);
@@ -1929,9 +1966,9 @@ bool MissionController::try_first_gate_handoff(double now, const Telemetry& t) {
     now-live.source_time_s>.50 ||
     now-r.observation.source_time_s>.50)
     return reject("target_expired_or_changed");
-  if(!first_gate_confirmed_ || !first_gate_guidance_center_ ||
+  if((!r.approach_only && !first_gate_confirmed_) || !first_gate_guidance_center_ ||
     now-first_gate_guidance_source_s_>.50 ||
-    (t.gate_guidance_valid && t.gate_shape!=expected_gate_shape()) ||
+    (t.gate_shape!=GateShape::Unknown && t.gate_shape!=expected_gate_shape()) ||
     !vio_trajectory_allows_gate_cross(t) || vio_trajectory_speed_scale(t)<1.-1e-9 ||
     !position_is_fresh(t) || !t.velocity_valid || !t.heading_good_for_control || t.dead_reckoning)
     return reject("live_admission_not_ready");
@@ -1944,7 +1981,8 @@ bool MissionController::try_first_gate_handoff(double now, const Telemetry& t) {
     drift+=std::pow(live.target[i]-r.observation.target[i],2);
     normal_dot+=live.normal[i]*r.observation.normal[i];
     position_error+=std::pow(pos-seam->translation.position[i],2);
-    velocity_error+=std::pow(vel-seam->translation.velocity[i],2);
+    const double feedback=state_==MissionState::FirstGateApproach ? planner_feedback_velocity_[i] : 0.;
+    velocity_error+=std::pow(vel-seam->translation.velocity[i]-feedback,2);
   }
   if(!std::isfinite(drift) || !std::isfinite(normal_dot) || drift>.01 || normal_dot<std::cos(.10) ||
     std::hypot(guided[0]-live.target[0],guided[1]-live.target[1],
@@ -1960,31 +1998,60 @@ bool MissionController::try_first_gate_handoff(double now, const Telemetry& t) {
   for(const auto& point:first_gate_result_->witness->trajectory().translation_control_points_m())
     if(!target_within_flight_boundary(point[0],point[1],point[2]) || point[2]>home_z_-.05)
       return reject("path_outside_boundary");
+  const bool on_approach=state_==MissionState::FirstGateApproach;
+  double suffix_elapsed=0.;
+  if(on_approach) {
+    if(r.approach_only || !planner_witness_ || planner_speed_scale_<1.-1e-9 || r.active_seam_s<0.)
+      return reject("approach_reference_changed");
+    const double dt=now-planner_last_update_s_;
+    if(!std::isfinite(dt) || dt<0. || dt>.2 || planner_elapsed_s_>r.active_seam_s+1e-9)
+      return reject("missed_approach_seam");
+    if(planner_elapsed_s_+dt<r.active_seam_s-1e-9) return false;
+    const auto old=planner_witness_->trajectory().sample_at(r.active_seam_s);
+    if(!old) return reject("approach_seam_unavailable");
+    for(int i=0;i<3;++i)
+      if(std::abs(old->translation.position[i]-seam->translation.position[i])>1e-7 ||
+        std::abs(old->translation.velocity[i]-seam->translation.velocity[i])>1e-7 ||
+        std::abs(old->translation.acceleration[i]-seam->translation.acceleration[i])>1e-7)
+        return reject("approach_seam_changed");
+    if(std::abs(old->yaw.unwrapped_yaw_rad-seam->yaw.unwrapped_yaw_rad)>1e-7)
+      return reject("approach_yaw_changed");
+    suffix_elapsed=planner_elapsed_s_+dt-r.active_seam_s;
+  }
+  const bool approach_only=r.approach_only;
+  auto reference=r.reference;
   auto witness=std::move(*first_gate_result_->witness);
-  const auto reference=r.reference;
+  if(approach_only) reference.terminal=witness.trajectory().realized_terminal_knot().translation.position;
   invalidate_first_gate_plan();
-  commit_planner_handoff(std::move(witness),reference,*seam,0.,now);
-  planner_feedback_velocity_={};planner_feedback_acceleration_={};
-  transition(MissionState::GateCross,now);
-  planner_status_="first_gate_planned_crossing_executing";
+  commit_planner_handoff(std::move(witness),reference,*seam,suffix_elapsed,now);
+  if(!on_approach) {planner_feedback_velocity_={};planner_feedback_acceleration_={};}
+  transition(approach_only ? MissionState::FirstGateApproach : MissionState::GateCross,now);
+  planner_status_=approach_only ? "first_gate_candidate_approach_executing" : "first_gate_planned_crossing_executing";
   return true;
 }
 
 void MissionController::clear_first_gate_evidence() {
+  invalidate_first_gate_plan();
   first_gate_evidence_anchor_.reset();first_gate_evidence_times_.clear();
   first_gate_guidance_center_.reset();first_gate_guidance_source_s_=-1.;
   first_gate_confirmed_=false;
+  first_gate_guidance_sequence_=0;
 }
 void MissionController::update_first_gate_evidence(double now,const Telemetry& t,bool /*legacy_confirmed*/) {
   if(!planner_observation_ || !planner_observation_->complete_frame ||
     !std::isfinite(now) || now<planner_observation_->source_time_s ||
     now-planner_observation_->source_time_s>.50) {clear_first_gate_evidence();return;}
   const auto& o=*planner_observation_;
-  if(t.gate_guidance_valid && t.gate_shape!=expected_gate_shape()) {
+  if(t.gate_shape!=GateShape::Unknown && t.gate_shape!=expected_gate_shape()) {
     clear_first_gate_evidence();return;
   }
-  if(t.gate_guidance_valid && std::isfinite(t.gate_guidance_age_s) &&
-    t.gate_guidance_age_s>=0. && t.gate_guidance_age_s<=.15) {
+  const bool guidance_event=t.gate_guidance_observation_sequence>0 &&
+    t.gate_guidance_observation_shape==expected_gate_shape();
+  if((t.gate_guidance_valid || guidance_event) && std::isfinite(t.gate_guidance_age_s) &&
+    t.gate_guidance_age_s>=0. && t.gate_guidance_age_s<=.15 &&
+    (!first_gate_guidance_center_ || (t.gate_guidance_observation_sequence ?
+      t.gate_guidance_observation_sequence!=first_gate_guidance_sequence_ :
+      now-t.gate_guidance_age_s>first_gate_guidance_source_s_+1e-4))) {
     GateWorldCenter center;
     if(guidance_world_center(t,center) && std::isfinite(t.gate_vertical_error_m)) {
       std::array<double,3> point{center.x_m,center.y_m,t.z+t.gate_vertical_error_m};
@@ -1992,6 +2059,7 @@ void MissionController::update_first_gate_evidence(double now,const Telemetry& t
         clear_first_gate_evidence();return;
       }
       first_gate_guidance_center_=point;first_gate_guidance_source_s_=now-t.gate_guidance_age_s;
+      first_gate_guidance_sequence_=t.gate_guidance_observation_sequence;
     }
   }
   while(!first_gate_evidence_times_.empty() && now-first_gate_evidence_times_.front()>.60)
@@ -2252,6 +2320,7 @@ void MissionController::observe_next_gate_hint(
 
 void MissionController::invalidate_next_gate_hint(const double now_s)
 {
+  if(state_==MissionState::FirstGateApproach) first_gate_approach_frame_invalid_=true;
   invalidate_first_gate_plan();clear_first_gate_evidence();
   next_gate_hint_={};
   next_gate_hint_not_before_s_=now_s;
@@ -3797,7 +3866,7 @@ bool MissionController::state_requires_offboard() const
          state_ == MissionState::PostGateAcquire || state_ == MissionState::GateSearchHold ||
          state_ == MissionState::GateAlign || state_ == MissionState::GateApproach ||
          state_ == MissionState::Forward ||
-         state_ == MissionState::GateCross || state_ == MissionState::Return ||
+         state_ == MissionState::GateCross || state_ == MissionState::FirstGateApproach || state_ == MissionState::Return ||
          state_ == MissionState::RowBrake || state_ == MissionState::RowShift ||
          state_ == MissionState::RowTurn ||
          state_ == MissionState::SoftDescent;
@@ -3939,7 +4008,7 @@ void MissionController::capture_home(const Telemetry & telemetry)
 
 void MissionController::transition(const MissionState next, const double now_s)
 {
-  if (planner_witness_ && next!=MissionState::GateCross &&
+  if (planner_witness_ && next!=MissionState::GateCross && next!=MissionState::FirstGateApproach &&
     !(config_.planner_continuous_handoff && next==MissionState::PostGateAcquire)) {
     planner_witness_.reset();
     candidate_approach_active_=false;
@@ -4029,6 +4098,7 @@ MissionOutput MissionController::output_for_state() const
       output.target_z = gate_approach_target_z_;
       output.target_yaw = active_gate_heading_;
       break;
+    case MissionState::FirstGateApproach:
     case MissionState::GateCross:
       output.publish_setpoint = true;
       output.target_x = gate_cross_target_x_;

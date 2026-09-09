@@ -30,6 +30,7 @@ root.mkdir(parents=True, exist_ok=True)
 params = dict(
     allow_mission_start=True, auto_start=True, allow_arming_command=False,
     enable_gate_alignment=True, gate_search_hold_mode=True, smooth_first_gate_capture=False, planner_first_gate_handoff=True,
+    planner_first_gate_approach=("--single-approach" in sys.argv or "--confirm-approach" in sys.argv),
     planner_controller_aligned_trial=True, planner_continuous_handoff=True,
     planner_max_speed_m_s=1., planner_max_acceleration_m_s2=1.5,
     planner_tracking_allowance_m=.16,
@@ -69,6 +70,10 @@ last_setpoint_time = None
 last_guidance_time = 0.
 completed = 0
 no_observation = "--no-observation" in sys.argv
+single_approach = "--single-approach" in sys.argv
+wrong_shape = "--wrong-shape" in sys.argv
+confirm_approach = "--confirm-approach" in sys.argv
+sent_views = 0
 
 
 def send(cls, topic, message, qos=sensor):
@@ -149,6 +154,9 @@ try:
         odom.pose.pose.orientation.w = 1.
         send(Odometry, "/ov_msckf/odomimu", odom)
         visible = position[2] <= -.45 and not no_observation
+        if single_approach or confirm_approach:
+            visible = visible and (sent_views == 0 or
+                (confirm_approach and first_view is not None and time.monotonic()-first_view > .35))
         if visible and first_view is None:
             first_view = time.monotonic()
         send(String, "/perception/square_gate/shape", String(data="rectangle"), 10)
@@ -156,6 +164,7 @@ try:
         send(Bool, "/perception/square_gate/centered", Bool(data=abs(position[2] + 1.) < .1), 10)
         if visible and time.monotonic() - last_guidance_time >= 1. / 30.:
             last_guidance_time = time.monotonic()
+            sent_views += 1
             guide = Vector3Stamped()
             guide.header.stamp = node.get_clock().now().to_msg()
             guide.vector.x = -position[1]
@@ -171,19 +180,31 @@ try:
             shadow.target_id = 1
             shadow.target_epoch = 0
             shadow.shadow_only = shadow.candidate_only = True
-            gate = UnifiedPassageTrack(track_id=1, complete_frame=True)
+            gate = UnifiedPassageTrack(track_id=1, complete_frame=True, shape=2 if wrong_shape else 1)
             gate.crossing_target.y = -1.
             gate.crossing_target.z = 1.5
             gate.plane_pose.orientation.x = 1.
             gate.plane_pose.orientation.w = 0.
             shadow.planned_gates = [gate]
             send(UnifiedPassageShadow, "/planning/shadow/unified_passage_result", shadow, 10)
-        if completed >= 1 or state in ("abort_landing", "aborted") or (no_observation and state == "gate_search_hold"):
+        if completed >= 1 or state in ("abort_landing", "aborted") or ((no_observation or single_approach) and state == "gate_search_hold"):
             break
         time.sleep(.01)
 
     assert 400 not in commands and 21 not in commands, commands
-    if no_observation:
+    if wrong_shape:
+        assert sent_views == 1 and completed == 0 and state == "gate_search_hold", (state, events)
+        assert all(not s["feedforward"] for s in samples), sorted(set(statuses))
+        result = dict(passed=True, wrong_shape=True, completed_gates=0)
+    elif single_approach:
+        assert sent_views == 1 and completed == 0 and state == "gate_search_hold", (sent_views, state, events, sorted(set(statuses)))
+        assert any(e[1] == "first_gate_approach" for e in events), events
+        moving = [s for s in samples if s["feedforward"]]
+        assert len(moving) >= 10 and all(s["p"][0] <= .6 + 1e-5 for s in moving), moving[-1:]
+        assert any(s["v"][0] > .05 and abs(s["v"][2]) > .05 for s in moving)
+        assert abs(position[0]-.6) < .08 and abs(position[2]+1.) < .08, position
+        result = dict(passed=True, single_approach=True, completed_gates=completed, stopping_position_m=position)
+    elif no_observation:
         assert completed == 0 and state == "gate_search_hold", (state, events)
         assert all(not s["feedforward"] for s in samples), sorted(set(statuses))
         assert -position[2] >= 1.3, position
@@ -196,6 +217,10 @@ try:
         assert len(moving) >= 10
         assert moving[0]["p"][2] > -1.3 and moving[0]["v"][2] < -.05, moving[0]
         assert all(math.isfinite(x) for s in moving for x in s["v"] + s["a"])
+        if confirm_approach:
+            assert any(e[1] == "first_gate_approach" for e in events), events
+            entry = next(s for s in moving if s["state"] == "gate_cross")
+            assert entry["v"][0] > .05, entry
         result = dict(passed=True, completed_gates=completed, entry_height_m=-moving[0]["p"][2],
                       entry_upward_velocity_m_s=-moving[0]["v"][2],
                       visibility_to_entry_s=moving[0]["t"]-first_view,

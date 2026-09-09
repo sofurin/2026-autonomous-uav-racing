@@ -184,7 +184,7 @@ try:
             shadow.target_id = 1
             shadow.target_epoch = 0
             shadow.shadow_only = shadow.candidate_only = True
-            gate = UnifiedPassageTrack(track_id=1, complete_frame=True)
+            gate = UnifiedPassageTrack(track_id=1, complete_frame=True, shape=2 if shapes[completed] == "circle" else 1)
             gate.crossing_target.y = -1.
             gate.crossing_target.z = 1.5
             gate.plane_pose.orientation.x = 1.
