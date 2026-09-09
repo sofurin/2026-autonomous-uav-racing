@@ -595,8 +595,10 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
     if (!std::isfinite(dt) || dt<0. || dt>.2)
       return fail(now_s,telemetry,"planner command clock discontinuity");
   }
+  // Capture tracking budgets apply only after a verified gate-height seam.
+  // Basic lift-off has motor/position response lag and keeps its existing controller.
   if (state_ == MissionState::Takeoff && config_.smooth_first_gate_capture &&
-    takeoff_trajectory_active_ && takeoff_trajectory_)
+    first_gate_capture_active_ && takeoff_trajectory_active_ && takeoff_trajectory_)
   {
     if (const auto fault = update_takeoff_tracking(telemetry, now_s)) {
       return fail(now_s, telemetry, fault);
@@ -665,8 +667,9 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
         // hold. Once the original climb has stopped, legacy search is available.
         if (config_.smooth_first_gate_capture && !first_gate_capture_active_ &&
           gate_acquisition_guidance_fresh_ && gate_acquire_started_ &&
-          (!capture_height || vertical_ready) && takeoff_trajectory_ &&
-          takeoff_trajectory_elapsed_s_ < takeoff_trajectory_->duration())
+          (!capture_height || vertical_ready) && !search_cap_reached &&
+          (!takeoff_trajectory_ ||
+          takeoff_trajectory_elapsed_s_ < takeoff_trajectory_->duration()))
         {
           break;
         }
@@ -1469,8 +1472,7 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
     takeoff_tracking_brake_active_ = false;
   }
   if (state_ == MissionState::Takeoff && !takeoff_gate_hold_active_ &&
-    (config_.enable_continuous_gate_trajectory || config_.smooth_first_gate_capture) &&
-    !takeoff_trajectory_active_)
+    config_.enable_continuous_gate_trajectory && !takeoff_trajectory_active_)
   {
     try {
       begin_takeoff_trajectory(telemetry, now_s);
