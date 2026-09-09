@@ -7,6 +7,7 @@
 #include <limits>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "racing_planning/quintic_segment.hpp"
@@ -387,6 +388,8 @@ private:
   bool gate_cross_is_ready(const Telemetry & telemetry) const;
   void begin_takeoff_trajectory(const Telemetry & telemetry, double now_s);
   bool begin_first_gate_capture(const Telemetry & telemetry, double now_s);
+  std::optional<double> observe_first_gate_height(const Telemetry & telemetry, double now_s);
+  const char * update_takeoff_tracking(const Telemetry & telemetry, double now_s);
   void apply_takeoff_trajectory(
     double now_s, const Telemetry & telemetry, MissionOutput & output);
   bool gate_trajectory_can_start(const Telemetry & telemetry) const;
@@ -523,6 +526,12 @@ private:
   double gate_cross_distance_m_{0.0};
   bool takeoff_trajectory_active_{false};
   bool first_gate_capture_active_{false};
+  bool takeoff_tracking_brake_active_{false};
+  std::array<double, 3> takeoff_tracking_resume_target_{};
+  std::deque<std::pair<double, double>> first_gate_height_samples_{};
+  double first_gate_height_observation_s_{-1.0};
+  double first_gate_height_acquire_started_s_{-1.0};
+  std::uint64_t first_gate_height_sequence_{0};
   bool takeoff_gate_hold_active_{false};
   double takeoff_gate_hold_z_{0.0};
   double takeoff_trajectory_elapsed_s_{0.0};

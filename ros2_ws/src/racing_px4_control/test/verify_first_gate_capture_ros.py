@@ -20,6 +20,8 @@ from std_msgs.msg import Bool, Float64, String
 assert os.environ.get("ROS_LOCALHOST_ONLY") == "1"
 assert os.environ.get("ROS_DOMAIN_ID") == "199"
 dropout = "--dropout" in sys.argv
+lag = "--lag" in sys.argv
+outlier = "--outlier" in sys.argv
 root = Path(os.environ.get("RACING_CAPTURE_TEST_OUTPUT", "/tmp/first-gate-capture-ros"))
 root.mkdir(parents=True, exist_ok=True)
 params = dict(
@@ -49,6 +51,7 @@ velocity = [0., 0., 0.]
 samples = []
 events = []
 commands = []
+statuses = []
 armed = offboard = False
 first_view = None
 takeoff_time = None
@@ -71,13 +74,18 @@ def on_state(message):
 
 def on_setpoint(message):
     global position, velocity
-    position = [float(v) for v in message.position]
-    velocity = [float(v) if math.isfinite(v) else 0. for v in message.velocity]
-    samples.append(dict(t=time.monotonic(), p=position[:], v=[float(v) for v in message.velocity],
+    target = [float(v) for v in message.position]
+    stalled = lag and first_view is not None and .45 < time.monotonic() - first_view < 1.45
+    if not stalled:
+        position = target
+    velocity = ([0., 0., 0.] if stalled else
+                [float(v) if math.isfinite(v) else 0. for v in message.velocity])
+    samples.append(dict(t=time.monotonic(), p=target, measured=position[:], v=[float(v) for v in message.velocity],
                         a=[float(v) for v in message.acceleration], state=state))
 
 
 node.create_subscription(String, "/offboard_mission/state", on_state, latched)
+node.create_subscription(String, "/offboard_mission/planner_status", lambda m: statuses.append(m.data), latched)
 node.create_subscription(TrajectorySetpoint, "/capture_test/trajectory_setpoint", on_setpoint, 10)
 node.create_subscription(VehicleCommand, "/capture_test/vehicle_command",
                          lambda m: commands.append(int(m.command)), 10)
@@ -109,7 +117,7 @@ try:
         visible = position[2] <= -.90
         if visible and first_view is None:
             first_view = time.monotonic()
-        if dropout and first_view is not None and time.monotonic() - first_view > .12:
+        if dropout and first_view is not None and time.monotonic() - first_view > .35:
             visible = False
         send(String, "/perception/square_gate/shape", String(data="rectangle"), 10)
         send(Bool, "/perception/square_gate/guidance_valid", Bool(data=visible), 10)
@@ -118,7 +126,8 @@ try:
             guide = Vector3Stamped()
             guide.header.stamp = node.get_clock().now().to_msg()
             guide.vector.x = 0.
-            guide.vector.y = -1.21 - position[2]
+            center_z = -1.0 if outlier and time.monotonic() - first_view < .08 else -1.21
+            guide.vector.y = center_z - position[2]
             guide.vector.z = 2.
             send(Vector3Stamped, "/perception/square_gate/guidance_error", guide, 10)
         if state in ("gate_align", "gate_search_hold", "abort_landing", "aborted"):
@@ -138,7 +147,12 @@ try:
     assert abs(position[2] + 1.21) < .03, position
     assert all(abs(s["v"][2]) <= 1.001 and abs(s["a"][2]) <= 1.501 for s in moving)
     assert 400 not in commands and 21 not in commands, commands
-    result = dict(passed=True, dropout=dropout, state=state,
+    if lag:
+        assert "first_gate_tracking_braking" in statuses, statuses
+        assert "first_gate_tracking_resumed" in statuses, statuses
+    result = dict(passed=True, dropout=dropout, lag=lag, outlier=outlier, state=state,
+                  peak_tracking_error_m=max(abs(s["p"][2] - s["measured"][2]) for s in moving),
+                  statuses=sorted(set(statuses)),
                   capture_to_state_s=events[-1][0] - first_view,
                   takeoff_to_state_s=events[-1][0] - takeoff_time,
                   max_target_step_m=max_step, final_height_m=-position[2], commands=commands,

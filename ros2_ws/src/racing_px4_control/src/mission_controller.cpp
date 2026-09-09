@@ -488,6 +488,10 @@ bool MissionController::start(const double now_s)
   takeoff_trajectory_active_ = false;
   takeoff_trajectory_.reset();
   first_gate_capture_active_ = false;
+  takeoff_tracking_brake_active_ = false;
+  first_gate_height_samples_.clear();
+  first_gate_height_observation_s_ = first_gate_height_acquire_started_s_ = -1.0;
+  first_gate_height_sequence_ = 0;
   takeoff_gate_hold_active_ = false;
   gate_trajectory_active_ = false;
   gate_entry_trajectory_.reset();
@@ -591,6 +595,13 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
     if (!std::isfinite(dt) || dt<0. || dt>.2)
       return fail(now_s,telemetry,"planner command clock discontinuity");
   }
+  if (state_ == MissionState::Takeoff && config_.smooth_first_gate_capture &&
+    takeoff_trajectory_active_ && takeoff_trajectory_)
+  {
+    if (const auto fault = update_takeoff_tracking(telemetry, now_s)) {
+      return fail(now_s, telemetry, fault);
+    }
+  }
   switch (state_) {
     case MissionState::Warmup:
       if (now_s - phase_started_s_ >= config_.warmup_duration_s) {
@@ -629,7 +640,14 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
         } else {
           gate_acquisition_guidance_fresh_ = false;
         }
-        const bool vertical_ready = gate_vertical_error_within_search_band(telemetry);
+        auto capture_view = telemetry;
+        const auto capture_height = config_.smooth_first_gate_capture ?
+          observe_first_gate_height(telemetry, now_s) : std::optional<double>{};
+        if (capture_height) {
+          capture_view.gate_vertical_error_m = *capture_height - telemetry.z;
+        }
+        if (takeoff_tracking_brake_active_) {break;}
+        const bool vertical_ready = gate_vertical_error_within_search_band(capture_view);
         const bool preserve_candidate_view = !telemetry.landed &&
           altitude >= config_.gate_search_min_altitude_m &&
           altitude <= config_.max_altitude_m && gate_acquire_started_ &&
@@ -638,7 +656,19 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
         if (config_.smooth_first_gate_capture && preserve_candidate_view &&
           gate_acquisition_guidance_fresh_ && !first_gate_capture_active_)
         {
-          first_gate_capture_active_ = begin_first_gate_capture(telemetry, now_s);
+          if (capture_height) {
+            first_gate_capture_active_ = begin_first_gate_capture(capture_view, now_s);
+          }
+        }
+        // Accumulate height evidence while following the existing climb.
+        // Neither one frame nor a failed moving seam may cause a position-only
+        // hold. Once the original climb has stopped, legacy search is available.
+        if (config_.smooth_first_gate_capture && !first_gate_capture_active_ &&
+          gate_acquisition_guidance_fresh_ && gate_acquire_started_ &&
+          (!capture_height || vertical_ready) && takeoff_trajectory_ &&
+          takeoff_trajectory_elapsed_s_ < takeoff_trajectory_->duration())
+        {
+          break;
         }
         if (first_gate_capture_active_) {
           // Confirmation must not truncate an in-flight capture trajectory.
@@ -1436,12 +1466,19 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
   if (state_ != MissionState::Takeoff) {
     takeoff_gate_hold_active_ = false;
     first_gate_capture_active_ = false;
+    takeoff_tracking_brake_active_ = false;
   }
   if (state_ == MissionState::Takeoff && !takeoff_gate_hold_active_ &&
     (config_.enable_continuous_gate_trajectory || config_.smooth_first_gate_capture) &&
     !takeoff_trajectory_active_)
   {
-    begin_takeoff_trajectory(telemetry, now_s);
+    try {
+      begin_takeoff_trajectory(telemetry, now_s);
+    } catch (const std::invalid_argument &) {
+      return fail(now_s, telemetry, "takeoff trajectory boundary invalid");
+    } catch (const std::overflow_error &) {
+      return fail(now_s, telemetry, "takeoff trajectory numerical overflow");
+    }
   }
   if (state_ == MissionState::GateCross && !planner_witness_ && !row_crossing() && gate_trajectory_can_start(telemetry)) {
     begin_gate_trajectory(telemetry, now_s);
@@ -2186,6 +2223,141 @@ bool MissionController::begin_planner_crossing(double now_s,const Telemetry & te
   return true;
 }
 
+const char * MissionController::update_takeoff_tracking(
+  const Telemetry & telemetry, const double now_s)
+{
+  const double dt = now_s - takeoff_trajectory_last_update_s_;
+  if (!std::isfinite(dt) || dt < 0. || dt > .2) {
+    return "takeoff command clock discontinuity";
+  }
+  const auto start = takeoff_trajectory_->sample(takeoff_trajectory_elapsed_s_ +
+    dt * vio_trajectory_speed_scale(telemetry));
+  const double error = std::hypot(start.position[0] - telemetry.x,
+    start.position[1] - telemetry.y, start.position[2] - telemetry.z);
+  if (!std::isfinite(error) || error > .35) {
+    return "takeoff tracking error exceeded 0.35 m";
+  }
+  auto install = [&](racing_planning::QuinticSegment trajectory) {
+      takeoff_trajectory_ = std::move(trajectory);
+      takeoff_trajectory_elapsed_s_ = 0.;
+      takeoff_trajectory_last_update_s_ = now_s;
+    };
+  auto within_height = [&](const racing_planning::QuinticSegment & trajectory) {
+      return trajectory.is_contained_in_convex_corridor({
+        {{0., 0., 1.}, home_z_ + .05},
+        {{0., 0., -1.}, config_.max_altitude_m - home_z_}}, 0.);
+    };
+  if (takeoff_tracking_brake_active_) {
+    if (takeoff_trajectory_elapsed_s_ < takeoff_trajectory_->duration() || error > .06 ||
+      !telemetry.velocity_valid ||
+      std::hypot(telemetry.vx, telemetry.vy, telemetry.vz) > config_.preflight_max_speed_m_s)
+    {return nullptr;}
+    racing_planning::TrajectoryState finish{};
+    finish.position = takeoff_tracking_resume_target_;
+    // Resume from the stopped reference, not a newly sampled vehicle pose.
+    try {
+      const auto duration = racing_planning::search_constrained_quintic_duration(
+        start, finish, config_.gate_trajectory_min_segment_s,
+        config_.gate_trajectory_max_speed_m_s, config_.gate_trajectory_max_acceleration_m_s2);
+      if (duration.status != racing_planning::DurationSearchStatus::CandidateFound) {return nullptr;}
+      racing_planning::QuinticSegment resume{start, finish, duration.duration_s};
+      if (!within_height(resume)) {return nullptr;}
+      install(std::move(resume));
+      takeoff_tracking_brake_active_ = false;
+      planner_status_ = "first_gate_tracking_resumed";
+    } catch (const std::invalid_argument &) {
+      return "takeoff resume boundary invalid";
+    } catch (const std::overflow_error &) {
+      return "takeoff resume numerical overflow";
+    }
+    return nullptr;
+  }
+  const double speed = std::hypot(start.velocity[0], start.velocity[1], start.velocity[2]);
+  double along = 0.;
+  for (std::size_t axis = 0; axis < 3; ++axis) {
+    const double measured = axis == 0 ? telemetry.x : (axis == 1 ? telemetry.y : telemetry.z);
+    along += (start.position[axis] - measured) * start.velocity[axis];
+  }
+  along = speed > 1e-6 ? along / speed : 0.;
+  const double transverse = std::sqrt(std::max(0., error * error - along * along));
+  // An aircraft ahead along the climb does not need a slower reference.
+  if (std::max(along, transverse) <= .15) {return nullptr;}
+  for (int tick = 5; tick <= 40; ++tick) {
+    const double duration = tick * .05;
+    racing_planning::TrajectoryState finish{};
+    for (std::size_t axis = 0; axis < 3; ++axis) {
+      // Integral of a cubic Hermite velocity with terminal V=A=0.
+      finish.position[axis] = start.position[axis] + start.velocity[axis] * duration / 2. +
+        start.acceleration[axis] * duration * duration / 12.;
+    }
+    racing_planning::QuinticSegment brake{start, finish, duration};
+    if (brake.conservative_derivative_norm_bound(1) > config_.gate_trajectory_max_speed_m_s ||
+      brake.conservative_derivative_norm_bound(2) > config_.gate_trajectory_max_acceleration_m_s2 ||
+      !within_height(brake)) {continue;}
+    // Enclose the entire braking curve in the tracking budget around the
+    // current aircraft position, including all intermediate extrema.
+    std::array<double, 3> max_error{};
+    for (std::size_t axis = 0; axis < 3; ++axis) {
+      std::array<double, 3> direction{};
+      direction[axis] = 1.;
+      const auto bounds = brake.projected_derivative_bounds(direction, 0);
+      const double measured = axis == 0 ? telemetry.x : (axis == 1 ? telemetry.y : telemetry.z);
+      max_error[axis] = std::max(std::abs(bounds.minimum - measured), std::abs(bounds.maximum - measured));
+    }
+    if (std::hypot(max_error[0], max_error[1], max_error[2]) > .35) {continue;}
+    takeoff_tracking_resume_target_ = takeoff_trajectory_->sample(takeoff_trajectory_->duration()).position;
+    install(std::move(brake));
+    takeoff_tracking_brake_active_ = true;
+    planner_status_ = "first_gate_tracking_braking";
+    return nullptr;
+  }
+  return "takeoff braking not proven inside tracking budget";
+}
+
+std::optional<double> MissionController::observe_first_gate_height(
+  const Telemetry & telemetry, const double now_s)
+{
+  if (!gate_acquire_started_ ||
+    first_gate_height_acquire_started_s_ != gate_acquire_started_s_)
+  {
+    first_gate_height_samples_.clear();
+    first_gate_height_acquire_started_s_ = gate_acquire_started_s_;
+  }
+  while (!first_gate_height_samples_.empty() &&
+    now_s - first_gate_height_samples_.front().first > 0.30)
+  {
+    first_gate_height_samples_.pop_front();
+  }
+  const double observed_s = now_s - telemetry.gate_guidance_age_s;
+  const double height_z = telemetry.z + telemetry.gate_vertical_error_m;
+  if (gate_acquisition_guidance_fresh_ && gate_acquire_started_ &&
+    target_memory_.candidate_valid && std::isfinite(height_z) &&
+    observed_s > first_gate_height_observation_s_ + 1e-4 &&
+    (telemetry.gate_guidance_observation_sequence == 0 ||
+    telemetry.gate_guidance_observation_sequence != first_gate_height_sequence_))
+  {
+    first_gate_height_observation_s_ = observed_s;
+    first_gate_height_sequence_ = telemetry.gate_guidance_observation_sequence;
+    for (const auto & sample : first_gate_height_samples_) {
+      if (std::abs(sample.second - height_z) > 0.08) {
+        first_gate_height_samples_.clear();
+        break;
+      }
+    }
+    first_gate_height_samples_.emplace_back(observed_s, height_z);
+    if (first_gate_height_samples_.size() > 3) {first_gate_height_samples_.pop_front();}
+  }
+  if (first_gate_height_samples_.size() < 3 ||
+    first_gate_height_samples_.back().first - first_gate_height_samples_.front().first + 1e-6 < 0.04)
+  {
+    return std::nullopt;
+  }
+  std::array<double, 3> heights{first_gate_height_samples_[0].second,
+    first_gate_height_samples_[1].second, first_gate_height_samples_[2].second};
+  std::sort(heights.begin(), heights.end());
+  return heights[1];
+}
+
 bool MissionController::begin_first_gate_capture(
   const Telemetry & telemetry, const double now_s)
 {
@@ -2204,14 +2376,12 @@ bool MissionController::begin_first_gate_capture(
   if (takeoff_trajectory_active_ && takeoff_trajectory_) {
     auto reference = takeoff_trajectory_->sample(takeoff_trajectory_elapsed_s_ +
       std::clamp(now_s - takeoff_trajectory_last_update_s_, 0.0, 0.5) * scale);
-    // Carry the live reference P/V/A when it remains close to the aircraft.
-    // A legacy position-only climb (or a large tracking discrepancy) has no
-    // usable reference seam; seed it from measured P/V with zero acceleration.
+    // A lagging aircraft must first catch the smoothly braked reference.
+    // Never replace a live P/V/A seam with a measured-pose jump.
     if (std::hypot(reference.position[0] - telemetry.x,
-      reference.position[1] - telemetry.y, reference.position[2] - telemetry.z) <= 0.15)
-    {
-      start = reference;
-    }
+      reference.position[1] - telemetry.y, reference.position[2] - telemetry.z) > 0.15)
+    {return false;}
+    start = reference;
   }
   racing_planning::TrajectoryState finish{};
   finish.position = start.position;
@@ -2219,11 +2389,18 @@ bool MissionController::begin_first_gate_capture(
     telemetry.z + std::clamp(telemetry.gate_vertical_error_m,
     -config_.max_alignment_vertical_step_m, config_.max_alignment_vertical_step_m),
     home_z_ - config_.max_altitude_m, home_z_ - config_.gate_search_min_altitude_m);
-  const auto duration = racing_planning::search_constrained_quintic_duration(
-    start, finish, std::max(config_.gate_trajectory_min_segment_s,
-    std::abs(finish.position[2] - start.position[2]) /
-    config_.gate_trajectory_nominal_speed_m_s),
-    config_.gate_trajectory_max_speed_m_s, config_.gate_trajectory_max_acceleration_m_s2);
+  racing_planning::DurationSearchResult duration;
+  try {
+    duration = racing_planning::search_constrained_quintic_duration(
+      start, finish, std::max(config_.gate_trajectory_min_segment_s,
+      std::abs(finish.position[2] - start.position[2]) /
+      config_.gate_trajectory_nominal_speed_m_s),
+      config_.gate_trajectory_max_speed_m_s, config_.gate_trajectory_max_acceleration_m_s2);
+  } catch (const std::invalid_argument &) {
+    return false;
+  } catch (const std::overflow_error &) {
+    return false;
+  }
   if (duration.status != racing_planning::DurationSearchStatus::CandidateFound) {
     return false;
   }
@@ -2246,6 +2423,7 @@ bool MissionController::begin_first_gate_capture(
   takeoff_trajectory_last_update_s_ = now_s;
   takeoff_trajectory_active_ = true;
   takeoff_gate_hold_active_ = false;
+  planner_status_ = "first_gate_capture_executing";
   return true;
 }
 
