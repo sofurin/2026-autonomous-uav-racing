@@ -9,6 +9,7 @@
 
 #include "racing_px4_control/mission_controller.hpp"
 #include "data/low_takeoff_214010.hpp"
+#include "racing_px4_control/first_gate_crossing.hpp"
 
 namespace
 {
@@ -78,6 +79,40 @@ void advance_gate_search_to_takeoff(MissionController & mission, Telemetry & tel
   telemetry.offboard = true;
   mission.update(0.3, telemetry);
   ASSERT_EQ(mission.state(), MissionState::Takeoff);
+}
+
+racing_px4_control::FirstGateCrossingRequest climbing_first_gate_request() {
+  racing_px4_control::FirstGateCrossingRequest r;
+  r.id=1;r.requested_s=1.;r.activation_s=1.1;
+  r.observation.epoch=0;r.observation.track_id=1;r.observation.source_time_s=1.;
+  r.observation.complete_frame=true;r.observation.target={1.5,0.,-1.};
+  r.observation.normal={-1.,0.,0.};
+  r.start.position={0.,0.,-.7};r.start.velocity={0.,0.,-.3};
+  r.policy.allow_controller_aligned_trial=true;
+  r.policy.maximum_speed_m_s=1.;r.policy.maximum_acceleration_m_s2=1.5;
+  r.reference.center=r.observation.target;r.reference.direction={1.,0.,0.};
+  r.reference.terminal={2.,0.,-1.};
+  return r;
+}
+TEST(FirstGateCrossing, BuildsPassageFromClimbingStateWithoutSettledAdmission) {
+  const auto request=climbing_first_gate_request();
+  const auto result=racing_px4_control::prepare_first_gate_crossing(request);
+  ASSERT_TRUE(result.witness) << result.reason;
+  const auto first=result.witness->trajectory().sample_at(0.);
+  ASSERT_TRUE(first);
+  EXPECT_NEAR(first->translation.velocity[2],-.3,1e-7);
+  EXPECT_NEAR(first->translation.position[2],-.7,1e-7);
+  EXPECT_GT(result.witness->trajectory().realized_terminal_knot().translation.position[0],1.5);
+}
+TEST(FirstGateCrossing, RejectsPartialStaleOrWrongEpochWithoutTrialAuthority) {
+  for(int fault=0;fault<4;++fault) {
+    auto r=climbing_first_gate_request();
+    if(fault==0)r.observation.complete_frame=false;
+    if(fault==1)r.observation.source_time_s=0.;
+    if(fault==2)r.observation.epoch=1;
+    if(fault==3)r.policy.allow_controller_aligned_trial=false;
+    EXPECT_FALSE(racing_px4_control::prepare_first_gate_crossing(r).witness);
+  }
 }
 
 TEST(MissionController, DefaultsDoNotPermitArming)
