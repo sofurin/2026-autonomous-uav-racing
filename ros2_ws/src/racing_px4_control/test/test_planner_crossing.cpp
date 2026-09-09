@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 #include "racing_px4_control/planner_crossing.hpp"
+#include "racing_px4_control/first_gate_crossing.hpp"
 #include "racing_px4_control/planner_frame_adapter.hpp"
 #include "racing_px4_control/planner_spline_refinement.hpp"
 #include "racing_px4_control/planner_execution_clock.hpp"
@@ -73,6 +74,86 @@ PlannerCrossingPolicy policy() {
 }
 racing_planning::TrajectoryState start() {
   racing_planning::TrajectoryState s; s.position={0.,0.,-1.}; return s;
+}
+TEST(PlannerCrossing, SmallReverseDriftRecoversWithRealPvaAndUnchangedTube) {
+  for(double yaw:{0.,.4}) for(double reverse:{-.01,-.03,-.05}) for(double climb:{0.,-.3}) {
+    SCOPED_TRACE(yaw);
+    SCOPED_TRACE(reverse);
+    SCOPED_TRACE(climb);
+    auto o=gate();o.target={1.5,0.,-1.};
+    auto s=start();s.position={0.,0.,-.65};
+    s.velocity={reverse,.025,climb};s.acceleration={-.02,0.,.02};
+    auto p=policy();p.allow_controller_aligned_trial=true;p.cross_track_feedback=true;
+    p.maximum_speed_m_s=1.;p.maximum_acceleration_m_s2=1.5;p.post_distance_m=.8;
+    const auto rotate=[&](std::array<double,3> v) {
+      return std::array<double,3>{std::cos(yaw)*v[0]-std::sin(yaw)*v[1],
+        std::sin(yaw)*v[0]+std::cos(yaw)*v[1],v[2]};
+    };
+    const auto local=[&](std::array<double,3> v) {
+      return std::array<double,3>{std::cos(yaw)*v[0]+std::sin(yaw)*v[1],
+        -std::sin(yaw)*v[0]+std::cos(yaw)*v[1],v[2]};
+    };
+    o.target=rotate(o.target);o.normal=rotate(o.normal);
+    s.position=rotate(s.position);s.velocity=rotate(s.velocity);s.acceleration=rotate(s.acceleration);
+    ControllerCrossingEnvelope reference{o.target,rotate({1.,0.,0.}),rotate({2.3,0.,-1.})};
+    FirstGateCrossingRequest request;
+    request.id=1;request.observation=o;request.start=s;request.yaw=yaw;
+    request.requested_s=10.05;request.activation_s=10.15;request.policy=p;request.reference=reference;
+    auto r=prepare_first_gate_crossing(request);
+    ASSERT_TRUE(r.witness)<<r.reason;
+    const auto& path=r.witness->trajectory();const auto initial=path.sample_at(0.);
+    ASSERT_TRUE(initial);
+    for(int axis=0;axis<3;++axis) {
+      EXPECT_NEAR(initial->translation.position[axis],s.position[axis],1e-7);
+      EXPECT_NEAR(initial->translation.velocity[axis],s.velocity[axis],1e-7);
+      EXPECT_NEAR(initial->translation.acceleration[axis],s.acceleration[axis],1e-7);
+    }
+    EXPECT_LE(r.witness->bounds().maximum_returned_velocity_field_norm_m_s,.8);
+    EXPECT_LE(r.witness->bounds().maximum_returned_acceleration_field_norm_m_s2,1.);
+    for(const auto& world_point:path.translation_control_points_m()) {
+      const auto point=local(world_point);
+      EXPECT_GE(point[0],-.05);EXPECT_LE(point[0],2.35);
+      EXPECT_GE(point[1],-.04);EXPECT_LE(point[1],.04);
+      EXPECT_GE(point[2],-1.04);EXPECT_LE(point[2],-.61);
+    }
+    for(double t=1.;t<path.duration_s();t+=.01) {
+      const auto at=path.sample_at(t);ASSERT_TRUE(at);
+      EXPECT_GE(local(at->translation.velocity)[0],-1e-7);
+    }
+    EXPECT_NEAR(local(path.sample_at(path.duration_s())->translation.position)[0],2.3,1e-7);
+  }
+}
+TEST(PlannerCrossing, FirstGateReverseRecoveryRequiresRoomBeforeTheGatePlane) {
+  FirstGateCrossingRequest request;
+  request.id=1;request.observation=gate();request.observation.target={.3,0.,-1.};
+  request.start=start();request.start.velocity={-.03,0.,0.};
+  request.requested_s=10.05;request.activation_s=10.15;
+  request.policy=policy();request.policy.allow_controller_aligned_trial=true;
+  request.policy.maximum_speed_m_s=1.;request.policy.maximum_acceleration_m_s2=1.5;
+  request.reference={request.observation.target,{1.,0.,0.},{.8,0.,-1.}};
+  auto result=prepare_first_gate_crossing(request);
+  EXPECT_FALSE(result.witness);
+  EXPECT_EQ(result.reason,"first_gate_recovery_before_plane_not_proven");
+}
+TEST(PlannerCrossing, ReverseRecoveryDoesNotAdmitLargeDriftOrInvalidApproach) {
+  auto o=gate();auto p=policy();p.allow_controller_aligned_trial=true;
+  p.maximum_speed_m_s=1.;p.maximum_acceleration_m_s2=1.5;
+  ControllerCrossingEnvelope reference{o.target,{1.,0.,0.},{1.5,0.,-1.}};
+  auto s=start();s.velocity={-.2,0.,0.};
+  auto r=build_planner_crossing(o,s,0.,0,10.05,p,&reference,true);
+  EXPECT_FALSE(r.witness);EXPECT_EQ(r.reason,"continuation_start_outside_limits");
+  s.velocity={-.051,0.,0.};
+  EXPECT_FALSE(build_planner_crossing(o,s,0.,0,10.05,p,&reference,true).witness);
+  s.velocity={-.03,0.,0.};s.position[0]=.8;
+  EXPECT_FALSE(build_planner_crossing(o,s,0.,0,10.05,p,&reference,true).witness);
+  s.position[0]=1.1;
+  EXPECT_FALSE(build_planner_crossing(o,s,0.,0,10.05,p,&reference,true).witness);
+  s=start();s.velocity={-.03,0.,0.};s.acceleration={-1.1,0.,0.};
+  EXPECT_FALSE(build_planner_crossing(o,s,0.,0,10.05,p,&reference,true).witness);
+  // The acceleration is within its start limit, but recovery cannot fit the
+  // unchanged rear tube with this strongly rearward acceleration and jerk.
+  s.acceleration={-.99,0.,0.};
+  EXPECT_FALSE(build_planner_crossing(o,s,0.,0,10.05,p,&reference,true).witness);
 }
 TEST(PlannerCrossing, RejectsUnverifiedGeometryAndEmptyOrUnknownErrorRegion) {
   auto o=gate(); auto p=policy(); p.geometry_verified=false;

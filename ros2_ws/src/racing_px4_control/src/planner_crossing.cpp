@@ -83,7 +83,10 @@ PlannerCrossingResult build_planner_crossing(
   if (ahead<.25 || ahead>2.2 ||
       vec(start.velocity).norm()>(continuation ? nominal_speed_limit : .2))
     return reject("start_not_settled_before_gate");
-  if (continuation && (vec(start.velocity).dot(-normal)<0. ||
+  const bool reverse_recovery=continuation && vec(start.velocity).dot(-normal)<0.;
+  // Small takeoff drift can be recovered by a checked trajectory. Larger
+  // retreat still fails admission; this does not change the original tube.
+  if (continuation && (vec(start.velocity).dot(-normal)<-.05-1e-9 ||
       vec(start.acceleration).norm()>p.maximum_acceleration_m_s2*(2./3.)))
     return reject("continuation_start_outside_limits");
   const V terminal=trial ? vec(reference->terminal) : target-p.post_distance_m*normal;
@@ -184,6 +187,19 @@ PlannerCrossingResult build_planner_crossing(
       std::optional<racing_planning::GlobalQuinticBsplineTrajectory>(built.candidate->trajectory());
     if(!refined) return std::nullopt;
     const auto& trajectory=*refined;
+    if(reverse_recovery) {
+      // Permit only small initial drift, confined to the existing 5 cm rear
+      // tube. Prove that every velocity control whose support extends beyond
+      // one second is forward: recovery cannot turn into sustained retreat.
+      std::vector<double> velocity_knots(5,0.);
+      for(std::size_t i=1;i<trajectory.piece_count();++i)
+        velocity_knots.push_back(trajectory.break_time_s(i));
+      velocity_knots.insert(velocity_knots.end(),5,trajectory.duration_s());
+      const auto& velocities=trajectory.translation_velocity_control_points_m_s();
+      for(std::size_t i=0;i<velocities.size();++i)
+        if(velocity_knots[i+5]>1. && vec(velocities[i]).dot(-normal)<-1e-8)
+          return std::nullopt;
+    }
     const auto actual_start=trajectory.realized_start_knot();
     const auto actual_end=trajectory.realized_terminal_knot();
     if (!matches(actual_start,request.start) || !matches(actual_end,request.terminal)) return std::nullopt;
@@ -292,11 +308,11 @@ PlannerCrossingResult build_planner_crossing(
     }
     previous_scale=scale;
   }
-  // A climbing start has transverse velocity but no forward momentum. The
-  // stop-to-stop gate-time ratio can overshoot the same narrow route tube even
-  // when another two-piece timing is feasible. Search timings, not looser limits.
+  // A climbing or slightly reversing start needs different early braking
+  // from a stationary start. The stop-to-stop gate-time ratio can overshoot
+  // the same narrow route tube. Search timings, not looser limits.
   if(continuation && std::abs(vec(start.velocity).dot(vec(reference->direction)))<=.10 &&
-    vec(start.velocity).norm()>.10) {
+    (vec(start.velocity).norm()>.10 || reverse_recovery)) {
     std::optional<racing_planning::GlobalSplineContinuousWitness> best;
     const double base=entry+exit;
     for(double fraction:{.35,.40,.45,.50,.55,.60,.65,.70,.75}) {
@@ -307,12 +323,13 @@ PlannerCrossingResult build_planner_crossing(
         if(!candidate) continue;
         bool forward=true;
         for(const auto& velocity:candidate->trajectory().translation_velocity_control_points_m_s())
-          if(vec(velocity).dot(vec(reference->direction))< -1e-8) forward=false;
+          if(!reverse_recovery &&
+            vec(velocity).dot(vec(reference->direction))< -1e-8) forward=false;
         if(forward) best=std::move(candidate);
       }
     }
     if(!best) {
-      // Give the initial climb an interior braking point before the gate.
+      // Give the initial drift/climb an interior braking point before the gate.
       // Its PVA is still solved globally and checked against the original tube.
       const V direction=vec(reference->direction);
       for(double recovery:{.4,.6,.8,1.}) for(double advance:{.05,.10,.15,.20}) {
@@ -328,12 +345,14 @@ PlannerCrossingResult build_planner_crossing(
           if(!candidate)continue;
           bool forward=true;
           for(const auto& velocity:candidate->trajectory().translation_velocity_control_points_m_s())
-            if(vec(velocity).dot(direction)< -1e-8)forward=false;
+            if(!reverse_recovery && vec(velocity).dot(direction)< -1e-8)forward=false;
           if(forward)best=std::move(candidate);
         }
       }
     }
-    if(best) return {std::move(best),"controller_aligned_trial_climbing_timing_recovery"};
+    if(best) return {std::move(best),reverse_recovery ?
+      "controller_aligned_trial_reverse_drift_recovery" :
+      "controller_aligned_trial_climbing_timing_recovery"};
   }
   const int original_status=last_status;
   auto flowing=recover_flow(p.maximum_duration_s);
