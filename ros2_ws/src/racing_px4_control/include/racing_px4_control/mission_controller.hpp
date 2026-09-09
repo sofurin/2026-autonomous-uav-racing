@@ -1,4 +1,5 @@
 #pragma once
+#include "racing_px4_control/first_gate_crossing.hpp"
 
 #include <array>
 #include <cstddef>
@@ -147,6 +148,7 @@ struct MissionConfig
   bool enable_gate_alignment{false};
   bool gate_search_hold_mode{false};
   bool smooth_first_gate_capture{false};
+  bool planner_first_gate_handoff{false};
   std::size_t gate_count{1};
   std::vector<GateShape> task_sequence{};
   double inter_gate_settle_s{0.5};
@@ -343,6 +345,9 @@ public:
   std::size_t target_epoch() const;
   GateTargetMemory target_memory() const;
   void set_planner_observation(std::optional<PlannerObservation> observation);
+  std::optional<FirstGateCrossingRequest> take_first_gate_request(double now_s, const Telemetry& telemetry);
+  void submit_first_gate_result(std::uint64_t id, PlannerCrossingResult result);
+  void invalidate_first_gate_plan();
   void observe_next_gate_hint(double source_s, double now_s, const Telemetry & view);
   void invalidate_next_gate_hint(double now_s);
   void observe_partial_approach(double now_s, const PlannerObservation& observation, const Telemetry& telemetry);
@@ -357,6 +362,12 @@ public:
   static const char * state_name(MissionState state);
 
 private:
+  std::optional<FirstGateCrossingRequest> first_gate_request_;
+  std::optional<PlannerCrossingResult> first_gate_result_;
+  std::uint64_t first_gate_request_id_{0};
+  double first_gate_last_request_s_{-1.};
+  bool first_gate_preview_state() const;
+  bool try_first_gate_handoff(double now_s, const Telemetry& telemetry);
   ForwardGatePreviewTracker forward_gate_tracker_;
   std::optional<RememberedHandoffRequest> remembered_request_;
   std::optional<StoppingTailPreview> remembered_result_;

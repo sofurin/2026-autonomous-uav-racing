@@ -250,6 +250,7 @@ def generate_launch_description():
             "enable_gate_alignment": enable_gate_alignment,
             "gate_search_hold_mode": gate_search_hold_mode,
             "smooth_first_gate_capture": LaunchConfiguration("smooth_first_gate_capture"),
+            "planner_first_gate_handoff": LaunchConfiguration("planner_first_gate_handoff"),
             "gate_search_min_altitude_m": gate_search_min_altitude_m,
             "gate_search_align_vertical_band_m": gate_search_align_vertical_band_m,
             "gate_search_vertical_step_m": gate_search_vertical_step_m,
@@ -368,6 +369,7 @@ def generate_launch_description():
             DeclareLaunchArgument("enable_gate_alignment", default_value="false"),
             DeclareLaunchArgument("gate_search_hold_mode", default_value="false"),
             DeclareLaunchArgument("smooth_first_gate_capture", default_value="false"),
+            DeclareLaunchArgument("planner_first_gate_handoff", default_value="false"),
             DeclareLaunchArgument(
                 "gate_search_min_altitude_m", default_value="0.30"
             ),

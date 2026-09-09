@@ -92,6 +92,7 @@ public:
     const double planner_camera_offset = declare_parameter("planner_camera_to_imu_offset_s", 0.03162736502654512);
     config.gate_search_hold_mode = declare_parameter("gate_search_hold_mode", false);
     config.smooth_first_gate_capture = declare_parameter("smooth_first_gate_capture", false);
+    config.planner_first_gate_handoff = declare_parameter("planner_first_gate_handoff", false);
     const auto gate_count = declare_parameter<int64_t>("gate_count", 1);
     if (gate_count < 1) {
       throw std::invalid_argument("gate_count must be at least one");
@@ -542,7 +543,11 @@ public:
           o.epoch=m->target_epoch;o.track_id=m->target_id;
           o.source_time_s=rclcpp::Time(m->header.stamp,get_clock()->get_clock_type()).seconds()+planner_camera_offset;
           const auto frame=planner_frame_->at(o.source_time_s);
-          if (!frame) { mission_->set_planner_observation(std::nullopt);return; }
+          if (!frame) {
+            RCLCPP_DEBUG_THROTTLE(get_logger(), *get_clock(), 1000,
+              "Planner observation awaiting source-time transform");
+            mission_->set_planner_observation(std::nullopt);return;
+          }
           auto local=[&frame](const auto& p) {
             const auto v=frame->point(Eigen::Vector3d(p.x,p.y,p.z));
             return std::array<double,3>{v.x(),v.y(),v.z()};
@@ -565,6 +570,10 @@ public:
               std::numeric_limits<double>::infinity();
             mission_->observe_partial_approach(seconds_now(),o,view);
           }
+          RCLCPP_DEBUG_THROTTLE(get_logger(), *get_clock(), 1000,
+            "Planner observation local=(%.3f, %.3f, %.3f), normal=(%.3f, %.3f, %.3f), age=%.3f",
+            o.target[0], o.target[1], o.target[2], o.normal[0], o.normal[1], o.normal[2],
+            seconds_now()-o.source_time_s);
           mission_->set_planner_observation(std::move(o));
         });
     }
@@ -686,6 +695,13 @@ private:
       telemetry_.vio_sanity_ok = false;
     }
 
+    if(first_gate_job_.valid() && first_gate_job_.wait_for(std::chrono::seconds(0))==std::future_status::ready) {
+      try {auto done=first_gate_job_.get();mission_->submit_first_gate_result(done.first,std::move(done.second));}
+      catch(const std::exception& e) {
+        mission_->invalidate_first_gate_plan();
+        RCLCPP_WARN(get_logger(),"First gate planning failed: %s",e.what());
+      }
+    }
     if(remembered_job_.valid() && remembered_job_.wait_for(std::chrono::seconds(0))==std::future_status::ready) {
       try {auto done=remembered_job_.get();mission_->submit_remembered_handoff(done.first,std::move(done.second));}
       catch(const std::exception& e) {
@@ -700,6 +716,17 @@ private:
       mission_->request_operator_land(seconds_now(), telemetry_) :
       mission_->update(seconds_now(), telemetry_);
     handle_output(output);
+    if(!first_gate_job_.valid()) {
+      try {
+        if(auto request=mission_->take_first_gate_request(seconds_now(),telemetry_))
+          first_gate_job_=std::async(std::launch::async,[r=std::move(*request)] {
+            return std::make_pair(r.id,racing_px4_control::prepare_first_gate_crossing(r));
+          });
+      } catch(const std::exception& e) {
+        mission_->invalidate_first_gate_plan();
+        RCLCPP_WARN(get_logger(),"Cannot start first gate worker: %s",e.what());
+      }
+    }
     if(!remembered_job_.valid()) {
       try {
       if(auto request=mission_->take_remembered_handoff_request(seconds_now(),telemetry_))
@@ -970,6 +997,7 @@ private:
   rclcpp::Publisher<std_msgs::msg::UInt32MultiArray>::SharedPtr forward_frame_queue_pub_;
   std::unique_ptr<PlannerFrameAdapter> planner_frame_;
   rclcpp::Subscription<racing_interfaces::msg::GateDetectionArray>::SharedPtr forward_gates_sub_;
+  std::future<std::pair<std::uint64_t,racing_px4_control::PlannerCrossingResult>> first_gate_job_;
   std::future<std::pair<std::uint64_t,StoppingTailPreview>> remembered_job_;
   std::optional<std::array<uint8_t,5>> planner_frame_resets_;
   rclcpp::Publisher<px4_msgs::msg::VehicleCommand>::SharedPtr vehicle_command_pub_;

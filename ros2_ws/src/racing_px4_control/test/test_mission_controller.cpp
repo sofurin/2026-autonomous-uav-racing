@@ -5496,6 +5496,139 @@ racing_px4_control::PlannerObservation trial_observation(unsigned epoch,double n
   const double x=1.+2.*epoch;o.target={x,0.,-1.};o.normal={-1.,0.,0.};
   o.polygon={{x,-.4,-1.4},{x,-.4,-.6},{x,.4,-.6},{x,.4,-1.4}};return o;
 }
+MissionConfig first_gate_trial_config() {
+  auto c=planner_trial_config();
+  c.gate_search_hold_mode=true;c.planner_first_gate_handoff=true;
+  c.planner_policy.allow_controller_aligned_trial=true;
+  c.task_sequence={GateShape::Rectangle,GateShape::Rectangle,GateShape::Circle};
+  c.takeoff_altitude_m=1.5;c.gate_acquire_hold_s=.06;
+  c.planner_policy.maximum_speed_m_s=1.;c.planner_policy.maximum_acceleration_m_s2=1.5;
+  c.planner_policy.tracking_allowance_m=.16;
+  return c;
+}
+TEST(MissionController, FirstGatePlansDuringClimbAndExecutesWithoutAlignmentStop) {
+  MissionController mission{first_gate_trial_config()};auto t=valid_telemetry();
+  advance_gate_search_to_takeoff(mission,t);
+  t.z=-.7;t.vz=-.3;t.gate_guidance_valid=true;t.gate_shape=GateShape::Rectangle;
+  t.gate_forward_distance_m=1.5;
+  t.gate_vertical_error_m=-.3;
+  auto o=trial_observation(0,.32);o.target={1.5,0.,-1.};
+  mission.set_planner_observation(o);mission.update(.32,t);
+  auto request=mission.take_first_gate_request(.32,t);ASSERT_TRUE(request);
+  auto result=racing_px4_control::prepare_first_gate_crossing(*request);
+  ASSERT_TRUE(result.witness)<<result.reason;
+  mission.submit_first_gate_result(request->id,std::move(result));
+  MissionOutput output;
+  for(int i=1;i<=5;++i) {
+    const double now=.32+i*.02;t.z=-.7-.3*(now-.32);
+    t.gate_vertical_error_m=-1.-t.z;
+    o.source_time_s=now;mission.set_planner_observation(o);
+    output=mission.update(now,t);
+  }
+  EXPECT_EQ(mission.state(),MissionState::GateCross)<<mission.planner_status();
+  EXPECT_TRUE(output.publish_kinematic_feedforward);
+  EXPECT_NEAR(output.target_z,-.73,.01);
+  EXPECT_NEAR(output.target_velocity[2],-.3,1e-6);
+  EXPECT_EQ(mission.planner_status(),"first_gate_planned_crossing_executing");
+}
+TEST(MissionController, FirstGatePlanningCanPrepareOnGroundButCannotExecuteThere) {
+  MissionController mission{first_gate_trial_config()};auto t=valid_telemetry();
+  ASSERT_TRUE(mission.start(0.));mission.update(0.,t);
+  auto o=trial_observation(0,.02);o.target={1.5,0.,-1.};mission.set_planner_observation(o);
+  auto request=mission.take_first_gate_request(.02,t);ASSERT_TRUE(request);
+  auto result=racing_px4_control::prepare_first_gate_crossing(*request);
+  mission.submit_first_gate_result(request->id,std::move(result));
+  const auto output=mission.update(.12,t);
+  EXPECT_FALSE(output.publish_kinematic_feedforward);
+  EXPECT_DOUBLE_EQ(output.target_x,t.x);
+  EXPECT_DOUBLE_EQ(output.target_z,t.z);
+  EXPECT_EQ(mission.state(),MissionState::WaitForArm);
+}
+
+TEST(MissionController, FirstGateRejectsChangedOrUnreadyInputsAndKeepsClimbing) {
+  for(int fault=0;fault<12;++fault) {
+    SCOPED_TRACE(fault);
+    MissionController mission{first_gate_trial_config()};auto t=valid_telemetry();
+    advance_gate_search_to_takeoff(mission,t);
+    t.z=-.7;t.vz=-.3;t.gate_guidance_valid=true;t.gate_shape=GateShape::Rectangle;
+    t.gate_forward_distance_m=1.5;t.gate_vertical_error_m=-.3;
+    auto o=trial_observation(0,.32);o.target={1.5,0.,-1.};
+    mission.set_planner_observation(o);mission.update(.32,t);
+    auto r=mission.take_first_gate_request(.32,t);ASSERT_TRUE(r);
+    auto result=racing_px4_control::prepare_first_gate_crossing(*r);
+    ASSERT_TRUE(result.witness)<<result.reason;
+    if(fault==7) mission.invalidate_next_gate_hint(.33);
+    if(fault!=8) mission.submit_first_gate_result(r->id,std::move(result));
+    MissionOutput output;
+    for(int i=1;i<=5;++i) {
+      double now=.32+i*.02;t.z=-.7-.3*(now-.32);t.gate_vertical_error_m=-1.-t.z;
+      o.source_time_s=now;
+      if(i==5) {
+        if(fault==0)o.track_id=9;
+        if(fault==1)o.source_time_s=0.;
+        if(fault==2)o.complete_frame=false;
+        if(fault==3)t.vx=.25;
+        if(fault==4)t.gate_shape=GateShape::Circle;
+        if(fault==5)t.vio_prediction_error_ratio=1.;
+        if(fault==6){t.z=-.15;t.gate_vertical_error_m=-1.-t.z;}
+        if(fault==9)now=.50;
+        if(fault==10)o.target[1]=.3;
+        if(fault==11)o.normal={-std::cos(.3),std::sin(.3),0.};
+      }
+      mission.set_planner_observation(o);output=mission.update(now,t);
+    }
+    EXPECT_EQ(mission.state(),MissionState::Takeoff)<<mission.planner_status();
+    EXPECT_FALSE(output.publish_kinematic_feedforward);
+    EXPECT_DOUBLE_EQ(output.target_x,0.);
+    EXPECT_DOUBLE_EQ(output.target_z,-1.5);
+  }
+}
+TEST(MissionController, FirstGateMissingObservationDoesNotInterruptBasicClimb) {
+  MissionController mission{first_gate_trial_config()};auto t=valid_telemetry();
+  advance_gate_search_to_takeoff(mission,t);
+  for(int i=1;i<=30;++i) {
+    const double now=.3+i*.05;t.z=-i*.02;t.vz=-.4;
+    EXPECT_FALSE(mission.take_first_gate_request(now,t));
+    const auto output=mission.update(now,t);
+    ASSERT_EQ(mission.state(),MissionState::Takeoff);
+    EXPECT_DOUBLE_EQ(output.target_z,-1.5);
+    EXPECT_FALSE(output.publish_kinematic_feedforward);
+  }
+}
+TEST(MissionController, FirstGateDirectPathCompletesExactlyOneGate) {
+  auto c=first_gate_trial_config();c.planner_continuous_handoff=true;
+  MissionController mission{c};auto t=valid_telemetry();
+  advance_gate_search_to_takeoff(mission,t);
+  t.z=-.7;t.vz=-.3;t.gate_guidance_valid=true;t.gate_shape=GateShape::Rectangle;
+  t.gate_forward_distance_m=1.5;t.gate_vertical_error_m=-.3;
+  auto o=trial_observation(0,.32);o.target={1.5,0.,-1.};
+  mission.set_planner_observation(o);mission.update(.32,t);
+  auto r=mission.take_first_gate_request(.32,t);ASSERT_TRUE(r);
+  auto result=racing_px4_control::prepare_first_gate_crossing(*r);
+  ASSERT_TRUE(result.witness)<<result.reason;
+  const auto path=result.witness->trajectory();
+  mission.submit_first_gate_result(r->id,std::move(result));
+  for(int i=1;i<=5;++i) {
+    const double now=.32+i*.02;t.z=-.7-.3*(now-.32);t.gate_vertical_error_m=-1.-t.z;
+    o.source_time_s=now;mission.set_planner_observation(o);mission.update(now,t);
+  }
+  ASSERT_EQ(mission.state(),MissionState::GateCross);
+  for(int i=1;i<1000 && mission.target_epoch()==0;++i) {
+    const double elapsed=std::min(i*.02,path.duration_s());
+    const auto sample=path.sample_at(elapsed);ASSERT_TRUE(sample);
+    t.x=sample->translation.position[0];t.y=sample->translation.position[1];t.z=sample->translation.position[2];
+    t.vx=sample->translation.velocity[0];t.vy=sample->translation.velocity[1];t.vz=sample->translation.velocity[2];
+    t.gate_forward_distance_m=1.5-t.x;t.gate_vertical_error_m=-1.-t.z;
+    const auto output=mission.update(.42+i*.02,t);
+    EXPECT_NE(mission.state(),MissionState::GateAlign);
+    EXPECT_NE(mission.state(),MissionState::GateApproach);
+    ASSERT_TRUE(output.publish_kinematic_feedforward)<<mission.planner_status();
+  }
+  EXPECT_EQ(mission.target_epoch(),1U);
+  EXPECT_GT(t.x,1.5);
+  EXPECT_EQ(mission.state(),MissionState::PostGateAcquire);
+}
+
 TEST(MissionController, PlannerTrialNeverSilentlyFallsBackToLegacyCrossing) {
   MissionController m{planner_trial_config()};auto t=valid_telemetry();
   advance_gate_alignment_to_align(m,t);

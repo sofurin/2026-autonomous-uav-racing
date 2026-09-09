@@ -55,6 +55,7 @@ def generate_launch_description():
             DeclareLaunchArgument("gate_cross_tolerance_m", default_value="0.10"),
             DeclareLaunchArgument("gate_search_hold_mode", default_value="false"),
             DeclareLaunchArgument("smooth_first_gate_capture", default_value="false"),
+            DeclareLaunchArgument("planner_first_gate_handoff", default_value="false"),
             DeclareLaunchArgument(
                 "gate_search_min_altitude_m", default_value="0.30"
             ),
@@ -239,6 +240,7 @@ def generate_launch_description():
                         "smooth_first_gate_capture": LaunchConfiguration(
                             "smooth_first_gate_capture"
                         ),
+                        "planner_first_gate_handoff": LaunchConfiguration("planner_first_gate_handoff"),
                         "gate_search_min_altitude_m": LaunchConfiguration(
                             "gate_search_min_altitude_m"
                         ),
