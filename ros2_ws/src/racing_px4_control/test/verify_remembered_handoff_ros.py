@@ -215,6 +215,12 @@ try:
             assert approached and approach-clear<.3, handoff_metrics
             assert handoff_metrics['minimum_speed_m_s']>(.001 if strict_height or partial_mode else .2), handoff_metrics
             assert handoff_metrics['minimum_forward_to_second_plane_m_s']>(.001 if strict_height or partial_mode else .2), handoff_metrics
+            if partial_mode:
+                # Regression against d233421: 2.165 s handoff, 4.266 s plane,
+                # 0.157 m/s forward valley in the same synthetic scenario.
+                assert handoff_metrics['clear_to_handoff_s']<1.7, handoff_metrics
+                assert handoff_metrics['clear_to_second_plane_s']<4.05, handoff_metrics
+                assert handoff_metrics['minimum_forward_to_second_plane_m_s']>.17, handoff_metrics
         else:
             assert handoff_metrics['clear_to_handoff_s']<.3, handoff_metrics
             assert handoff_metrics['minimum_speed_m_s']>.3, handoff_metrics
@@ -255,6 +261,8 @@ try:
         assert queue_status and queue_status[-1][7]>=4, queue_status[-1:]
 finally:
     (root/"ros_events_last.json").write_text(json.dumps(events,indent=2))
+    (root/"ros_setpoints.json").write_text(json.dumps(setpoints))
+    (root/"ros_input_history.json").write_text(json.dumps(history))
     node.destroy_node();rclpy.shutdown()
     if process.poll() is None:
         os.killpg(process.pid,signal.SIGINT)

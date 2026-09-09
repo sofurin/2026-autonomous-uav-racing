@@ -6259,6 +6259,35 @@ TEST(MissionController, TwoFrameCandidateOptOutRetainsOriginalStoppingTail) {
   EXPECT_NEAR(f.telemetry.x,1.80,.03);
 }
 
+TEST(MissionController, PartialApproachWaitsForEvidenceThatSurvivesItsFutureSeam) {
+  auto f=candidate_approach_flight();bool anchored=false;
+  while(f.now<15. && f.mission.target_epoch()==0U) {
+    f.observe(0);f.update();
+    if(!anchored && f.mission.state()==MissionState::GateCross && f.telemetry.x>=.40) {
+      for(double offset:{.04,0.}) f.mission.observe_forward_gates(f.now-offset,f.now,
+        {remembered_detection(f.now-offset)},f.telemetry);
+      anchored=true;
+    }
+  }
+  ASSERT_TRUE(anchored);
+  ASSERT_EQ(f.mission.state(),MissionState::PostGateAcquire);
+  for(double age:{.15,.11}) {
+    auto partial=remembered_detection(f.now-age).gate;
+    partial.complete_frame=false;partial.error_region_checked=true;partial.center_error_m=.1;
+    f.mission.observe_partial_approach(f.now,partial,f.telemetry);
+  }
+  // Valid now, but it expires before the earliest 100 ms seam. Do not occupy
+  // the async worker and then discard the result several control ticks later.
+  EXPECT_FALSE(f.mission.take_remembered_handoff_request(f.now,f.telemetry));
+  auto fresh=remembered_detection(f.now).gate;
+  fresh.complete_frame=false;fresh.error_region_checked=true;fresh.center_error_m=.1;
+  f.mission.observe_partial_approach(f.now,fresh,f.telemetry);
+  const auto request=f.mission.take_remembered_handoff_request(f.now,f.telemetry);
+  ASSERT_TRUE(request);
+  EXPECT_FALSE(request->next.complete_frame);
+  EXPECT_LE(request->now_s+request->lead_s+.02-request->next.source_time_s,.2+1e-9);
+}
+
 TEST(MissionController, FreshPartialFramesExecuteApproachAfterFullCandidateExpiresWithoutCrossing) {
   auto f = candidate_approach_flight();
   bool anchored = false;

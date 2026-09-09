@@ -7,6 +7,57 @@
 #include <limits>
 
 using namespace racing_px4_control;
+TEST(PlannerCrossing, ContinuingHeightMotionDoesNotRequireForwardBraking) {
+  // PVA at first-clear + 1.492 s in the isolated partial-reacquire run.
+  // Guidance is already confirmed, but the old timing family rejects the
+  // handoff until +2.165 s. This is an interface fixture, not a flight replay.
+  for(double yaw : {0., .4}) for(double height_sign : {1., -1.}) {
+    SCOPED_TRACE(yaw);
+    SCOPED_TRACE(height_sign);
+    const auto rotate=[&](std::array<double,3> v) {
+      return std::array<double,3>{std::cos(yaw)*v[0]-std::sin(yaw)*v[1],
+        std::sin(yaw)*v[0]+std::cos(yaw)*v[1],height_sign*v[2]};
+    };
+    PlannerObservation o;o.epoch=1;o.track_id=2;o.source_time_s=10.;o.complete_frame=true;
+    o.target=rotate({3.,.2,-1.5});o.normal=rotate({-1.,0.,0.});
+    ControllerCrossingEnvelope ref;ref.center=o.target;
+    ref.direction=rotate({1.,0.,0.});ref.terminal=rotate({3.8,.2,-1.5});
+    racing_planning::TrajectoryState s;
+    s.position=rotate({1.90222311,.12386885,-1.31123722});
+    s.velocity=rotate({.22504050,.14559090,-.39264208});
+    s.acceleration=rotate({-.00893204,-.08300567,.12787318});
+    PlannerCrossingPolicy p;p.allow_controller_aligned_trial=true;p.cross_track_feedback=true;
+    p.maximum_speed_m_s=1.;p.maximum_acceleration_m_s2=1.5;p.post_distance_m=.8;
+    auto result=build_planner_crossing(o,s,yaw,1,10.05,p,&ref,true);
+    ASSERT_TRUE(result.witness)<<result.reason;
+    const auto& path=result.witness->trajectory();
+    const auto first=path.sample_at(0.);ASSERT_TRUE(first);
+    for(int i=0;i<3;++i) {
+      EXPECT_NEAR(first->translation.position[i],s.position[i],1e-7);
+      EXPECT_NEAR(first->translation.velocity[i],s.velocity[i],1e-7);
+      EXPECT_NEAR(first->translation.acceleration[i],s.acceleration[i],1e-7);
+    }
+    EXPECT_LE(result.witness->bounds().maximum_returned_velocity_field_norm_m_s,.8);
+    EXPECT_LE(result.witness->bounds().maximum_returned_acceleration_field_norm_m_s2,1.);
+    const Eigen::Vector3d direction(ref.direction.data()),head(s.position.data()),center(o.target.data());
+    bool crossed=false;
+    for(double t=0.;t<=path.duration_s();t+=.005) {
+      const auto at=path.sample_at(t);ASSERT_TRUE(at);
+      EXPECT_GE(Eigen::Vector3d(at->translation.velocity.data()).dot(direction),.18-1e-6);
+      if((Eigen::Vector3d(at->translation.position.data())-center).dot(direction)>=0.) {
+        crossed=true;break;
+      }
+    }
+    EXPECT_TRUE(crossed);
+    // Keep the same controller tube; do not obtain speed by enlarging it.
+    const auto u=direction.unitOrthogonal();const Eigen::Vector3d v=direction.cross(u);
+    for(const auto& axis : {Eigen::Vector3d(u),v}) for(const auto& cp:path.translation_control_points_m()) {
+      const double projection=axis.dot(Eigen::Vector3d(cp.data()));
+      EXPECT_GE(projection,std::min(axis.dot(head),axis.dot(center))-.04-1e-7);
+      EXPECT_LE(projection,std::max(axis.dot(head),axis.dot(center))+.04+1e-7);
+    }
+  }
+}
 namespace {
 PlannerObservation gate() {
   PlannerObservation o;

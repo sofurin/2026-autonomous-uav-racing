@@ -218,15 +218,19 @@ PlannerCrossingResult build_planner_crossing(
     if(!continuation) return std::nullopt;
     const V direction=vec(reference->direction),center=vec(reference->center);
     const double initial_forward=vec(start.velocity).dot(direction);
-    if(initial_forward<=.10 || vec(start.acceleration).dot(direction)>=-.10)
+    const V transverse_velocity=vec(start.velocity)-initial_forward*direction;
+    const bool forward_braking=vec(start.acceleration).dot(direction)<-.10;
+    // A height/lateral approach can need settling even at nearly constant
+    // forward speed. Do not gate its recovery family on forward braking.
+    if(initial_forward<=.10 || (!forward_braking && transverse_velocity.norm()<.10))
       return std::nullopt;
     const double floor=std::min(.20,.80*initial_forward);
     const double recovery_time=vec(start.acceleration).norm()/3.;
     // Bounded search with the same PVA, tube and continuous dynamics checks.
     // Also useful when the two-piece family has no valid candidate: failure
     // of one timing family does not prove that this corridor is infeasible.
-    const V transverse_velocity=vec(start.velocity)-initial_forward*direction;
     for(int family=0;family<2;++family) {
+      if(family==0 && !forward_braking) continue;
       if(family==1 && transverse_velocity.norm()<.10) continue;
       const std::array<double,5> stretches=family==0 ?
         std::array<double,5>{1.85,1.90,1.95,2.0,2.05} :

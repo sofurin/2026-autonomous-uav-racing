@@ -1803,6 +1803,10 @@ std::optional<RememberedHandoffRequest> MissionController::take_remembered_hando
     if(!seam) break;
     double along=0.;for(int i=0;i<3;++i)along+=(seam->translation.position[i]-current.target[i])*(-current.normal[i]);
     if(along<config_.planner_handoff_clearance_m+.04) continue;
+    // Partial evidence must still be fresh at activation, including one
+    // 20 ms mission tick. Wait for a newer image instead of launching a
+    // proposal already destined to expire while its worker runs.
+    if(!next->complete_frame && now+lead+.02-next->source_time_s>.2) return {};
     if(next->source_time_s>remembered_last_source_s_) remembered_recovery_requests_=0;
     remembered_last_source_s_=next->source_time_s;
     remembered_request_=RememberedHandoffRequest{++remembered_request_id_,*planner_witness_,
