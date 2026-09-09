@@ -4,6 +4,7 @@
 #include <Eigen/Geometry>
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace racing_px4_control {
 PlannerCrossingResult build_candidate_gate_approach(
@@ -15,7 +16,7 @@ PlannerCrossingResult build_candidate_gate_approach(
   const auto array=[](const V& a){return std::array<double,3>{a.x(),a.y(),a.z()};};
   const auto reject=[](const char* reason){return PlannerCrossingResult{{},reason};};
   if(!valid_planner_policy(policy) || !policy.allow_controller_aligned_trial ||
-    !std::isfinite(now) || !std::isfinite(yaw) || current.epoch!=0 || cue.epoch!=1 ||
+    !std::isfinite(now) || !std::isfinite(yaw) || current.epoch==std::numeric_limits<std::uint32_t>::max() || cue.epoch!=current.epoch+1 ||
     !current.track_id || !cue.track_id || current.track_id==cue.track_id ||
     (!cue.complete_frame && !valid_partial_approach_observation(cue,now)) ||
     !std::isfinite(cue.source_time_s) || now<cue.source_time_s ||

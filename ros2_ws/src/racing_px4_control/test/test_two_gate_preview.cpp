@@ -592,3 +592,53 @@ TEST(ForwardGatePreviewTracker, ContradictoryFullViewInvalidatesOlderPartialAnch
   for(int i=0;i<2;++i) {p.source_time_s=11.+.04*i;tracker.observe_partial(p,p.source_time_s);}
   EXPECT_FALSE(tracker.approach_candidate(11.04));
 }
+
+TEST(ForwardGatePreviewTracker, EveryOrdinalSupportsRequestedRectangleOrCircle) {
+  for(unsigned epoch:{0U,1U,2U,4U,12U}) for(unsigned shape:{1U,2U}) {
+    SCOPED_TRACE(::testing::Message()<<epoch<<":"<<shape);
+    ForwardGatePreviewTracker tracker;
+    PreviewDetection d;d.gate=gates()[1];d.shape=shape;d.quality=.8;
+    for(double t:{10.,10.08,10.16,10.24,10.32})
+      tracker.observe(epoch,gates()[0].target,0.,t,t+.01,{d},shape);
+    const auto confirmed=tracker.confirmed(10.34);ASSERT_TRUE(confirmed);
+    EXPECT_EQ(confirmed->epoch,epoch+1);
+    EXPECT_FALSE(tracker.confirmed(11.2));
+  }
+}
+TEST(StoppingTailPreview, AdjacentLaterGatesKeepMovingSeamAndRejectSkippedOrder) {
+  auto g=gates();auto p=limits();
+  racing_planning::TrajectoryState start;start.position={0.,0.,-1.1};
+  ControllerCrossingEnvelope ref;ref.center=g[0].target;ref.direction={1.,0.,0.};ref.terminal={2.15,0.,-1.1};
+  auto active=build_planner_crossing(g[0],start,0.,0,10.05,p,&ref);ASSERT_TRUE(active.witness);
+  const auto& path=active.witness->trajectory();double seam=0.;
+  while(seam<path.duration_s() && path.sample_at(seam)->translation.position[0]<1.62)seam+=.01;
+  for(unsigned epoch:{1U,2U,4U,12U}) {
+    g[0].epoch=epoch;g[1].epoch=epoch+1;
+    auto r=prepare_stopping_tail_preview(*active.witness,g[0],g[1],seam-.1,.1,10.05,p);
+    ASSERT_TRUE(r.witness)<<epoch<<":"<<r.reason;
+    for(int axis=0;axis<3;++axis) EXPECT_NEAR(
+      r.witness->trajectory().sample_at(0.)->translation.velocity[axis],
+      path.sample_at(seam)->translation.velocity[axis],1e-7);
+    g[1].epoch+=1;
+    EXPECT_FALSE(prepare_stopping_tail_preview(*active.witness,g[0],g[1],seam-.1,.1,10.05,p).witness);
+  }
+}
+
+TEST(ForwardGatePreviewTracker, ChangingOrdinalOrShapeCannotReusePreviousGateEvidence) {
+  ForwardGatePreviewTracker tracker;PreviewDetection d;d.gate=gates()[1];d.shape=1;d.quality=.8;
+  for(double t:{10.,10.08,10.16,10.24})tracker.observe(3,gates()[0].target,0.,t,t+.01,{d},1);
+  ASSERT_TRUE(tracker.confirmed(10.25));
+  const auto old=*tracker.confirmed(10.25);
+  tracker.observe(4,gates()[0].target,0.,10.3,10.31,{d},2);
+  EXPECT_FALSE(tracker.confirmed(10.31)); // Old rectangle is not the requested circle.
+  d.shape=2;
+  for(double t:{10.4,10.48,10.56,10.64})tracker.observe(4,gates()[0].target,0.,t,t+.01,{d},2);
+  ASSERT_TRUE(tracker.confirmed(10.65));
+  EXPECT_EQ(tracker.confirmed(10.65)->epoch,5U);
+  EXPECT_NE(tracker.confirmed(10.65)->track_id,old.track_id);
+  auto duplicate=d;duplicate.gate.target[1]+=.3;
+  tracker.observe(4,gates()[0].target,0.,10.7,10.71,{d,duplicate},2);
+  EXPECT_FALSE(tracker.confirmed(10.71));
+  tracker.observe(std::numeric_limits<unsigned>::max(),gates()[0].target,0.,10.8,10.81,{d},2);
+  EXPECT_FALSE(tracker.confirmed(10.81));
+}

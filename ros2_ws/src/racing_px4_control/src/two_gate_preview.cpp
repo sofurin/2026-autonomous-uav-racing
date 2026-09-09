@@ -4,6 +4,7 @@
 #include <Eigen/Geometry>
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace racing_px4_control {
 namespace {
@@ -28,8 +29,8 @@ TwoGatePreview build_preview_path(const std::vector<PlannerObservation>& g,
       !std::isfinite(o.source_time_s) || now<o.source_time_s || now-o.source_time_s>p.maximum_age_s)
       return reject("invalid_or_stale_gate");
   }
-  if(g[0].epoch>=2 || (g.size()==2 &&
-    (g[1].epoch!=g[0].epoch+1 || g[0].track_id==g[1].track_id)))
+  if(g.size()==2 && (g[0].epoch==std::numeric_limits<std::uint32_t>::max() ||
+    g[1].epoch!=g[0].epoch+1 || g[0].track_id==g[1].track_id))
     return reject("gate_order_or_identity_invalid");
   const V forward(std::cos(yaw),std::sin(yaw),0.);
   for(const auto& gate:g) if((-vec(gate.normal)).dot(forward)<std::cos(.20))

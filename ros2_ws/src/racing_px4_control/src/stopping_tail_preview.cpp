@@ -2,6 +2,7 @@
 #include "racing_px4_control/two_gate_preview.hpp"
 #include <Eigen/Geometry>
 #include <cmath>
+#include <limits>
 namespace racing_px4_control {
 StoppingTailPreview prepare_stopping_tail_preview(
   const racing_planning::GlobalSplineContinuousWitness& active,
@@ -14,7 +15,7 @@ StoppingTailPreview prepare_stopping_tail_preview(
     !std::isfinite(elapsed) || !std::isfinite(lead) || !std::isfinite(now) ||
     elapsed<0. || lead<.02 || lead>.6 || elapsed+lead>=active.trajectory().duration_s())
     return reject("invalid_tail_preview_request");
-  if(current.epoch!=0 || next.epoch!=1 || !current.track_id || !next.track_id ||
+  if(current.epoch==std::numeric_limits<std::uint32_t>::max() || next.epoch!=current.epoch+1 || !current.track_id || !next.track_id ||
     current.track_id==next.track_id ||
     (!next.complete_frame && (!approach_only || !valid_partial_approach_observation(next,now))))
     return reject("invalid_tail_gate_identity");

@@ -1,14 +1,19 @@
 #include "racing_px4_control/forward_gate_preview_tracker.hpp"
 #include <cmath>
+#include <limits>
 namespace racing_px4_control {
 namespace {using V=Eigen::Vector3d;V vec(const std::array<double,3>& a) {return V(a.data());}}
 void ForwardGatePreviewTracker::observe(std::uint32_t epoch,const std::array<double,3>& center,
-  double yaw,double source,double now,const std::vector<PreviewDetection>& batch)
+  double yaw,double source,double now,const std::vector<PreviewDetection>& batch,unsigned expected_shape)
 {
   if(!std::isfinite(source) || !std::isfinite(now) || source>now || now-source>.15 ||
     !std::isfinite(yaw) || !vec(center).allFinite() || batch.size()>32) return;
-  if(epoch!=epoch_) {reset(source);epoch_=epoch;return;}
-  if(epoch!=0 || source<=last_source_) return;
+  if(epoch==std::numeric_limits<std::uint32_t>::max() ||
+    (expected_shape!=1 && expected_shape!=2)) return;
+  if(epoch!=epoch_ || expected_shape!=expected_shape_) {
+    reset(last_source_);epoch_=epoch;expected_shape_=expected_shape;
+  }
+  if(source<=last_source_) return;
   last_source_=source;
   if(confirmed_ && source-confirmed_->source_time_s>.8) confirmed_.reset();
   while(!samples_.empty() && source-samples_.front().source_time_s>.6) samples_.pop_front();
@@ -16,7 +21,7 @@ void ForwardGatePreviewTracker::observe(std::uint32_t epoch,const std::array<dou
   std::optional<PlannerObservation> selected;
   for(const auto& d:batch) {
     const auto& g=d.gate;const V n=vec(g.normal),target=vec(g.target);
-    if(d.shape!=1 || d.partial || !g.complete_frame || !std::isfinite(d.quality) ||
+    if(d.shape!=expected_shape_ || d.partial || !g.complete_frame || !std::isfinite(d.quality) ||
       d.quality<.6 || d.quality>1. || !target.allFinite() || !n.allFinite() ||
       std::abs(n.norm()-1.)>1e-6 || (-n).dot(forward)<std::cos(.35)) continue;
     const V delta=target-vec(center);const double along=delta.dot(forward);
@@ -80,7 +85,7 @@ void ForwardGatePreviewTracker::observe(std::uint32_t epoch,const std::array<dou
 }
 
 bool valid_partial_approach_observation(const PlannerObservation& o,double now) {
-  if(o.complete_frame || !o.approach_anchor || o.epoch!=1 || !o.track_id ||
+  if(o.complete_frame || !o.approach_anchor || o.epoch==0 || !o.track_id ||
     !o.error_region_checked || !std::isfinite(o.center_error_m) || o.center_error_m<0. ||
     o.center_error_m>.15 || !std::isfinite(now) || !std::isfinite(o.source_time_s) ||
     now<o.source_time_s || now-o.source_time_s>.2) return false;
@@ -92,7 +97,7 @@ bool valid_partial_approach_observation(const PlannerObservation& o,double now) 
     (vec(o.target)-vec(a.target)).norm()<=.25 && vec(o.normal).dot(vec(a.normal))>=std::cos(.10);
 }
 void ForwardGatePreviewTracker::observe_partial(const PlannerObservation& observation,double now) {
-  if(!anchor_ || !std::isfinite(now) || !std::isfinite(observation.source_time_s) ||
+  if(!anchor_ || expected_shape_!=1 || observation.epoch!=anchor_->epoch || !std::isfinite(now) || !std::isfinite(observation.source_time_s) ||
     observation.source_time_s>now || now-observation.source_time_s>.2 ||
     observation.source_time_s<=last_partial_source_) return;
   last_partial_source_=observation.source_time_s;
