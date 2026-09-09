@@ -369,6 +369,13 @@ private:
   std::uint64_t first_gate_request_id_{0};
   double first_gate_last_request_s_{-1.};
   std::optional<std::uint32_t> preview_current_epoch() const;
+  std::optional<PlannerObservation> first_gate_evidence_anchor_;
+  std::deque<double> first_gate_evidence_times_;
+  std::optional<std::array<double,3>> first_gate_guidance_center_;
+  double first_gate_guidance_source_s_{-1.};
+  bool first_gate_confirmed_{false};
+  void clear_first_gate_evidence();
+  void update_first_gate_evidence(double now, const Telemetry& telemetry, bool legacy_confirmed);
   bool first_gate_preview_state() const;
   bool try_first_gate_handoff(double now_s, const Telemetry& telemetry);
   ForwardGatePreviewTracker forward_gate_tracker_;

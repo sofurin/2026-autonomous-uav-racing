@@ -7289,3 +7289,44 @@ TEST(FirstGateCrossing, ClimbingStartsRemainFeasibleWithTrackingFeedbackReserve)
     EXPECT_LE(result.witness->bounds().maximum_returned_acceleration_field_norm_m_s2,1.+1e-7);
   }
 }
+
+TEST(MissionController, FirstGateConfirmedTargetSurvivesBriefInvalidGuidanceAtActivation) {
+  auto c=first_gate_trial_config();c.gate_acquire_hold_s=.4;
+  MissionController m{c};auto t=valid_telemetry();advance_gate_search_to_takeoff(m,t);
+  t.z=-1.;t.gate_shape=GateShape::Rectangle;t.gate_guidance_valid=true;
+  t.gate_forward_distance_m=1.5;t.gate_vertical_error_m=0.;
+  auto o=trial_observation(0,.32);o.target={1.5,0.,-1.};
+  m.set_planner_observation(o);m.update(.32,t);
+  o.source_time_s=.38;m.set_planner_observation(o);m.update(.38,t);
+  auto r=m.take_first_gate_request(.38,t);ASSERT_TRUE(r);
+  auto result=racing_px4_control::prepare_first_gate_crossing(*r);ASSERT_TRUE(result.witness)<<result.reason;
+  m.submit_first_gate_result(r->id,std::move(result));
+  t.gate_guidance_valid=false;t.gate_guidance_age_s=.10;
+  const auto output=m.update(.48,t);
+  EXPECT_EQ(m.state(),MissionState::GateCross)<<m.planner_status();
+  EXPECT_TRUE(output.publish_kinematic_feedforward);
+}
+
+TEST(MissionController, FirstGateMemoryCannotBridgeLongDropoutConflictOrReset) {
+  for(int fault=0;fault<5;++fault) {
+    SCOPED_TRACE(fault);auto c=first_gate_trial_config();c.gate_acquire_hold_s=.4;
+    MissionController m{c};auto t=valid_telemetry();advance_gate_search_to_takeoff(m,t);
+    t.z=-1.;t.gate_shape=GateShape::Rectangle;t.gate_guidance_valid=true;
+    t.gate_forward_distance_m=1.5;t.gate_vertical_error_m=0.;
+    auto o=trial_observation(0,.32);o.target={1.5,0.,-1.};
+    m.set_planner_observation(o);m.update(.32,t);
+    o.source_time_s=.38;m.set_planner_observation(o);m.update(.38,t);
+    auto r=m.take_first_gate_request(.38,t);ASSERT_TRUE(r);
+    auto result=racing_px4_control::prepare_first_gate_crossing(*r);ASSERT_TRUE(result.witness);
+    m.submit_first_gate_result(r->id,std::move(result));
+    double now=.48;
+    if(fault==0){now=.98;t.gate_guidance_valid=false;t.gate_guidance_age_s=.6;}
+    if(fault==1){o.track_id=8;o.source_time_s=.46;m.set_planner_observation(o);}
+    if(fault==2){o.target[1]=.3;o.source_time_s=.46;m.set_planner_observation(o);}
+    if(fault==3)m.invalidate_next_gate_hint(.46);
+    if(fault==4){t.gate_shape=GateShape::Circle;}
+    const auto output=m.update(now,t);
+    EXPECT_NE(m.state(),MissionState::GateCross)<<m.planner_status();
+    EXPECT_FALSE(output.planner_trajectory_active);
+  }
+}

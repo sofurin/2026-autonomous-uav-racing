@@ -471,7 +471,7 @@ bool MissionController::start(const double now_s)
   }
 
   reason_.clear();
-  invalidate_first_gate_plan();first_gate_last_request_s_=-1.;
+  invalidate_first_gate_plan();clear_first_gate_evidence();first_gate_last_request_s_=-1.;
   home_captured_ = false;
   alignment_centered_ = false;
   alignment_centered_dropout_active_ = false;
@@ -1879,11 +1879,12 @@ std::optional<FirstGateCrossingRequest> MissionController::take_first_gate_reque
   if(first_gate_request_ || now-first_gate_last_request_s_<.10) return {};
   const auto& o=*planner_observation_;
   if(o.epoch!=0 || !o.track_id || !o.complete_frame || !std::isfinite(o.source_time_s) ||
-    now<o.source_time_s || now+.10-o.source_time_s>config_.planner_policy.maximum_age_s) return {};
+    now<o.source_time_s || now+.10-o.source_time_s>.50) return {};
   FirstGateCrossingRequest r;
   r.id=++first_gate_request_id_;r.observation=o;r.requested_s=now;r.activation_s=now+.10;
   r.start.position={t.x+.10*t.vx,t.y+.10*t.vy,t.z+.10*t.vz};
   r.start.velocity={t.vx,t.vy,t.vz};r.yaw=t.heading;r.policy=config_.planner_policy;
+  r.policy.maximum_age_s=.50;
   r.reference.center=o.target;
   double norm=0.;
   for(int i=0;i<3;++i) {
@@ -1913,6 +1914,7 @@ bool MissionController::try_first_gate_handoff(double now, const Telemetry& t) {
     (state_!=MissionState::Takeoff && state_!=MissionState::GateSearchHold && state_!=MissionState::GateAlign) ||
     !t.armed || !t.offboard || t.landed || home_z_-t.z<config_.gate_search_min_altitude_m) return false;
   const bool confirmed=gate_acquisition_confirmed(t,now);
+  update_first_gate_evidence(now,t,confirmed);
   if(!first_gate_request_ || !first_gate_result_) return false;
   const auto reject=[&](const char* reason) {
     planner_status_=std::string("first_gate_plan_discarded:")+reason;
@@ -1924,15 +1926,16 @@ bool MissionController::try_first_gate_handoff(double now, const Telemetry& t) {
   const auto& live=*planner_observation_;
   if(live.epoch!=0 || live.track_id!=r.observation.track_id || !live.complete_frame ||
     !std::isfinite(live.source_time_s) || now<live.source_time_s ||
-    now-live.source_time_s>config_.planner_policy.maximum_age_s ||
-    now-r.observation.source_time_s>config_.planner_policy.maximum_age_s)
+    now-live.source_time_s>.50 ||
+    now-r.observation.source_time_s>.50)
     return reject("target_expired_or_changed");
-  if(!confirmed || !gate_acquisition_guidance_fresh_ || !t.gate_guidance_valid ||
+  if(!first_gate_confirmed_ || !first_gate_guidance_center_ ||
+    now-first_gate_guidance_source_s_>.50 ||
+    (t.gate_guidance_valid && t.gate_shape!=expected_gate_shape()) ||
     !vio_trajectory_allows_gate_cross(t) || vio_trajectory_speed_scale(t)<1.-1e-9 ||
     !position_is_fresh(t) || !t.velocity_valid || !t.heading_good_for_control || t.dead_reckoning)
     return reject("live_admission_not_ready");
-  GateWorldCenter guided;
-  if(!guidance_world_center(t,guided)) return reject("guidance_invalid");
+  const auto guided=*first_gate_guidance_center_;
   double drift=0.,normal_dot=0.,position_error=0.,velocity_error=0.;
   const auto seam=first_gate_result_->witness->trajectory().sample_at(0.);
   if(!seam) return reject("start_unavailable");
@@ -1944,8 +1947,8 @@ bool MissionController::try_first_gate_handoff(double now, const Telemetry& t) {
     velocity_error+=std::pow(vel-seam->translation.velocity[i],2);
   }
   if(!std::isfinite(drift) || !std::isfinite(normal_dot) || drift>.01 || normal_dot<std::cos(.10) ||
-    std::hypot(guided.x_m-live.target[0],guided.y_m-live.target[1],
-    t.z+t.gate_vertical_error_m-live.target[2])>.10) return reject("guidance_target_disagreement");
+    std::hypot(guided[0]-live.target[0],guided[1]-live.target[1],
+    guided[2]-live.target[2])>.10) return reject("guidance_target_disagreement");
   const double tolerance=std::min(.08,config_.planner_policy.tracking_full_speed_fraction*
     config_.planner_policy.tracking_allowance_m);
   if(!std::isfinite(position_error) || !std::isfinite(velocity_error) ||
@@ -1967,8 +1970,59 @@ bool MissionController::try_first_gate_handoff(double now, const Telemetry& t) {
   return true;
 }
 
+void MissionController::clear_first_gate_evidence() {
+  first_gate_evidence_anchor_.reset();first_gate_evidence_times_.clear();
+  first_gate_guidance_center_.reset();first_gate_guidance_source_s_=-1.;
+  first_gate_confirmed_=false;
+}
+void MissionController::update_first_gate_evidence(double now,const Telemetry& t,bool /*legacy_confirmed*/) {
+  if(!planner_observation_ || !planner_observation_->complete_frame ||
+    !std::isfinite(now) || now<planner_observation_->source_time_s ||
+    now-planner_observation_->source_time_s>.50) {clear_first_gate_evidence();return;}
+  const auto& o=*planner_observation_;
+  if(t.gate_guidance_valid && t.gate_shape!=expected_gate_shape()) {
+    clear_first_gate_evidence();return;
+  }
+  if(t.gate_guidance_valid && std::isfinite(t.gate_guidance_age_s) &&
+    t.gate_guidance_age_s>=0. && t.gate_guidance_age_s<=.15) {
+    GateWorldCenter center;
+    if(guidance_world_center(t,center) && std::isfinite(t.gate_vertical_error_m)) {
+      std::array<double,3> point{center.x_m,center.y_m,t.z+t.gate_vertical_error_m};
+      if(std::hypot(point[0]-o.target[0],point[1]-o.target[1],point[2]-o.target[2])>.10) {
+        clear_first_gate_evidence();return;
+      }
+      first_gate_guidance_center_=point;first_gate_guidance_source_s_=now-t.gate_guidance_age_s;
+    }
+  }
+  while(!first_gate_evidence_times_.empty() && now-first_gate_evidence_times_.front()>.60)
+    first_gate_evidence_times_.pop_front();
+  const bool consistent=first_gate_evidence_times_.size()>=2 &&
+    first_gate_evidence_times_.back()-first_gate_evidence_times_.front()>=.03;
+  if(first_gate_guidance_center_ && now-first_gate_guidance_source_s_<=.50 &&
+    consistent) first_gate_confirmed_=true;
+}
 void MissionController::set_planner_observation(std::optional<PlannerObservation> observation)
 {
+  if(config_.planner_first_gate_handoff && completed_gate_count_==0) {
+    bool valid=observation && observation->epoch==0 && observation->track_id &&
+      observation->complete_frame && std::isfinite(observation->source_time_s);
+    if(valid) for(int i=0;i<3;++i)
+      valid=valid && std::isfinite(observation->target[i]) && std::isfinite(observation->normal[i]);
+    if(!valid) clear_first_gate_evidence();
+    else {
+      if(first_gate_evidence_anchor_) {
+        const auto& a=*first_gate_evidence_anchor_;const auto& o=*observation;
+        double delta=0.,dot=0.;for(int i=0;i<3;++i) {delta+=std::pow(o.target[i]-a.target[i],2);dot+=o.normal[i]*a.normal[i];}
+        if(o.track_id!=a.track_id || delta>.01 || dot<std::cos(.10) ||
+          (!first_gate_evidence_times_.empty() && (o.source_time_s<first_gate_evidence_times_.back() ||
+          o.source_time_s-first_gate_evidence_times_.back()>.50))) clear_first_gate_evidence();
+      }
+      if(!first_gate_evidence_anchor_) first_gate_evidence_anchor_=observation;
+      if(first_gate_evidence_times_.empty() || observation->source_time_s>first_gate_evidence_times_.back()+1e-4)
+        first_gate_evidence_times_.push_back(observation->source_time_s);
+      while(first_gate_evidence_times_.size()>32) first_gate_evidence_times_.pop_front();
+    }
+  }
   planner_observation_=std::move(observation);
 }
 
@@ -2198,7 +2252,7 @@ void MissionController::observe_next_gate_hint(
 
 void MissionController::invalidate_next_gate_hint(const double now_s)
 {
-  invalidate_first_gate_plan();
+  invalidate_first_gate_plan();clear_first_gate_evidence();
   next_gate_hint_={};
   next_gate_hint_not_before_s_=now_s;
   forward_gate_tracker_.reset(now_s);remembered_request_.reset();remembered_result_.reset();
@@ -3871,7 +3925,7 @@ void MissionController::reset_preflight_stability()
 
 void MissionController::capture_home(const Telemetry & telemetry)
 {
-  invalidate_first_gate_plan();
+  invalidate_first_gate_plan();clear_first_gate_evidence();
   home_x_ = telemetry.x;
   home_y_ = telemetry.y;
   home_z_ = telemetry.z;
