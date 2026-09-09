@@ -145,6 +145,7 @@ struct MissionConfig
   PlannerCrossingPolicy planner_policy{};
   bool enable_gate_alignment{false};
   bool gate_search_hold_mode{false};
+  bool smooth_first_gate_capture{false};
   std::size_t gate_count{1};
   std::vector<GateShape> task_sequence{};
   double inter_gate_settle_s{0.5};
@@ -385,6 +386,7 @@ private:
   bool gate_cross_reached(const Telemetry & telemetry) const;
   bool gate_cross_is_ready(const Telemetry & telemetry) const;
   void begin_takeoff_trajectory(const Telemetry & telemetry, double now_s);
+  bool begin_first_gate_capture(const Telemetry & telemetry, double now_s);
   void apply_takeoff_trajectory(
     double now_s, const Telemetry & telemetry, MissionOutput & output);
   bool gate_trajectory_can_start(const Telemetry & telemetry) const;
@@ -520,6 +522,7 @@ private:
   double gate_cross_start_z_{0.0};
   double gate_cross_distance_m_{0.0};
   bool takeoff_trajectory_active_{false};
+  bool first_gate_capture_active_{false};
   bool takeoff_gate_hold_active_{false};
   double takeoff_gate_hold_z_{0.0};
   double takeoff_trajectory_elapsed_s_{0.0};

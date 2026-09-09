@@ -91,6 +91,7 @@ public:
     }
     const double planner_camera_offset = declare_parameter("planner_camera_to_imu_offset_s", 0.03162736502654512);
     config.gate_search_hold_mode = declare_parameter("gate_search_hold_mode", false);
+    config.smooth_first_gate_capture = declare_parameter("smooth_first_gate_capture", false);
     const auto gate_count = declare_parameter<int64_t>("gate_count", 1);
     if (gate_count < 1) {
       throw std::invalid_argument("gate_count must be at least one");

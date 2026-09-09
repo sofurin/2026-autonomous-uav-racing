@@ -441,6 +441,7 @@ def generate_launch_description():
                     "task_sequence": task_sequence,
                     "inter_gate_settle_s": "0.5",
                     "gate_search_hold_mode": "true",
+                    "smooth_first_gate_capture": "true",
                     "gate_search_min_altitude_m": "0.30",
                     "gate_search_align_vertical_band_m": gate_search_align_vertical_band_m,
                     "gate_search_vertical_step_m": gate_search_vertical_step_m,

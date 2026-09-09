@@ -590,6 +590,164 @@ TEST(MissionController, FirstGateTakeoffHoldsSafeAltitudeWhileConfirmingGuidance
   EXPECT_EQ(mission.state(), MissionState::GateAlign);
 }
 
+TEST(MissionController, FirstGateCapturePreservesClimbAndReachesObservedHeight)
+{
+  MissionConfig config{};
+  config.allow_mission_start = true;
+  config.enable_gate_alignment = true;
+  config.gate_search_hold_mode = true;
+  config.smooth_first_gate_capture = true;
+  config.preflight_stable_s = 0.0;
+  config.warmup_duration_s = 0.0;
+  config.takeoff_altitude_m = 1.5;
+  config.gate_acquire_hold_s = 0.4;
+  config.gate_acquire_evidence_window_s = 0.6;
+  config.gate_acquire_min_observations = 4;
+  MissionController mission{config};
+  auto telemetry = valid_telemetry();
+  advance_gate_search_to_takeoff(mission, telemetry);
+  // Flight 195334: capture at about 0.90 m while the gate is 0.31 m higher.
+  telemetry.z = -0.90;
+  telemetry.vz = -0.53;
+  telemetry.gate_guidance_valid = true;
+  telemetry.gate_forward_distance_m = 2.0;
+  telemetry.gate_vertical_error_m = -0.31;
+  auto output = mission.update(0.4, telemetry);
+  ASSERT_TRUE(output.publish_kinematic_feedforward);
+  EXPECT_NEAR(output.target_z, telemetry.z, 1e-9);
+  EXPECT_NEAR(output.target_velocity[2], telemetry.vz, 1e-9);
+  double previous_z = output.target_z;
+  double align_time = 0.0;
+  for (int tick = 1; tick <= 200; ++tick) {
+    const double now = 0.4 + tick * 0.02;
+    telemetry.z = output.target_z;
+    telemetry.vz = output.target_velocity[2];
+    telemetry.gate_vertical_error_m = -1.21 - telemetry.z;
+    output = mission.update(now, telemetry);
+    ASSERT_NE(mission.state(), MissionState::AbortLanding);
+    EXPECT_LE(output.target_z, previous_z + 1e-6);
+    EXPECT_GE(output.target_z, -1.24);
+    EXPECT_LE(std::abs(output.target_velocity[2]), config.gate_trajectory_max_speed_m_s);
+    EXPECT_LE(std::abs(output.target_acceleration[2]), config.gate_trajectory_max_acceleration_m_s2);
+    if (mission.state() == MissionState::GateAlign) {
+      EXPECT_NEAR(output.target_z, -1.21, 0.015);
+      EXPECT_NEAR(telemetry.vz, 0.0, 0.025);
+      align_time = now;
+      break;
+    }
+    previous_z = output.target_z;
+  }
+  EXPECT_GT(align_time, 0.8);  // Acquisition alone must not interrupt braking.
+  EXPECT_LT(align_time, 2.8);
+}
+
+TEST(MissionController, FirstGateCaptureDropoutFinishesFrozenMotionWithoutAuthorizingCrossing)
+{
+  for (const bool recover : {false, true}) {
+    MissionConfig config{};
+    config.allow_mission_start = true;
+    config.enable_gate_alignment = true;
+    config.gate_search_hold_mode = true;
+    config.smooth_first_gate_capture = true;
+    config.preflight_stable_s = config.warmup_duration_s = 0.0;
+    config.takeoff_altitude_m = 1.5;
+    config.gate_acquire_hold_s = 0.4;
+    config.gate_acquire_dropout_grace_s = 0.15;
+    config.gate_acquire_evidence_window_s = 0.6;
+    config.gate_acquire_min_observations = 4;
+    MissionController mission{config};
+    auto telemetry = valid_telemetry();
+    advance_gate_search_to_takeoff(mission, telemetry);
+    telemetry.z = -0.90;
+    telemetry.vz = -0.53;
+    telemetry.gate_guidance_valid = true;
+    telemetry.gate_forward_distance_m = 2.0;
+    telemetry.gate_vertical_error_m = -0.31;
+    auto output = mission.update(0.4, telemetry);
+    ASSERT_TRUE(output.publish_kinematic_feedforward);
+    for (int tick = 1; tick <= 250 && mission.state() == MissionState::Takeoff; ++tick) {
+      telemetry.z = output.target_z;
+      telemetry.vz = output.target_velocity[2];
+      // Long enough to discard the acquisition candidate; a returning gate
+      // must accumulate new evidence while the frozen trajectory finishes.
+      telemetry.gate_guidance_valid = recover && tick > 30;
+      telemetry.gate_guidance_age_s = telemetry.gate_guidance_valid ? 0.0 : tick * 0.02;
+      telemetry.gate_vertical_error_m = -1.21 - telemetry.z;
+      const auto previous = output;
+      output = mission.update(0.4 + tick * 0.02, telemetry);
+      EXPECT_LT(std::abs(output.target_z - previous.target_z), 0.025);
+      EXPECT_GE(output.target_z, -1.24);
+      EXPECT_NE(mission.state(), MissionState::GateCross);
+      EXPECT_FALSE(output.request_land);
+    }
+    EXPECT_EQ(mission.state(), recover ? MissionState::GateAlign : MissionState::GateSearchHold);
+    EXPECT_NEAR(output.target_z, -1.21, 0.015);
+  }
+}
+
+TEST(MissionController, FirstGateCaptureCannotBypassTimeoutOrFreshEvidence)
+{
+  MissionConfig config{};
+  config.allow_mission_start = true;
+  config.enable_gate_alignment = true;
+  config.gate_search_hold_mode = true;
+  config.smooth_first_gate_capture = true;
+  config.preflight_stable_s = config.warmup_duration_s = 0.0;
+  config.phase_timeout_s = 1.0;
+  config.gate_acquire_hold_s = 0.4;
+  config.task_sequence = {GateShape::Rectangle};
+  MissionController mission{config};
+  auto telemetry = valid_telemetry();
+  advance_gate_search_to_takeoff(mission, telemetry);
+  telemetry.z = -0.9;
+  telemetry.vz = -0.3;
+  telemetry.gate_guidance_valid = true;
+  telemetry.gate_vertical_error_m = -0.31;
+  telemetry.gate_forward_distance_m = 2.;
+  telemetry.gate_shape = GateShape::Circle;
+  const auto wrong_shape = mission.update(0.4, telemetry);
+  EXPECT_GT(wrong_shape.target_z, -0.1);  // Original climb reference, no capture at -0.9.
+  EXPECT_EQ(mission.state(), MissionState::Takeoff);
+  telemetry.gate_shape = GateShape::Rectangle;
+  telemetry.gate_guidance_age_s = 0.8;
+  EXPECT_GT(mission.update(0.5, telemetry).target_z, -0.1);
+  EXPECT_EQ(mission.state(), MissionState::Takeoff);
+  telemetry.gate_guidance_age_s = 0.0;
+  EXPECT_TRUE(mission.update(0.6, telemetry).publish_kinematic_feedforward);
+  // A stuck vehicle cannot remain in capture indefinitely.
+  EXPECT_TRUE(mission.update(1.31, telemetry).request_land);
+  EXPECT_EQ(mission.state(), MissionState::AbortLanding);
+}
+
+TEST(MissionController, FirstGateCaptureRejectsUnboundedBrakingAndInvalidConfiguration)
+{
+  MissionConfig config{};
+  config.allow_mission_start = true;
+  config.enable_gate_alignment = true;
+  config.gate_search_hold_mode = true;
+  config.smooth_first_gate_capture = true;
+  config.preflight_stable_s = config.warmup_duration_s = 0.0;
+  config.max_altitude_m = 1.3;
+  config.gate_acquire_hold_s = 0.4;
+  MissionController mission{config};
+  auto telemetry = valid_telemetry();
+  advance_gate_search_to_takeoff(mission, telemetry);
+  telemetry.z = -1.29;
+  telemetry.vz = -0.8;
+  telemetry.gate_guidance_valid = true;
+  telemetry.gate_forward_distance_m = 2.0;
+  telemetry.gate_vertical_error_m = -0.3;
+  const auto output = mission.update(0.4, telemetry);
+  EXPECT_FALSE(output.publish_kinematic_feedforward);
+  EXPECT_GE(output.target_z, -config.max_altitude_m);
+
+  config.gate_trajectory_max_speed_m_s = 0.0;
+  EXPECT_THROW(MissionController{config}, std::invalid_argument);
+  config.gate_trajectory_max_speed_m_s = 1.0;
+  config.gate_search_min_altitude_m = 1.4;
+  EXPECT_THROW(MissionController{config}, std::invalid_argument);
+}
+
 TEST(MissionController, FirstGateTakeoffResumesClimbAfterCandidateLoss)
 {
   MissionConfig config{};
@@ -641,6 +799,44 @@ TEST(MissionController, FirstGateTakeoffResumesClimbAfterCandidateLoss)
   EXPECT_EQ(mission.state(), MissionState::Takeoff);
   mission.update(1.32, telemetry);
   EXPECT_EQ(mission.state(), MissionState::GateAlign);
+}
+
+TEST(MissionController, FirstGateCapturePreservesActiveTakeoffReference)
+{
+  for (const double vio_ratio : {0.0, 0.65}) {
+    MissionConfig config{};
+    config.allow_mission_start = true;
+    config.enable_gate_alignment = true;
+    config.gate_search_hold_mode = true;
+    config.enable_continuous_gate_trajectory = true;
+    config.smooth_first_gate_capture = true;
+    config.preflight_stable_s = config.warmup_duration_s = 0.0;
+    config.takeoff_altitude_m = 1.5;
+    config.gate_acquire_hold_s = 0.4;
+    MissionController mission{config};
+    auto telemetry = valid_telemetry();
+    telemetry.vio_prediction_error_ratio = vio_ratio;
+    advance_gate_search_to_takeoff(mission, telemetry);
+    MissionOutput output{};
+    for (int tick = 1; tick < 700; ++tick) {
+      const double now = 0.3 + tick * 0.02;
+      output = mission.update(now, telemetry);
+      telemetry.z = output.target_z;
+      telemetry.vz = output.target_velocity[2];
+      if (telemetry.z > -0.90) {continue;}
+      telemetry.gate_guidance_valid = true;
+      telemetry.gate_forward_distance_m = 2.0;
+      telemetry.gate_vertical_error_m = -1.21 - telemetry.z;
+      // Same-time update isolates the seam from normal reference advancement.
+      const auto captured = mission.update(now, telemetry);
+      ASSERT_TRUE(captured.publish_kinematic_feedforward);
+      EXPECT_NEAR(captured.target_z, output.target_z, 1e-9);
+      EXPECT_NEAR(captured.target_velocity[2], output.target_velocity[2], 1e-9);
+      EXPECT_NEAR(captured.target_acceleration[2], output.target_acceleration[2], 1e-9);
+      break;
+    }
+    EXPECT_LE(telemetry.z, -0.90) << "takeoff did not reach capture height";
+  }
 }
 
 TEST(MissionController, FirstGateTakeoffRejectsInvalidWrongShapeAndStaleGuidance)
