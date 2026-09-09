@@ -54,6 +54,7 @@ def generate_launch_description():
             DeclareLaunchArgument("inter_gate_settle_s", default_value="0.5"),
             DeclareLaunchArgument("gate_cross_tolerance_m", default_value="0.10"),
             DeclareLaunchArgument("gate_search_hold_mode", default_value="false"),
+            DeclareLaunchArgument("smooth_first_gate_capture", default_value="false"),
             DeclareLaunchArgument(
                 "gate_search_min_altitude_m", default_value="0.30"
             ),
@@ -234,6 +235,9 @@ def generate_launch_description():
                         ),
                         "gate_search_hold_mode": LaunchConfiguration(
                             "gate_search_hold_mode"
+                        ),
+                        "smooth_first_gate_capture": LaunchConfiguration(
+                            "smooth_first_gate_capture"
                         ),
                         "gate_search_min_altitude_m": LaunchConfiguration(
                             "gate_search_min_altitude_m"
