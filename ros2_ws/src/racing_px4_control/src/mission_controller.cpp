@@ -475,6 +475,7 @@ bool MissionController::start(const double now_s)
 
   reason_.clear();
   first_gate_approach_frame_invalid_=false;
+  first_gate_stop_ceiling_m_.reset();first_gate_height_anchor_.reset();
   invalidate_first_gate_plan();clear_first_gate_evidence();first_gate_last_request_s_=-1.;
   home_captured_ = false;
   alignment_centered_ = false;
@@ -651,8 +652,9 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
     case MissionState::Takeoff:
       if (config_.gate_search_hold_mode) {
         const double altitude = home_z_ - telemetry.z;
-        const double search_altitude =
-          std::min(config_.takeoff_altitude_m, config_.max_altitude_m);
+        const double search_altitude = std::min(
+          std::min(config_.takeoff_altitude_m, config_.max_altitude_m),
+          first_gate_stop_ceiling_m_.value_or(config_.max_altitude_m));
         const double horizontal_error =
           std::hypot(telemetry.x - home_x_, telemetry.y - home_y_);
         const double cap_tolerance = std::min(
@@ -1535,6 +1537,9 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
     begin_gate_trajectory(telemetry, now_s);
   }
   auto output = output_for_state();
+  if(first_gate_stop_ceiling_m_ && completed_gate_count_==0 && !planner_witness_ &&
+    (state_==MissionState::Takeoff || state_==MissionState::GateSearchHold))
+    output.target_z=std::max(output.target_z,home_z_-*first_gate_stop_ceiling_m_);
   if ((state_ == MissionState::GateCross || state_ == MissionState::PostGateAcquire ||
     state_ == MissionState::FirstGateApproach) && planner_witness_) {
     const auto & path=planner_witness_->trajectory();
@@ -1904,7 +1909,8 @@ std::optional<FirstGateCrossingRequest> MissionController::take_first_gate_reque
   if(o.epoch!=0 || !o.track_id || !o.complete_frame || !std::isfinite(o.source_time_s) ||
     now<o.source_time_s || now+.10-o.source_time_s>.50) return {};
   const bool on_approach=state_==MissionState::FirstGateApproach;
-  const bool approach_only=config_.planner_first_gate_approach && !first_gate_confirmed_;
+  const bool approach_only=config_.planner_first_gate_approach &&
+    (!first_gate_confirmed_ || (!on_approach && first_gate_fallback_approach_));
   if(on_approach && (approach_only || !planner_witness_ || planner_speed_scale_<1.-1e-9)) return {};
   FirstGateCrossingRequest r;
   r.approach_only=approach_only;
@@ -1939,6 +1945,9 @@ std::optional<FirstGateCrossingRequest> MissionController::take_first_gate_reque
 void MissionController::submit_first_gate_result(std::uint64_t id, PlannerCrossingResult result) {
   if(!first_gate_request_ || first_gate_request_->id!=id) return;
   if(!result.witness) {
+    // Retry a stopping approach even after confirmation. Confirmed geometry
+    // does not imply that a direct crossing is dynamically feasible.
+    first_gate_fallback_approach_=!first_gate_request_->approach_only;
     planner_status_="first_gate_plan_rejected:"+result.reason;
     invalidate_first_gate_plan();return;
   }
@@ -2034,17 +2043,18 @@ void MissionController::clear_first_gate_evidence() {
   invalidate_first_gate_plan();
   first_gate_evidence_anchor_.reset();first_gate_evidence_times_.clear();
   first_gate_guidance_center_.reset();first_gate_guidance_source_s_=-1.;
-  first_gate_confirmed_=false;
+  first_gate_confirmed_=false;first_gate_fallback_approach_=false;
   first_gate_guidance_sequence_=0;
 }
 void MissionController::update_first_gate_evidence(double now,const Telemetry& t,bool /*legacy_confirmed*/) {
+  if(t.gate_shape!=GateShape::Unknown && t.gate_shape!=expected_gate_shape()) {
+    first_gate_stop_ceiling_m_.reset();first_gate_height_anchor_.reset();
+    clear_first_gate_evidence();return;
+  }
   if(!planner_observation_ || !planner_observation_->complete_frame ||
     !std::isfinite(now) || now<planner_observation_->source_time_s ||
     now-planner_observation_->source_time_s>.50) {clear_first_gate_evidence();return;}
   const auto& o=*planner_observation_;
-  if(t.gate_shape!=GateShape::Unknown && t.gate_shape!=expected_gate_shape()) {
-    clear_first_gate_evidence();return;
-  }
   const bool guidance_event=t.gate_guidance_observation_sequence>0 &&
     t.gate_guidance_observation_shape==expected_gate_shape();
   if((t.gate_guidance_valid || guidance_event) && std::isfinite(t.gate_guidance_age_s) &&
@@ -2068,6 +2078,22 @@ void MissionController::update_first_gate_evidence(double now,const Telemetry& t
     first_gate_evidence_times_.back()-first_gate_evidence_times_.front()>=.03;
   if(first_gate_guidance_center_ && now-first_gate_guidance_source_s_<=.50 &&
     consistent) first_gate_confirmed_=true;
+  if(config_.planner_first_gate_approach && first_gate_confirmed_ &&
+    (state_==MissionState::Takeoff || state_==MissionState::GateSearchHold) &&
+    t.armed && !t.landed && position_is_fresh(t) && t.velocity_valid &&
+    t.heading_good_for_control && !t.dead_reckoning && vio_trajectory_allows_gate_cross(t) &&
+    std::isfinite(t.vz) && home_z_-t.z>=config_.gate_search_min_altitude_m) {
+    const double up=std::max(0.,-t.vz);
+    const double brake=std::min(1.,config_.planner_policy.maximum_acceleration_m_s2);
+    const double ceiling=std::max(home_z_-o.target[2]+.10,
+      home_z_-t.z+up*.10+up*up/(2.*brake));
+    if(std::isfinite(ceiling) && ceiling>=config_.gate_search_min_altitude_m &&
+      target_within_flight_boundary(o.target[0],o.target[1],o.target[2])) {
+      first_gate_stop_ceiling_m_=std::min(first_gate_stop_ceiling_m_.value_or(config_.takeoff_altitude_m),
+        std::min(ceiling,config_.takeoff_altitude_m));
+      first_gate_height_anchor_=o;
+    }
+  }
 }
 void MissionController::set_planner_observation(std::optional<PlannerObservation> observation)
 {
@@ -2078,6 +2104,15 @@ void MissionController::set_planner_observation(std::optional<PlannerObservation
       valid=valid && std::isfinite(observation->target[i]) && std::isfinite(observation->normal[i]);
     if(!valid) clear_first_gate_evidence();
     else {
+      if(first_gate_height_anchor_) {
+        const auto& a=*first_gate_height_anchor_;const auto& o=*observation;
+        double delta=0.,dot=0.;for(int i=0;i<3;++i) {
+          delta+=std::pow(o.target[i]-a.target[i],2);dot+=o.normal[i]*a.normal[i];
+        }
+        if(o.track_id!=a.track_id || delta>.01 || dot<std::cos(.10) || o.source_time_s<a.source_time_s) {
+          first_gate_stop_ceiling_m_.reset();first_gate_height_anchor_.reset();
+        }
+      }
       if(first_gate_evidence_anchor_) {
         const auto& a=*first_gate_evidence_anchor_;const auto& o=*observation;
         double delta=0.,dot=0.;for(int i=0;i<3;++i) {delta+=std::pow(o.target[i]-a.target[i],2);dot+=o.normal[i]*a.normal[i];}
@@ -2320,6 +2355,7 @@ void MissionController::observe_next_gate_hint(
 
 void MissionController::invalidate_next_gate_hint(const double now_s)
 {
+  first_gate_stop_ceiling_m_.reset();first_gate_height_anchor_.reset();
   if(state_==MissionState::FirstGateApproach) first_gate_approach_frame_invalid_=true;
   invalidate_first_gate_plan();clear_first_gate_evidence();
   next_gate_hint_={};
@@ -3202,8 +3238,9 @@ void MissionController::update_gate_search_vertical_target(
   const double global_minimum_altitude = std::clamp(
     config_.gate_search_vertical_min_altitude_m, 0.0,
     std::max(0.0, config_.max_altitude_m));
-  const double global_maximum_altitude = std::max(
-    global_minimum_altitude, config_.max_altitude_m);
+  const double global_maximum_altitude = std::max(global_minimum_altitude,
+    completed_gate_count_==0 && first_gate_stop_ceiling_m_ ?
+    std::min(config_.max_altitude_m,*first_gate_stop_ceiling_m_) : config_.max_altitude_m);
   const double minimum_altitude = search_is_reacquisition_ ?
     std::clamp(search_vertical_min_altitude_m_, global_minimum_altitude,
       global_maximum_altitude) : global_minimum_altitude;
@@ -3236,8 +3273,9 @@ void MissionController::update_search_heading(
   const double global_minimum_altitude = std::clamp(
     config_.gate_search_vertical_min_altitude_m, 0.0,
     std::max(0.0, config_.max_altitude_m));
-  const double global_maximum_altitude = std::max(
-    global_minimum_altitude, config_.max_altitude_m);
+  const double global_maximum_altitude = std::max(global_minimum_altitude,
+    completed_gate_count_==0 && first_gate_stop_ceiling_m_ ?
+    std::min(config_.max_altitude_m,*first_gate_stop_ceiling_m_) : config_.max_altitude_m);
   const double minimum_altitude = search_is_reacquisition_ ?
     search_vertical_min_altitude_m_ : global_minimum_altitude;
   const double maximum_altitude = search_is_reacquisition_ ?
@@ -3994,6 +4032,7 @@ void MissionController::reset_preflight_stability()
 
 void MissionController::capture_home(const Telemetry & telemetry)
 {
+  first_gate_stop_ceiling_m_.reset();first_gate_height_anchor_.reset();
   invalidate_first_gate_plan();clear_first_gate_evidence();
   home_x_ = telemetry.x;
   home_y_ = telemetry.y;
@@ -4027,9 +4066,17 @@ void MissionController::transition(const MissionState next, const double now_s)
     row_updated_s_ = now_s;
     row_settled_since_s_ = -1.0;
   }
-  if(next==MissionState::GateAlign || next==MissionState::AbortLanding ||
-    next==MissionState::Aborted || next==MissionState::Complete)
+  if(next==MissionState::GateAlign) {
+    // Alignment changes planning evidence, not the local coordinate frame.
+    // Keep the stop restriction if guidance subsequently drops out.
+    const auto ceiling=first_gate_stop_ceiling_m_;
+    const auto anchor=first_gate_height_anchor_;
     invalidate_next_gate_hint(now_s);
+    first_gate_stop_ceiling_m_=ceiling;first_gate_height_anchor_=anchor;
+  } else if(next==MissionState::AbortLanding || next==MissionState::Aborted ||
+    next==MissionState::Complete) {
+    invalidate_next_gate_hint(now_s);
+  }
   state_ = next;
   phase_started_s_ = now_s;
   if (next == MissionState::GateSearchHold) {

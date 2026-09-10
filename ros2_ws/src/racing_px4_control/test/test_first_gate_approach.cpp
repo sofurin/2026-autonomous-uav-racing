@@ -37,7 +37,8 @@ void check(const FirstGateCrossingRequest& r,const PlannerCrossingResult& result
   for(const auto& cp:p.translation_control_points_m()) {
     const Eigen::Vector3d delta=Eigen::Vector3d(cp.data())-Eigen::Vector3d(r.observation.target.data());
     EXPECT_GE(delta.dot(Eigen::Vector3d(r.observation.normal.data())),.9-1e-8);
-    EXPECT_GE(cp[0],r.start.position[0]-.05-1e-8);
+    const Eigen::Vector3d from_head=Eigen::Vector3d(cp.data())-Eigen::Vector3d(r.start.position.data());
+    EXPECT_GE(from_head.dot(-Eigen::Vector3d(r.observation.normal.data())),-.05-1e-8);
     for(int axis=0;axis<3;++axis) {
       EXPECT_GE(cp[axis],low[axis]-1e-8);EXPECT_LE(cp[axis],high[axis]+1e-8);
     }
@@ -98,6 +99,41 @@ TEST(FirstGateApproach,DistantTargetCapsDisplacementWithoutSacrificingHeight) {
 }
 TEST(FirstGateApproach,TiltedNormalStillStopsAtCenterHeightBeforePlane) {
   auto r=request();r.observation.normal={-std::cos(.1),0.,std::sin(.1)};
+  check(r,prepare_first_gate_approach(r));
+}
+
+TEST(FirstGateApproach,BrakesFastClimbWithinExistingRouteBounds) {
+  for(double height_gap:{.25,.30,.35}) {
+    SCOPED_TRACE(height_gap);auto r=request();
+    r.start.position={0.,0.,-.8};r.start.velocity={.02,0.,-.57};
+    r.observation.target={2.,0.,-.8-height_gap};
+    check(r,prepare_first_gate_approach(r));
+  }
+}
+
+TEST(FirstGateApproach,FastClimbCannotBypassImpossibleHeightBrakeOrDurationBounds) {
+  auto r=request();r.start.position={0.,0.,-1.};r.start.velocity={0.,0.,-.7};
+  // With at most 1 m/s^2 acceleration, stopping .7 m/s takes >=.245 m;
+  // the unchanged route permits only .12 m above this starting height.
+  r.observation.target[2]=-1.;
+  EXPECT_FALSE(prepare_first_gate_approach(r).witness);
+  r=request();r.start.position={0.,0.,-.8};r.start.velocity={.02,0.,-.57};
+  r.observation.target={2.,0.,-1.1};r.policy.maximum_duration_s=1.;
+  EXPECT_FALSE(prepare_first_gate_approach(r).witness);
+}
+
+TEST(FirstGateApproach,Recorded195851InitialClimbCanBrakeBeforeUnconfirmedGate) {
+  // Reconstructed from source-time VIO/local interpolation and deployment's
+  // camera transform; start includes the controller's 0.10 s activation lead.
+  auto r=request();
+  r.requested_s=1789041626.129974;r.activation_s=1789041626.2299738;
+  r.observation.source_time_s=1789041626.0777078;
+  r.observation.target={0.3183310672393168,1.4233127310207525,-1.156816171739919};
+  r.observation.normal={-0.045206438292318796,-0.9945350890271105,0.09410810077118857};
+  r.start.position={-0.0625848911702633,-0.0046602513641119,-0.9177492439746857};r.start.velocity={-0.0352322980761528,-0.015757324174046516,-0.5700536370277405};
+  r.yaw=1.365572214126587;r.policy.maximum_age_s=.5;
+  r.policy.tracking_allowance_m=.16;r.policy.tracking_full_speed_fraction=.6;
+  r.policy.tracking_hold_fraction=.9;
   check(r,prepare_first_gate_approach(r));
 }
 

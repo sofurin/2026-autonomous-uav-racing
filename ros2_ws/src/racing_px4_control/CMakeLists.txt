@@ -45,6 +45,8 @@ ament_export_dependencies(geometry_msgs px4_msgs racing_planning rclcpp std_msgs
 
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
+  ament_add_gtest(test_first_gate_height_fallback test/test_first_gate_height_fallback.cpp)
+  target_link_libraries(test_first_gate_height_fallback mission_controller)
   ament_add_gtest(test_first_gate_evidence test/test_first_gate_evidence.cpp)
   target_link_libraries(test_first_gate_evidence mission_controller)
   ament_add_gtest(test_first_gate_approach test/test_first_gate_approach.cpp)

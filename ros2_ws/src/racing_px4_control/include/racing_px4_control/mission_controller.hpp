@@ -376,6 +376,10 @@ private:
   std::optional<std::array<double,3>> first_gate_guidance_center_;
   double first_gate_guidance_source_s_{-1.};
   bool first_gate_confirmed_{false};
+  bool first_gate_fallback_approach_{false};
+  // A stopping restriction, not an authorization to cross using stale vision.
+  std::optional<double> first_gate_stop_ceiling_m_;
+  std::optional<PlannerObservation> first_gate_height_anchor_;
   std::uint64_t first_gate_guidance_sequence_{0};
   bool first_gate_approach_frame_invalid_{false};
   void clear_first_gate_evidence();

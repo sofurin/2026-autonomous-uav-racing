@@ -103,7 +103,10 @@ def on_setpoint(message):
         velocity = [float(v) for v in message.velocity]
     elif dt > 0.:
         # A position-only takeoff command cannot teleport the aircraft to 1.5 m.
-        velocity = [max(-.3, min(.3, (target[i] - position[i]) / dt)) for i in range(3)]
+        # Synthetic fast takeoff: peak 1.01, easing to the recorded request's
+        # .57 m/s near gate visibility. This is not a replay of PX4 dynamics.
+        climb_limit = (1.01 if -position[2] < .65 else .57) if "--fast-climb" in sys.argv else .3
+        velocity = [max(-climb_limit, min(climb_limit, (target[i] - position[i]) / dt)) for i in range(3)]
         position = [position[i] + velocity[i] * dt for i in range(3)]
     samples.append(dict(t=now, p=target, measured=position[:], v=[float(v) for v in message.velocity],
                         a=[float(v) for v in message.acceleration], state=state,
@@ -243,3 +246,4 @@ finally:
     log.close()
     (root / "samples.json").write_text(json.dumps(samples))
     (root / "events.json").write_text(json.dumps(events))
+    (root / "statuses.json").write_text(json.dumps(statuses))

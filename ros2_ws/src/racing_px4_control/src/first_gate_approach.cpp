@@ -95,6 +95,36 @@ PlannerCrossingResult prepare_first_gate_approach(const FirstGateCrossingRequest
     auto witness=certify();
     if(witness) return {std::move(witness),"first_gate_approach_ready"};
   }
+  // A single quintic couples the vertical braking time to the full horizontal
+  // approach time. Give the measured climb an earlier interior position while
+  // retaining the exact same route, plane, PVA and continuous dynamic checks.
+  if(std::abs(start.velocity[2])>.10) {
+    // Even instantaneous use of the entire acceleration budget cannot stop
+    // this component within less than v^2/(2*a). Reject impossible boxes
+    // before enumerating timing candidates; jerk limits only add distance.
+    for(int axis=0;axis<3;++axis) {
+      const double velocity=start.velocity[axis];
+      const double available=velocity<0.?head[axis]-low[axis]:high[axis]-head[axis];
+      if(velocity*velocity>2.*amax*available+1e-10)
+        return reject("first_gate_approach_not_proven");
+    }
+    const V horizontal_forward(std::cos(yaw),std::sin(yaw),0.);
+    for(int i=0;i<=60;++i) {
+      const double duration=base*(1.+.10*i);
+      if(duration>policy.maximum_duration_s) break;
+      for(double recovery:{.6,.8,1.,1.2}) {
+        if(recovery>=duration-.4) continue;
+        for(double fraction:{.6,.7}) for(double advance:{.05,.15,.3}) {
+          const V middle=head+fraction*recovery*vec(start.velocity)+advance*horizontal_forward;
+          request.interior_positions_m={array(middle)};
+          request.interior_yaw_states={request.start.yaw};
+          request.piece_durations_s={recovery,duration-recovery};
+          auto witness=certify();
+          if(witness) return {std::move(witness),"first_gate_approach_ready"};
+        }
+      }
+    }
+  }
   return reject("first_gate_approach_not_proven");
 }
 }
