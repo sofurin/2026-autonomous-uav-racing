@@ -1,6 +1,7 @@
 #pragma once
 #include "racing_planning_ros/world_passage_region.hpp"
 #include <memory>
+#include <racing_interfaces/msg/nominal_aperture_budget.hpp>
 #include <string>
 
 namespace racing_planning_ros {
@@ -11,7 +12,10 @@ struct PassageEvidence {
   double quality=0.;
   double center_error_m=-1.,normal_error_rad=-1.,in_plane_error_rad=-1.;
   bool error_region_checked=false,error_region_nonempty=false;
+  racing_interfaces::msg::NominalApertureBudget nominal_budget;
 };
+// Unknown all-zero ledgers may remain shadow diagnostics, but grant no credit.
+bool valid_nominal_aperture_budget(const racing_interfaces::msg::NominalApertureBudget& budget);
 struct PassageTrackView {
   uint64_t id=0;
   unsigned support_samples=0;

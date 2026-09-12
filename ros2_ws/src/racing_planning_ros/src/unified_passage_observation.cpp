@@ -17,6 +17,12 @@ std::string model_key(const A & a,uint8_t shape,double radius=0.) {
   for(double h:a.assumed_outer_heights_m)out<<'|'<<h;
   return out.str();
 }
+racing_interfaces::msg::NominalApertureBudget nominal_budget(const A& a) {
+  racing_interfaces::msg::NominalApertureBudget b;b.version=b.VERSION_EMBEDDED_V1;
+  b.body_width_m=a.assumed_plane_body_width_m;b.body_height_m=a.assumed_plane_body_height_m;
+  b.tracking_error_m=a.assumed_tracking_error_m;b.safety_margin_m=a.assumed_safety_margin_m;
+  return b;
+}
 void evaluate_position_budget(PassageEvidence & e,double extra) {
   ConditionalPlaneRegion r;r.additional_error_m=extra;
   const auto inverse=e.region.orientation.conjugate();
@@ -55,7 +61,7 @@ PassageObservationResult merge_passage_observations(const A & a,
   if(a.status==A::STATUS_CONDITIONAL_REGION) {
     auto geometry=convert_partial_passage_geometry(a,state);if(!geometry)return {};
     PassageEvidence e;e.region=std::move(*geometry);e.shape=1;e.source_mask=2;
-    e.model_key=model_key(a,1);e.quality=1.;
+    e.model_key=model_key(a,1);e.quality=1.;e.nominal_budget=nominal_budget(a);
     double range=0.;for(const auto & v:a.feasible_polygon)
       range=std::max(range,Eigen::Vector3d(v.x,v.y,v.z).norm());
     const auto & t=state.global_from_camera();
@@ -72,6 +78,7 @@ PassageObservationResult merge_passage_observations(const A & a,
       const auto & o=full.batch()->observations[i];const auto & g=full.apertures()[i];
       if(o.partial && o.shape!=racing_planning::GateShape::Circle)continue;
       PassageEvidence e;e.shape=static_cast<uint8_t>(o.shape);e.source_mask=o.partial?2:1;e.quality=o.quality;
+      e.nominal_budget=nominal_budget(a);
       e.center_error_m=o.center_uncertainty_m;e.normal_error_rad=o.normal_angle_uncertainty_rad;
       e.in_plane_error_rad=e.shape==2?0.:g.in_plane_angle_uncertainty_rad;
       if(o.partial) {
@@ -114,7 +121,7 @@ PassageObservationResult merge_passage_observations(const A & a,
       const auto & e=result.observations[i];
       if((partial->region.center-e.region.center).norm()>.3)continue;
       const Eigen::Quaterniond reverse(0.,0.,0.,1.);
-      if(e.shape!=1 || e.model_key!=partial->model_key || match>=0 ||
+      if(e.shape!=1 || e.model_key!=partial->model_key || e.nominal_budget!=partial->nominal_budget || match>=0 ||
           std::min(partial->region.orientation.angularDistance(e.region.orientation),
             partial->region.orientation.angularDistance(e.region.orientation*reverse))>.2)
         return {PassageObservationStatus::Ambiguous,{}};

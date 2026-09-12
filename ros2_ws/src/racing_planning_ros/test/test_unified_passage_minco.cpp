@@ -61,4 +61,20 @@ TEST(UnifiedPassageMinco, BadSourceOrDuplicateIdentityCannotBuildAndFieldsStayCl
   bad=build_unified_passage_minco(a,prefix(s,1),s,policy());
   EXPECT_NE(bad.status,bad.STATUS_CANDIDATE_BUILT);EXPECT_TRUE(bad.trajectory_samples.empty());
 }
+TEST(UnifiedPassageMinco,PublishesEachTracksOwnBudgetIncludingRememberedGates) {
+  auto a=assessment();auto s=state_for(a);auto records=prefix(s,2);
+  for(size_t i=0;i<2;++i) {
+    auto& b=records.prefix[i].evidence.nominal_budget;b.version=1;
+    b.body_width_m=.4;b.body_height_m=.2;b.tracking_error_m=.02+.01*i;b.safety_margin_m=.05;
+  }
+  auto r=build_unified_passage_minco(a,records,s,policy());
+  ASSERT_EQ(r.status,r.STATUS_CANDIDATE_BUILT);ASSERT_EQ(r.planned_gates.size(),2U);
+  for(size_t i=0;i<2;++i)EXPECT_EQ(r.planned_gates[i].nominal_budget,records.prefix[i].evidence.nominal_budget);
+}
+TEST(UnifiedPassageMinco,MalformedBudgetCannotBeSerializedAsCandidate) {
+  auto a=assessment();auto s=state_for(a);auto records=prefix(s,1);
+  records.prefix[0].evidence.nominal_budget.version=1;
+  auto r=build_unified_passage_minco(a,records,s,policy());
+  EXPECT_NE(r.status,r.STATUS_CANDIDATE_BUILT);EXPECT_TRUE(r.planned_gates.empty());
+}
 } // namespace

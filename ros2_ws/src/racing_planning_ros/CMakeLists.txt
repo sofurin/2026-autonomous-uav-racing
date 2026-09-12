@@ -255,6 +255,7 @@ target_link_libraries(unified_passage_minco unified_passage_observation)
 ament_target_dependencies(unified_passage_minco racing_interfaces racing_planning)
 target_link_libraries(unified_passage_observation unified_passage_store partial_passage_continuity gate_observation_adapter)
 target_link_libraries(unified_passage_store world_passage_region)
+ament_target_dependencies(unified_passage_store racing_interfaces)
 target_include_directories(world_passage_region PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include>)

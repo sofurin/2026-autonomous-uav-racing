@@ -15,6 +15,7 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/FrameBoundaryDiagnostic.msg"
   "msg/PartialPassageShadow.msg"
   "msg/PartialPassageMincoShadow.msg"
+  "msg/NominalApertureBudget.msg"
   "msg/UnifiedPassageTrack.msg"
   "msg/UnifiedPassageShadow.msg"
   "msg/PlannerShadowSelection.msg"

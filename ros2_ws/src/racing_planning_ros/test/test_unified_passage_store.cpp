@@ -1,5 +1,6 @@
 #include "racing_planning_ros/unified_passage_store.hpp"
 #include <gtest/gtest.h>
+#include <limits>
 
 namespace {
 using namespace racing_planning_ros;
@@ -98,6 +99,30 @@ TEST(UnifiedPassageStore, ExpiredBackgroundHypothesesDoNotExhaustTrackCapacity) 
     auto r=observe(s,i,{gate(1.),clutter});
     ASSERT_EQ(r.status,PassageStoreStatus::Ready);EXPECT_EQ(r.target_id,id);
     EXPECT_LE(r.tracked_obstacles,8U);
+  }
+}
+TEST(UnifiedPassageStore,ChangedBudgetCannotReuseConfirmedIdentityEvenIfModelKeyMatches) {
+  auto e=gate(1.,true);auto& b=e.nominal_budget;
+  b.version=1;b.body_width_m=.4;b.body_height_m=.2;b.tracking_error_m=.02;b.safety_margin_m=.05;
+  UnifiedPassageStore store;store.reset(1);
+  for(uint32_t i=1;i<=3;++i)observe(store,i,{e});
+  auto ready=observe(store,4,{e});ASSERT_EQ(ready.status,PassageStoreStatus::Ready);
+  ASSERT_EQ(ready.prefix.size(),1U);EXPECT_EQ(ready.prefix[0].evidence.nominal_budget,b);
+  b.tracking_error_m=.03;
+  EXPECT_EQ(observe(store,5,{e}).status,PassageStoreStatus::Ambiguous);
+  store.reset(2);EXPECT_TRUE(observe(store,6,{e},2).prefix.empty());
+}
+TEST(UnifiedPassageStore,MalformedDeclaredBudgetWithdrawsOutput) {
+  for(int fault=0;fault<5;++fault) {
+    auto e=gate(1.,true);auto& b=e.nominal_budget;
+    b.version=1;b.body_width_m=.4;b.body_height_m=.2;b.tracking_error_m=.02;b.safety_margin_m=.05;
+    if(fault==0)b.version=2;
+    if(fault==1)b.tracking_error_m=-.02;
+    if(fault==2)b.body_height_m=0.;
+    if(fault==3)b.safety_margin_m=std::numeric_limits<double>::quiet_NaN();
+    if(fault==4)b.version=0; // unknown must not claim a nonzero margin
+    UnifiedPassageStore store;store.reset(1);
+    EXPECT_EQ(observe(store,1,{e}).status,PassageStoreStatus::InvalidInput)<<fault;
   }
 }
 } // namespace

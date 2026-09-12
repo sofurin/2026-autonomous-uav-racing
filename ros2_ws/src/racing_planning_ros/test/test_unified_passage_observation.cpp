@@ -59,6 +59,15 @@ TEST(UnifiedPassageObservation, FullOnlyAndPartialOnlyUseTheSameModelKey) {
   ASSERT_EQ(full.observations.size(),1U);ASSERT_EQ(partial.observations.size(),1U);
   EXPECT_EQ(full.observations[0].model_key,partial.observations[0].model_key);
   EXPECT_EQ(full.observations[0].source_mask,1);EXPECT_EQ(partial.observations[0].source_mask,2);
+  auto merged=merge_passage_observations(assessment(),c,s);
+  ASSERT_EQ(merged.observations.size(),1U);
+  for(const auto* e:{&full.observations[0],&partial.observations[0],&merged.observations[0]}) {
+    EXPECT_EQ(e->nominal_budget.version,1);
+    EXPECT_DOUBLE_EQ(e->nominal_budget.body_width_m,.4);
+    EXPECT_DOUBLE_EQ(e->nominal_budget.body_height_m,.4);
+    EXPECT_DOUBLE_EQ(e->nominal_budget.tracking_error_m,.02);
+    EXPECT_DOUBLE_EQ(e->nominal_budget.safety_margin_m,.05);
+  }
 }
 TEST(UnifiedPassageObservation, CurrentCircleContinuationIsNotRelabeledComplete) {
   auto a=assessment();auto s=state_for(a);auto b=batch(a);auto& d=b.detections.front();

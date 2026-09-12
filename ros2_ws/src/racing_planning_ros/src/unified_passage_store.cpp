@@ -6,6 +6,14 @@
 #include <optional>
 
 namespace racing_planning_ros {
+bool valid_nominal_aperture_budget(const racing_interfaces::msg::NominalApertureBudget& b) {
+  if(b.version==0)return b.body_width_m==0. && b.body_height_m==0. &&
+    b.tracking_error_m==0. && b.safety_margin_m==0.;
+  return b.version==1 && std::isfinite(b.body_width_m) && b.body_width_m>0. &&
+    std::isfinite(b.body_height_m) && b.body_height_m>0. &&
+    std::isfinite(b.tracking_error_m) && b.tracking_error_m>=0. &&
+    std::isfinite(b.safety_margin_m) && b.safety_margin_m>=0.;
+}
 namespace {
 double seconds(const std_msgs::msg::Header & h) {return h.stamp.sec+h.stamp.nanosec*1e-9;}
 Eigen::Vector3d normal(const PassageEvidence & e) {return e.region.orientation*Eigen::Vector3d::UnitZ();}
@@ -13,7 +21,7 @@ bool nearby(const PassageEvidence & a,const PassageEvidence & b) {
   return (a.region.center-b.region.center).norm()<=.3;
 }
 bool compatible(const PassageEvidence & a,const PassageEvidence & b) {
-  if(!nearby(a,b) || a.shape!=b.shape || a.model_key!=b.model_key ||
+  if(!nearby(a,b) || a.shape!=b.shape || a.model_key!=b.model_key || a.nominal_budget!=b.nominal_budget ||
       normal(a).dot(normal(b))<std::cos(.2)) return false;
   if(a.shape==2)return true;
   const Eigen::Quaterniond reverse(0.,0.,0.,1.);
@@ -21,7 +29,7 @@ bool compatible(const PassageEvidence & a,const PassageEvidence & b) {
     a.region.orientation.angularDistance(b.region.orientation*reverse))<=.2;
 }
 bool valid(const PassageEvidence & e,const std_msgs::msg::Header & h) {
-  if(e.region.header!=h || (e.shape!=1 && e.shape!=2) || e.source_mask<1 || e.source_mask>3 ||
+  if(!valid_nominal_aperture_budget(e.nominal_budget) || e.region.header!=h || (e.shape!=1 && e.shape!=2) || e.source_mask<1 || e.source_mask>3 ||
       e.model_key.empty() || e.model_key.size()>2048 || !std::isfinite(e.quality) ||
       e.quality<0. || e.quality>1. || !std::isfinite(e.center_error_m) ||
       !std::isfinite(e.normal_error_rad) || !std::isfinite(e.in_plane_error_rad) ||
