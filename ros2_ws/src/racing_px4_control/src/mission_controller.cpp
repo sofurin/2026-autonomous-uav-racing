@@ -2236,7 +2236,7 @@ std::optional<RememberedHandoffRequest> MissionController::take_remembered_hando
     const auto seam=planner_witness_->trajectory().sample_at(planner_elapsed_s_+lead);
     if(!seam) break;
     double along=0.;for(int i=0;i<3;++i)along+=(seam->translation.position[i]-current.target[i])*(-current.normal[i]);
-    if(along<config_.planner_handoff_clearance_m+.04) continue;
+    if(along<planner_gate_clearance()+.04) continue;
     // Partial evidence must still be fresh at activation, including one
     // 20 ms mission tick. Wait for a newer image instead of launching a
     // proposal already destined to expire while its worker runs.
@@ -2303,7 +2303,7 @@ bool MissionController::try_remembered_handoff(double now,const Telemetry& t)
     before->translation.position[2]-t.z)>budget) return reject("tracking_not_ready");
   const double along=(t.x-active_gate_center_.x_m)*active_gate_direction_x_+
     (t.y-active_gate_center_.y_m)*active_gate_direction_y_+(t.z-active_gate_center_z_)*active_gate_direction_z_;
-  if(along<config_.planner_handoff_clearance_m) return reject("current_gate_not_cleared");
+  if(along<planner_gate_clearance()) return reject("current_gate_not_cleared");
   for(int i=0;i<3;++i) if(std::abs(seam->translation.position[i]-next_start->translation.position[i])>1e-7 ||
     std::abs(seam->translation.velocity[i]-next_start->translation.velocity[i])>1e-7 ||
     std::abs(seam->translation.acceleration[i]-next_start->translation.acceleration[i])>1e-7)
@@ -2448,7 +2448,7 @@ bool MissionController::planner_gate_cleared(const Telemetry& telemetry) const
     const double dz=z-crossing[2];
     const double along=dx*active_gate_direction_x_+dy*active_gate_direction_y_+
       dz*active_gate_direction_z_;
-    return along>=config_.planner_handoff_clearance_m &&
+    return along>=planner_gate_clearance() &&
       std::hypot(dx-along*active_gate_direction_x_,dy-along*active_gate_direction_y_)<=
         config_.gate_cross_max_horizontal_error_m &&
       std::abs(dz-along*active_gate_direction_z_)<=config_.gate_cross_max_vertical_error_m;
@@ -2523,6 +2523,7 @@ void MissionController::commit_planner_handoff(
   const double yaw=seam.yaw.unwrapped_yaw_rad;
   active_gate_center_=center;active_gate_center_z_=reference.center[2];
   active_gate_route_point_=selection ? selection->point : reference.center;
+  active_gate_body_clearance_m_=selection ? selection->body_clearance_m : 0.;
   active_gate_direction_x_=reference.direction[0];active_gate_direction_y_=reference.direction[1];
   active_gate_direction_z_=reference.direction[2];active_gate_normal_valid_=true;
   active_gate_heading_=yaw;
@@ -2576,6 +2577,7 @@ bool MissionController::begin_planner_crossing(double now_s,const Telemetry & te
     reference=aperture_execution_envelope(*result.crossing);
     active_gate_center_={reference.center[0],reference.center[1]};active_gate_center_z_=reference.center[2];
     active_gate_route_point_=result.crossing->point;
+    active_gate_body_clearance_m_=result.crossing->body_clearance_m;
     active_gate_direction_x_=reference.direction[0];active_gate_direction_y_=reference.direction[1];
     active_gate_direction_z_=reference.direction[2];active_gate_normal_valid_=true;
   }

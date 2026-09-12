@@ -79,6 +79,14 @@ public:
     config.planner_policy.maximum_speed_m_s = declare_parameter("planner_max_speed_m_s",.65);
     config.planner_policy.maximum_acceleration_m_s2 = declare_parameter("planner_max_acceleration_m_s2",.60);
     config.planner_policy.tracking_allowance_m = declare_parameter("planner_tracking_allowance_m",.08);
+    config.planner_policy.aperture_body_envelope=declare_parameter("planner_aperture_body_envelope",false);
+    config.planner_policy.body_attitude_error_rad=declare_parameter("planner_body_attitude_error_rad",-1.);
+    config.planner_policy.gate_half_thickness_m=declare_parameter("planner_gate_half_thickness_m",-1.);
+    const auto body_size=declare_parameter<std::vector<double>>("planner_body_dimensions_m",{.4,.4,.2});
+    const auto body_offset=declare_parameter<std::vector<double>>("planner_body_center_offset_m",{0.,0.,0.});
+    if(body_size.size()!=3 || body_offset.size()!=3)throw std::invalid_argument("body dimensions/offset require three elements");
+    std::copy(body_size.begin(),body_size.end(),config.planner_policy.body_dimensions_m.begin());
+    std::copy(body_offset.begin(),body_offset.end(),config.planner_policy.body_center_offset_m.begin());
     config.planner_policy.tracking_full_speed_fraction = declare_parameter("planner_tracking_full_speed_fraction",.375);
     config.planner_policy.tracking_hold_fraction = declare_parameter("planner_tracking_hold_fraction",.75);
     config.planner_policy.cross_track_feedback = declare_parameter("planner_cross_track_feedback",false);
@@ -599,6 +607,8 @@ public:
           o.error_region_nonempty=g.error_region_nonempty; o.center_error_m=g.center_error_m;
           o.normal_error_rad=g.normal_error_rad;o.in_plane_error_rad=g.in_plane_error_rad;
           const auto& budget=g.nominal_budget;
+          o.opening_region_version=(g.complete_frame && g.source_mask==1)?g.opening_region_version:0;
+          for(const auto& vertex:g.opening_region)o.opening_polygon.push_back(local(vertex));
           o.nominal_budget={budget.version,budget.body_width_m,budget.body_height_m,
             budget.tracking_error_m,budget.safety_margin_m};
           o.target=local(g.crossing_target);

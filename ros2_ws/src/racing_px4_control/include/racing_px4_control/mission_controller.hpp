@@ -575,6 +575,11 @@ private:
   GateWorldCenter active_gate_center_{};
   double active_gate_center_z_{0.0};
   std::array<double,3> active_gate_route_point_{};
+  double active_gate_body_clearance_m_{0.};
+  double planner_gate_clearance() const {
+    return config_.planner_policy.aperture_body_envelope && active_gate_body_clearance_m_>config_.planner_handoff_clearance_m?
+      active_gate_body_clearance_m_:config_.planner_handoff_clearance_m;
+  }
   GateWorldCenter active_gate_lock_center_{};
   bool active_gate_lock_valid_{false};
   GateTargetMemory target_memory_{};

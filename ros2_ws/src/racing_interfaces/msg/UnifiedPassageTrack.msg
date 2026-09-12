@@ -18,3 +18,10 @@ string<=2048 model_key
 
 # Bound to this track and its nominal_region, not to the enclosing current assessment.
 racing_interfaces/NominalApertureBudget nominal_budget
+
+# Version 1: complete single-source modeled inner opening, before any body,
+# tracking, safety or pose erosion. Same plane_pose/frame/source as this track.
+# Opening dimensions remain model assumptions unless separately verified.
+# Version 0 requires empty geometry; partial/fused regions cannot be expanded.
+uint8 opening_region_version
+geometry_msgs/Point[<=32] opening_region

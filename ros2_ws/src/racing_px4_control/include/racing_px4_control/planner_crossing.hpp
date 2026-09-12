@@ -34,6 +34,8 @@ struct PlannerObservation {
   // Full-view association retained only for a bounded partial-view approach.
   std::optional<ApproachAnchor> approach_anchor;
   NominalApertureBudget nominal_budget;
+  std::uint8_t opening_region_version{0};
+  std::vector<std::array<double,3>> opening_polygon;
 };
 bool valid_partial_approach_observation(const PlannerObservation& observation, double now_s);
 struct PlannerCrossingPolicy {
@@ -42,6 +44,12 @@ struct PlannerCrossingPolicy {
   // Requires an admitted geometry/error budget; nominal shadow regions alone cannot authorize it.
   bool independent_aperture{false};
   double aperture_slab_half_depth_m{.25};
+  // Opt-in modeled opening + 3D body path check. Error/thickness must be explicit.
+  bool aperture_body_envelope{false};
+  std::array<double,3> body_dimensions_m{.4,.4,.2};
+  std::array<double,3> body_center_offset_m{0.,0.,0.}; // FRD relative to controlled point
+  double body_attitude_error_rad{-1.};
+  double gate_half_thickness_m{-1.};
   // Experimental execution under the existing controller's GateAlign admission.
   // This does not certify an unknown opening or change shadow authorization.
   bool allow_controller_aligned_trial{false};
@@ -77,6 +85,7 @@ struct ControllerCrossingEnvelope {
 };
 struct ApertureCrossingSelection {
   std::array<double,3> plane_center{}, point{}, normal{}, terminal{};
+  double body_clearance_m{0.}; // Whole-body slab must clear before abandoning this path.
 };
 struct PlannerCrossingResult {
   std::optional<racing_planning::GlobalSplineContinuousWitness> witness;

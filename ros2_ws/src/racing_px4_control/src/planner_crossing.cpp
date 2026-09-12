@@ -1,6 +1,7 @@
 #include "racing_px4_control/trial_gate_geometry.hpp"
 #include "racing_px4_control/aperture_region_crossing.hpp"
 #include "racing_px4_control/planner_crossing.hpp"
+#include "racing_px4_control/body_envelope_support.hpp"
 #include "racing_px4_control/planner_spline_refinement.hpp"
 #include <racing_planning/global_spline_minimum_jerk_candidate.hpp>
 #include <Eigen/Geometry>
@@ -48,7 +49,7 @@ bool keeps_forward_speed(const racing_planning::GlobalQuinticBsplineTrajectory& 
 }
 bool valid_planner_policy(const PlannerCrossingPolicy& p)
 {
-  return !(p.independent_aperture && p.allow_controller_aligned_trial) &&
+  return valid_body_envelope_policy(p) && !(p.independent_aperture && p.allow_controller_aligned_trial) &&
     (!p.independent_aperture || (positive(p.aperture_slab_half_depth_m) && p.aperture_slab_half_depth_m<p.post_distance_m)) && p.maximum_gate_count>0 && p.maximum_gate_count<=64 && positive(p.maximum_age_s) && positive(p.maximum_speed_m_s) &&
     positive(p.maximum_acceleration_m_s2) && positive(p.maximum_duration_s) &&
     positive(p.post_distance_m) && positive(p.tracking_allowance_m) &&

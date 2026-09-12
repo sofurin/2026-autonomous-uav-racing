@@ -1,0 +1,252 @@
+{
+  "producer_commit": "4d23ce5428b60354462128d0b780734567a55cc9",
+  "consumer_parent": "069bdd0",
+  "control_cpp_tests": 388,
+  "producer_cpp_tests": 23,
+  "interface_suites": 2,
+  "audit_python_tests": 4,
+  "opening_message_sha256": "887e8d8fb43d4d6592ff35e81ce444e339aa3c4a8f2b8e5a054b7f592407bd01",
+  "ros": {
+    "body": {
+      "adopted": true,
+      "candidate_approached": false,
+      "completed_gates": 3,
+      "state": "soft_descent",
+      "planner_status": "planner_crossing_completed",
+      "handoff_metrics": {
+        "clear_to_handoff_s": 0.05620932579040527,
+        "minimum_speed_m_s": 0.49840304255485535,
+        "maximum_position_step_m": 0.011391520500183105,
+        "maximum_velocity_step_m_s": 0.00873720645904541
+      },
+      "brief_view_sources": [],
+      "partial_source_count": 0,
+      "source_frame_queue": [],
+      "automatic_arm_command_seen": false,
+      "events": [
+        {
+          "t": 1789227808.3643382,
+          "state": "wait_for_arm"
+        },
+        {
+          "t": 1789227808.364413,
+          "planner": "waiting_for_verified_observation"
+        },
+        {
+          "t": 1789227808.3815017,
+          "state": "warmup"
+        },
+        {
+          "t": 1789227808.4245899,
+          "state": "wait_for_offboard"
+        },
+        {
+          "t": 1789227808.4246297,
+          "planner": "first_gate_plan_waiting_for_activation"
+        },
+        {
+          "t": 1789227808.4419494,
+          "state": "takeoff"
+        },
+        {
+          "t": 1789227808.4597251,
+          "state": "gate_search_hold"
+        },
+        {
+          "t": 1789227808.4776766,
+          "state": "gate_align"
+        },
+        {
+          "t": 1789227808.62412,
+          "state": "gate_cross"
+        },
+        {
+          "t": 1789227808.6242287,
+          "planner": "first_gate_planned_crossing_executing"
+        },
+        {
+          "t": 1789227811.6907318,
+          "planner": "acquiring_next_gate_on_stopping_tail"
+        },
+        {
+          "t": 1789227811.7081013,
+          "state": "post_gate_acquire"
+        },
+        {
+          "t": 1789227811.7642703,
+          "state": "gate_cross"
+        },
+        {
+          "t": 1789227811.7643106,
+          "planner": "continuous_handoff_executing_gate_2"
+        },
+        {
+          "t": 1789227815.4137583,
+          "state": "post_gate_acquire"
+        },
+        {
+          "t": 1789227815.4137955,
+          "planner": "acquiring_next_gate_on_stopping_tail"
+        },
+        {
+          "t": 1789227815.5028117,
+          "state": "gate_cross"
+        },
+        {
+          "t": 1789227815.5028498,
+          "planner": "continuous_handoff_executing_gate_3"
+        },
+        {
+          "t": 1789227820.5304754,
+          "planner": "planner_crossing_completed"
+        },
+        {
+          "t": 1789227820.547312,
+          "state": "soft_descent"
+        }
+      ],
+      "setpoint_count": 610
+    },
+    "missing-opening": {
+      "adopted": false,
+      "candidate_approached": false,
+      "completed_gates": 0,
+      "state": "gate_align",
+      "planner_status": "first_gate_plan_rejected:aperture_geometry_or_error_budget_unproven",
+      "handoff_metrics": null,
+      "brief_view_sources": [],
+      "partial_source_count": 0,
+      "source_frame_queue": [],
+      "automatic_arm_command_seen": false,
+      "events": [
+        {
+          "t": 1789227821.5476313,
+          "state": "wait_for_arm"
+        },
+        {
+          "t": 1789227821.5476995,
+          "planner": "waiting_for_verified_observation"
+        },
+        {
+          "t": 1789227821.5647104,
+          "state": "warmup"
+        },
+        {
+          "t": 1789227821.6092389,
+          "state": "wait_for_offboard"
+        },
+        {
+          "t": 1789227821.6092825,
+          "planner": "first_gate_plan_rejected:aperture_geometry_or_error_budget_unproven"
+        },
+        {
+          "t": 1789227821.6266594,
+          "state": "takeoff"
+        },
+        {
+          "t": 1789227821.6443624,
+          "state": "gate_search_hold"
+        },
+        {
+          "t": 1789227821.6621492,
+          "state": "gate_align"
+        }
+      ],
+      "setpoint_count": 299
+    },
+    "legacy": {
+      "adopted": true,
+      "candidate_approached": false,
+      "completed_gates": 2,
+      "state": "post_gate_acquire",
+      "planner_status": "acquiring_next_gate_on_stopping_tail",
+      "handoff_metrics": {
+        "clear_to_handoff_s": 0.0521245002746582,
+        "minimum_speed_m_s": 0.6104869220256698,
+        "maximum_position_step_m": 0.013279438018798828,
+        "maximum_velocity_step_m_s": 0.0071045756340026855
+      },
+      "brief_view_sources": [],
+      "partial_source_count": 0,
+      "source_frame_queue": [
+        0,
+        65,
+        65,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "automatic_arm_command_seen": false,
+      "events": [
+        {
+          "t": 1789227828.5135636,
+          "state": "wait_for_arm"
+        },
+        {
+          "t": 1789227828.513619,
+          "planner": "waiting_for_verified_observation"
+        },
+        {
+          "t": 1789227828.5310924,
+          "state": "warmup"
+        },
+        {
+          "t": 1789227828.575191,
+          "state": "wait_for_offboard"
+        },
+        {
+          "t": 1789227828.6111984,
+          "state": "takeoff"
+        },
+        {
+          "t": 1789227828.6285813,
+          "state": "hover"
+        },
+        {
+          "t": 1789227828.6467314,
+          "state": "gate_align"
+        },
+        {
+          "t": 1789227828.683476,
+          "state": "gate_cross"
+        },
+        {
+          "t": 1789227828.6835282,
+          "planner": "controller_aligned_trial_executing_gate_1"
+        },
+        {
+          "t": 1789227830.9461977,
+          "planner": "remembered_handoff_preparing"
+        },
+        {
+          "t": 1789227831.4719024,
+          "state": "post_gate_acquire"
+        },
+        {
+          "t": 1789227831.4719455,
+          "planner": "acquiring_next_gate_on_stopping_tail"
+        },
+        {
+          "t": 1789227831.5239532,
+          "state": "gate_cross"
+        },
+        {
+          "t": 1789227831.5240269,
+          "planner": "remembered_handoff_executing_gate_2"
+        },
+        {
+          "t": 1789227834.827801,
+          "state": "post_gate_acquire"
+        },
+        {
+          "t": 1789227834.8278706,
+          "planner": "acquiring_next_gate_on_stopping_tail"
+        }
+      ],
+      "setpoint_count": 317
+    }
+  },
+  "scope": "Conditional modeled-opening/3D-box integration. Synthetic reference follower, no NUC deployment, no flight authorization. Source sizes, attitude residual, origin/axis alignment, real tracking and angular error remain conditional."
+}

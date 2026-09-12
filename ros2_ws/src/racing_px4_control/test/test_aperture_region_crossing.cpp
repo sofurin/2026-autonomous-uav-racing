@@ -2,6 +2,8 @@
 #include <gtest/gtest.h>
 #include <cmath>
 #include <Eigen/Geometry>
+#include "racing_px4_control/body_envelope_support.hpp"
+#include <random>
 using namespace racing_px4_control;
 namespace {
 PlannerObservation gate(unsigned epoch=0) {
@@ -134,4 +136,62 @@ TEST(ApertureRegionCrossing,MissingOrMalformedBudgetCannotAuthorizeIndependentRo
     if(fault==6)o.nominal_budget.tracking_error_m=std::numeric_limits<double>::infinity();
     EXPECT_FALSE(aperture_region_admitted(o,p))<<fault;
   }
+}
+
+TEST(ApertureRegionCrossing,ThreeDimensionalBodyFitsWhereFixedPlaneBudgetIsEmpty) {
+  auto o=gate();auto p=policy();p.aperture_body_envelope=true;
+  p.body_attitude_error_rad=.02;p.gate_half_thickness_m=.03;
+  p.tracking_allowance_m=.04;o.center_error_m=.10;
+  o.nominal_budget={1,.4,.4,.02,.05};
+  o.polygon={{2.,-.33,-1.08},{2.,.33,-1.08},{2.,.33,-.92},{2.,-.33,-.92}};
+  o.error_region_nonempty=false; // Diagnostic on the OLD body-eroded polygon.
+  o.opening_region_version=1;
+  o.opening_polygon={{2.,-.6,-1.35},{2.,.6,-1.35},{2.,.6,-.65},{2.,-.6,-.65}};
+  racing_planning::TrajectoryState start;start.position={0.,0.,-1.};
+  auto r=build_planner_crossing(o,start,0.,0,10.05,p);
+  ASSERT_TRUE(r.witness)<<r.reason;
+  EXPECT_TRUE(aperture_path_admitted(o,p,r.witness->trajectory()));
+  p.aperture_body_envelope=false;EXPECT_FALSE(aperture_region_admitted(o,p));
+}
+TEST(ApertureRegionCrossing,BodyRouteRequiresExplicitOpeningAndBodyAssumptions) {
+  auto o=gate();auto p=policy();p.aperture_body_envelope=true;
+  EXPECT_FALSE(aperture_region_admitted(o,p));
+  p.body_attitude_error_rad=.02;p.gate_half_thickness_m=.03;
+  EXPECT_FALSE(aperture_region_admitted(o,p));
+}
+
+TEST(ApertureRegionCrossing,BoxSupportMatchesAxesAndBoundsRotatingCorners) {
+  auto p=policy();p.aperture_body_envelope=true;p.body_attitude_error_rad=.02;p.gate_half_thickness_m=.03;
+  EXPECT_NEAR(body_box_support(p,Eigen::Vector3d::UnitZ(),0.,0.),.1,1e-12);
+  EXPECT_NEAR(body_box_support(p,Eigen::Vector3d::UnitX(),0.,0.),.2,1e-12);
+  p.body_center_offset_m={.03,-.01,.04};
+  std::mt19937 gen(421);std::uniform_real_distribution<double> random(-1.,1.);
+  for(int sample=0;sample<500;++sample) {
+    Eigen::Vector3d axis(random(gen),random(gen),random(gen));axis.normalize();
+    Eigen::Vector3d spin(random(gen),random(gen),random(gen));spin.normalize();
+    const double yaw=.7,angle=.2*std::abs(random(gen));
+    const Eigen::Matrix3d rotation=Eigen::AngleAxisd(angle,spin).toRotationMatrix()*
+      Eigen::AngleAxisd(yaw,Eigen::Vector3d::UnitZ()).toRotationMatrix();
+    const double bound=body_box_support(p,axis,yaw,.2);
+    for(int mask=0;mask<8;++mask) {
+      Eigen::Vector3d corner;
+      for(int k=0;k<3;++k)corner[k]=p.body_center_offset_m[k]+((mask>>k)&1?.5:-.5)*p.body_dimensions_m[k];
+      EXPECT_LE(axis.dot(rotation*corner),bound+1e-12);
+    }
+  }
+}
+TEST(ApertureRegionCrossing,WholeBodyMustClearAndTiltOrOffsetCanRejectSameCenterPath) {
+  auto o=gate();auto p=policy();p.aperture_body_envelope=true;
+  p.body_attitude_error_rad=.02;p.gate_half_thickness_m=.03;p.tracking_allowance_m=.04;
+  o.center_error_m=.1;o.nominal_budget={1,.4,.4,.02,.05};o.opening_region_version=1;
+  o.opening_polygon={{2.,-.6,-1.35},{2.,.6,-1.35},{2.,.6,-.65},{2.,-.6,-.65}};
+  racing_planning::TrajectoryState start;start.position={0.,0.,-1.};
+  auto r=build_planner_crossing(o,start,0.,0,10.05,p);ASSERT_TRUE(r.witness)<<r.reason;
+  auto changed=p;changed.body_attitude_error_rad=.30;
+  EXPECT_FALSE(aperture_path_admitted(o,changed,r.witness->trajectory()));
+  changed=p;changed.body_center_offset_m[2]=.25;
+  EXPECT_FALSE(aperture_path_admitted(o,changed,r.witness->trajectory()));
+  changed=p;changed.body_dimensions_m[0]=1.6;
+  // Center ends 0.8 m past the gate, but the longer body + errors has not cleared.
+  EXPECT_FALSE(aperture_path_admitted(o,changed,r.witness->trajectory()));
 }
