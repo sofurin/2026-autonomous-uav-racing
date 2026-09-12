@@ -1,5 +1,6 @@
 #include "racing_px4_control/mission_controller.hpp"
 #include "racing_px4_control/first_gate_crossing.hpp"
+#include "racing_px4_control/first_gate_approach.hpp"
 #include <gtest/gtest.h>
 #include <cmath>
 namespace {
@@ -125,4 +126,61 @@ TEST(FirstGateEvidence,RepeatedGuidanceSequenceDoesNotMoveFrozenWorldAnchor) {
   EXPECT_TRUE(output.planner_trajectory_active);
   EXPECT_TRUE(output.publish_kinematic_feedforward);
 }
+TEST(FirstGateEvidence,ProposalChangesKeepPendingPlanButNewRegionMustAdmitItsCrossing) {
+  for(bool blocked_region:{false,true}) {
+    auto c=first_gate_trial_config();MissionController m{c};auto t=valid_telemetry();
+    advance_gate_search_to_takeoff(m,t);
+    t.z=-1.;t.gate_shape=GateShape::Rectangle;t.gate_guidance_valid=true;
+    t.gate_forward_distance_m=1.;t.gate_vertical_error_m=0.;
+    t.gate_guidance_observation_sequence=1;t.gate_guidance_age_s=0.;
+    auto o=trial_observation(0,.32);o.measured_center=o.target;
+    m.set_planner_observation(o);m.update(.32,t);
+    o.source_time_s=.38;t.gate_guidance_observation_sequence=2;
+    m.set_planner_observation(o);m.update(.38,t);
+    auto r=m.take_first_gate_request(.38,t);ASSERT_TRUE(r);
+    auto result=prepare_first_gate_crossing(*r);ASSERT_TRUE(result.witness)<<result.reason;
+    m.submit_first_gate_result(r->id,std::move(result));
+    // A new proposal offset alone must not erase two-source identity evidence.
+    o.source_time_s=.44;o.target[1]=.26;t.gate_guidance_observation_sequence=3;
+    if(blocked_region)for(auto& p:o.polygon)p[1]+=.6;
+    m.set_planner_observation(o);m.update(.44,t);
+    const auto output=m.update(.48,t);
+    EXPECT_EQ(m.state()==MissionState::GateCross,!blocked_region)<<m.planner_status();
+    EXPECT_EQ(output.planner_trajectory_active,!blocked_region);
+    if(blocked_region)EXPECT_EQ(m.planner_status(),"first_gate_plan_discarded:live_region_excludes_crossing");
+  }
+}
+
+TEST(FirstGateEvidence,PendingApproachRechecksLatestMeasuredViewBeforeActivation) {
+  auto c=first_gate_trial_config();c.planner_first_gate_approach=true;
+  MissionController m{c};auto t=valid_telemetry();advance_gate_search_to_takeoff(m,t);
+  t.z=-1.;t.gate_shape=GateShape::Rectangle;t.gate_guidance_valid=true;
+  t.gate_forward_distance_m=2.;t.gate_vertical_error_m=0.;
+  t.gate_guidance_observation_sequence=1;t.gate_guidance_age_s=0.;
+  auto o=trial_observation(0,.32);o.target[0]=2.;o.measured_center=o.target;
+  for(auto& p:o.polygon)p[0]=2.;o.minimum_view_standoff_m=1.4;
+  m.set_planner_observation(o);m.update(.32,t);
+  auto r=m.take_first_gate_request(.32,t);ASSERT_TRUE(r);ASSERT_TRUE(r->approach_only);
+  auto result=prepare_first_gate_approach(*r);ASSERT_TRUE(result.witness)<<result.reason;
+  m.submit_first_gate_result(r->id,std::move(result));
+  o.source_time_s=.34;o.minimum_view_standoff_m=1.7;
+  m.set_planner_observation(o);m.update(.34,t);
+  const auto output=m.update(.42,t);
+  EXPECT_NE(m.state(),MissionState::FirstGateApproach);
+  EXPECT_FALSE(output.planner_trajectory_active);
+  EXPECT_EQ(m.planner_status(),"first_gate_plan_discarded:live_view_excludes_approach_endpoint");
+}
+
+TEST(FirstGateEvidence,RectangleViewJoinDoesNotDisableExistingCircleApproach) {
+  auto c=first_gate_trial_config();c.planner_first_gate_approach=true;c.task_sequence[0]=GateShape::Circle;
+  MissionController m{c};auto t=valid_telemetry();advance_gate_search_to_takeoff(m,t);
+  t.z=-1.;t.gate_shape=GateShape::Circle;t.gate_guidance_valid=true;
+  t.gate_forward_distance_m=2.;t.gate_guidance_observation_sequence=1;
+  auto o=trial_observation(0,.32);o.target[0]=2.;o.measured_center=o.target;
+  for(auto& p:o.polygon)p[0]=2.;
+  m.set_planner_observation(o);m.update(.32,t);
+  auto r=m.take_first_gate_request(.32,t);ASSERT_TRUE(r)<<m.planner_status();
+  EXPECT_TRUE(r->approach_only);
+}
+
 }

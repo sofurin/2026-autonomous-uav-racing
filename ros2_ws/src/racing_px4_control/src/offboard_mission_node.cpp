@@ -1,3 +1,5 @@
+#include "racing_px4_control/trial_gate_geometry.hpp"
+#include <sensor_msgs/msg/camera_info.hpp>
 #include "racing_px4_control/first_gate_approach.hpp"
 #include <geometry_msgs/msg/vector3_stamped.hpp>
 #include <nav_msgs/msg/odometry.hpp>
@@ -325,14 +327,16 @@ public:
           const std::array<uint8_t,5> counters{msg->xy_reset_counter,msg->z_reset_counter,
             msg->vxy_reset_counter,msg->vz_reset_counter,msg->heading_reset_counter};
           if (planner_frame_resets_ && *planner_frame_resets_!=counters) {
-            planner_frame_->clear();mission_->set_planner_observation(std::nullopt);
+            planner_frame_->clear();first_gate_pending_view_.reset();first_gate_view_frames_.clear();
+            mission_->set_planner_observation(std::nullopt);
             mission_->invalidate_next_gate_hint(now().seconds());
           }
           planner_frame_resets_=counters;
           if (telemetry_.position_valid && msg->heading_good_for_control && !msg->dead_reckoning)
             planner_frame_->add_local({static_cast<double>(msg->timestamp_sample)*1e-6,
               {msg->x,msg->y,msg->z},msg->heading});
-          else { planner_frame_->clear();mission_->set_planner_observation(std::nullopt);
+          else { planner_frame_->clear();first_gate_pending_view_.reset();first_gate_view_frames_.clear();
+            mission_->set_planner_observation(std::nullopt);
             mission_->invalidate_next_gate_hint(now().seconds()); }
         }
         reset_counters_ = EstimatorResetCounters{
@@ -533,6 +537,7 @@ public:
           // Waiting publications do not erase a previous image: its source
           // age is checked at adoption. An invalid/new epoch cannot refresh it.
           if (m->status!=m->STATUS_CANDIDATE_BUILT) return;
+          first_gate_pending_view_.reset();
           if (m->header.frame_id!="global" || m->planned_gates.size()!=1 ||
             m->target_id!=m->planned_gates[0].track_id ||
             m->target_epoch!=mission_->target_epoch() || !std::isfinite(planner_camera_offset)) {
@@ -566,9 +571,16 @@ public:
           o.error_region_nonempty=g.error_region_nonempty; o.center_error_m=g.center_error_m;
           o.normal_error_rad=g.normal_error_rad;o.in_plane_error_rad=g.in_plane_error_rad;
           o.target=local(g.crossing_target);
+          if(first_gate_shape_check && m->target_epoch==0 && g.complete_frame)
+            o.measured_center=local(g.plane_pose.position);
           const Eigen::Vector3d n=frame->rotation*(Eigen::Quaterniond(q.w,q.x,q.y,q.z)*Eigen::Vector3d::UnitZ());
           o.normal={n.x(),n.y(),n.z()};
           for(const auto & p:g.nominal_region) o.polygon.push_back(local(p));
+          if(o.measured_center && g.shape==1) {
+            attach_first_gate_view(o,m->header.stamp);
+            if(!o.minimum_view_standoff_m)
+              first_gate_pending_view_=PendingFirstGateView{o,m->header.stamp,planner_frame_->generation()};
+          }
           const auto& assessment=m->source_assessment;
           if(!o.complete_frame && g.shape==1 && (g.source_mask&2U) &&
             assessment.status==assessment.STATUS_CONDITIONAL_REGION &&
@@ -588,6 +600,30 @@ public:
         });
     }
 
+    if(config.planner_first_gate_approach) {
+      first_gate_view_tracking_allowance_=config.planner_policy.tracking_allowance_m;
+      gate_view_info_sub_=create_subscription<sensor_msgs::msg::CameraInfo>(
+        "/camera/realsense2_camera/depth/camera_info",rclcpp::QoS(1).best_effort(),
+        [this](sensor_msgs::msg::CameraInfo::ConstSharedPtr m) {
+          gate_view_info_.reset();
+          if(m->header.frame_id!="camera_depth_optical_frame" ||
+             std::any_of(m->d.begin(),m->d.end(),[](double x){return !std::isfinite(x) || std::abs(x)>1e-9;}))return;
+          GateViewIntrinsics k{static_cast<double>(m->width),static_cast<double>(m->height),m->k[0],m->k[4],m->k[2],m->k[5]};
+          if(rectangle_view_standoff(k,1.,1.,Eigen::Matrix3d::Identity(),0.)) {
+            gate_view_info_=k;
+            retry_first_gate_view();
+          }
+        });
+      first_gate_view_sub_=create_subscription<racing_interfaces::msg::GateDetectionArray>(
+        "/perception/gates/detections",rclcpp::QoS(8).best_effort(),
+        [this](racing_interfaces::msg::GateDetectionArray::ConstSharedPtr m) {
+          if(mission_->target_epoch()!=0 || m->header.frame_id!="camera_depth_optical_frame" ||
+            !m->is_full_frame || m->is_truncated)return;
+          first_gate_view_frames_.push_back(m);
+          while(first_gate_view_frames_.size()>16)first_gate_view_frames_.pop_front();
+          retry_first_gate_view();
+        });
+    }
     if(config.planner_remembered_handoff) {
       forward_frame_queue_pub_=create_publisher<std_msgs::msg::UInt32MultiArray>(
         "~/forward_frame_queue",rclcpp::QoS(1).reliable().transient_local());
@@ -741,11 +777,16 @@ private:
     handle_output(output);
     if(!first_gate_job_.valid()) {
       try {
-        if(auto request=mission_->take_first_gate_request(seconds_now(),telemetry_))
+        if(auto request=mission_->take_first_gate_request(seconds_now(),telemetry_)) {
+          if(request->approach_only && request->observation.minimum_view_standoff_m)
+            RCLCPP_INFO(get_logger(),"first_gate_measured_view_standoff_m=%.3f source_s=%.9f track=%llu",
+              *request->observation.minimum_view_standoff_m,request->observation.source_time_s,
+              static_cast<unsigned long long>(request->observation.track_id));
           first_gate_job_=std::async(std::launch::async,[r=std::move(*request)] {
             return std::make_pair(r.id,r.approach_only ? racing_px4_control::prepare_first_gate_approach(r) :
               racing_px4_control::prepare_first_gate_crossing(r));
           });
+        }
       } catch(const std::exception& e) {
         mission_->invalidate_first_gate_plan();
         RCLCPP_WARN(get_logger(),"Cannot start first gate worker: %s",e.what());
@@ -1022,6 +1063,61 @@ private:
       mission_->observe_forward_gates(queued.source,processed,batch,view);
     }
   }
+  void attach_first_gate_view(PlannerObservation& o,const builtin_interfaces::msg::Time& stamp) const {
+    if(!o.measured_center || !gate_view_info_)return;
+    const auto& k=*gate_view_info_;
+    for(const auto& raw_frame:first_gate_view_frames_) {
+      if(raw_frame->header.stamp!=stamp || raw_frame->source_image_width!=k.width ||
+         raw_frame->source_image_height!=k.height)continue;
+      unsigned matches=0;std::optional<double> distance;
+      for(const auto& raw:raw_frame->detections) {
+        if(raw.shape!=1 || raw.is_partial)continue;
+        const auto center=local_optical_point(raw.pose.position,o.source_time_s);
+        if(!center || (*center-Eigen::Vector3d(o.measured_center->data())).norm()>.10)continue;
+        // Two plausible objects remain ambiguous even if one has invalid dimensions/orientation.
+        ++matches;
+        const auto& q=raw.pose.orientation;const Eigen::Quaterniond rotation(q.w,q.x,q.y,q.z);
+        if(!rotation.coeffs().allFinite() || std::abs(rotation.norm()-1.)>1e-5)continue;
+        const auto optical=planner_frame_->optical_at(o.source_time_s);if(!optical)continue;
+        const Eigen::Vector3d center_offset=optical->rotation.transpose()*
+          (*center-Eigen::Vector3d(o.measured_center->data()));
+        const Eigen::Vector3d approach_normal=optical->rotation.transpose()*Eigen::Vector3d(o.normal.data());
+        distance=rectangle_view_standoff(k,raw.measured_outer_width_m,raw.measured_outer_height_m,
+          rotation.normalized().toRotationMatrix(),first_gate_view_tracking_allowance_,
+          GateViewApproach{approach_normal,center_offset});
+      }
+      if(matches==1)o.minimum_view_standoff_m=distance;
+      return;
+    }
+  }
+  void retry_first_gate_view() {
+    if(!first_gate_pending_view_)return;
+    auto& pending=*first_gate_pending_view_;
+    const double age=seconds_now()-pending.observation.source_time_s;
+    if(mission_->target_epoch()!=0 || pending.generation!=planner_frame_->generation() ||
+       !std::isfinite(age) || age<0. || age>.50) {first_gate_pending_view_.reset();return;}
+    attach_first_gate_view(pending.observation,pending.stamp);
+    if(pending.observation.minimum_view_standoff_m) {
+      // Same source time: this enriches one observation, never adds a confirmation frame.
+      auto observation=std::move(pending.observation);first_gate_pending_view_.reset();
+      mission_->set_planner_observation(std::move(observation));
+    }
+  }
+  struct PendingFirstGateView {
+    PlannerObservation observation;
+    builtin_interfaces::msg::Time stamp;
+    std::uint64_t generation;
+  };
+  std::optional<PendingFirstGateView> first_gate_pending_view_;
+  std::optional<Eigen::Vector3d> local_optical_point(const geometry_msgs::msg::Point& p,double source) const {
+    const auto frame=planner_frame_->optical_at(source);if(!frame)return {};
+    return frame->point({p.x,p.y,p.z});
+  }
+  std::optional<GateViewIntrinsics> gate_view_info_;
+  double first_gate_view_tracking_allowance_{.16};
+  rclcpp::Subscription<sensor_msgs::msg::CameraInfo>::SharedPtr gate_view_info_sub_;
+  rclcpp::Subscription<racing_interfaces::msg::GateDetectionArray>::SharedPtr first_gate_view_sub_;
+  std::deque<racing_interfaces::msg::GateDetectionArray::ConstSharedPtr> first_gate_view_frames_;
   SourceFrameQueue<racing_interfaces::msg::GateDetectionArray::ConstSharedPtr> forward_frames_;
   rclcpp::Publisher<std_msgs::msg::UInt32MultiArray>::SharedPtr forward_frame_queue_pub_;
   std::unique_ptr<PlannerFrameAdapter> planner_frame_;

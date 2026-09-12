@@ -6,6 +6,7 @@ find_package(Eigen3 REQUIRED)
 find_package(racing_interfaces REQUIRED)
 find_package(geometry_msgs REQUIRED)
 find_package(nav_msgs REQUIRED)
+find_package(sensor_msgs REQUIRED)
 find_package(px4_msgs REQUIRED)
 find_package(racing_planning REQUIRED)
 find_package(rclcpp REQUIRED)
@@ -26,7 +27,7 @@ target_include_directories(
 add_executable(offboard_mission src/offboard_mission_node.cpp)
 target_compile_features(offboard_mission PUBLIC cxx_std_17)
 target_link_libraries(offboard_mission mission_controller)
-ament_target_dependencies(offboard_mission geometry_msgs nav_msgs px4_msgs racing_interfaces rclcpp std_msgs std_srvs)
+ament_target_dependencies(offboard_mission geometry_msgs sensor_msgs nav_msgs px4_msgs racing_interfaces rclcpp std_msgs std_srvs)
 
 install(DIRECTORY config launch DESTINATION share/${PROJECT_NAME})
 install(DIRECTORY include/ DESTINATION include)
@@ -45,6 +46,10 @@ ament_export_dependencies(geometry_msgs px4_msgs racing_planning rclcpp std_msgs
 
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
+  ament_add_gtest(test_first_gate_target_view test/test_first_gate_target_view.cpp)
+  target_compile_definitions(test_first_gate_target_view PRIVATE
+    FIRST_GATE_GEOMETRY_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/test/data/first_gate_20260912_geometry.txt")
+  target_link_libraries(test_first_gate_target_view mission_controller)
   ament_add_gtest(test_first_gate_height_fallback test/test_first_gate_height_fallback.cpp)
   target_link_libraries(test_first_gate_height_fallback mission_controller)
   ament_add_gtest(test_first_gate_evidence test/test_first_gate_evidence.cpp)

@@ -1,3 +1,4 @@
+#include "racing_px4_control/trial_gate_geometry.hpp"
 #include "racing_px4_control/planner_tracking_feedback.hpp"
 #include "racing_px4_control/mission_controller.hpp"
 #include "racing_px4_control/planner_execution_clock.hpp"
@@ -1918,6 +1919,9 @@ std::optional<FirstGateCrossingRequest> MissionController::take_first_gate_reque
   const bool approach_only=config_.planner_first_gate_approach &&
     (!first_gate_confirmed_ || (!on_approach && first_gate_fallback_approach_));
   if(on_approach && (approach_only || !planner_witness_ || planner_speed_scale_<1.-1e-9)) return {};
+  if(approach_only && expected_gate_shape()==GateShape::Rectangle && o.measured_center && !o.minimum_view_standoff_m) {
+    planner_status_="first_gate_approach_waiting_for_measured_view";return {};
+  }
   FirstGateCrossingRequest r;
   r.approach_only=approach_only;
   r.id=++first_gate_request_id_;r.observation=o;r.requested_s=now;r.activation_s=now+.10;
@@ -2002,6 +2006,16 @@ bool MissionController::try_first_gate_handoff(double now, const Telemetry& t) {
   if(!std::isfinite(drift) || !std::isfinite(normal_dot) || drift>.01 || normal_dot<std::cos(.10) ||
     std::hypot(guided[0]-live.target[0],guided[1]-live.target[1],
     guided[2]-live.target[2])>.10) return reject("guidance_target_disagreement");
+  if(r.approach_only && expected_gate_shape()==GateShape::Rectangle && live.measured_center) {
+    if(!live.minimum_view_standoff_m || !std::isfinite(*live.minimum_view_standoff_m))
+      return reject("live_measured_view_unavailable");
+    const auto& endpoint=first_gate_result_->witness->trajectory().realized_terminal_knot().translation.position;
+    double distance=0.;for(int i=0;i<3;++i)distance+=(endpoint[i]-live.target[i])*live.normal[i];
+    if(!std::isfinite(distance) || distance+1e-6<*live.minimum_view_standoff_m)
+      return reject("live_view_excludes_approach_endpoint");
+  }
+  if(!r.approach_only && live.measured_center && !controller_trial_gate_target(live,r.reference))
+    return reject("live_region_excludes_crossing");
   const double tolerance=std::min(.08,config_.planner_policy.tracking_full_speed_fraction*
     config_.planner_policy.tracking_allowance_m);
   if(!std::isfinite(position_error) || !std::isfinite(velocity_error) ||
@@ -2104,6 +2118,8 @@ void MissionController::update_first_gate_evidence(double now,const Telemetry& t
 void MissionController::set_planner_observation(std::optional<PlannerObservation> observation)
 {
   if(config_.planner_first_gate_handoff && completed_gate_count_==0) {
+    if(observation && observation->complete_frame && observation->measured_center &&
+       !anchor_first_gate_geometry(*observation)) observation.reset();
     bool valid=observation && observation->epoch==0 && observation->track_id &&
       observation->complete_frame && std::isfinite(observation->source_time_s);
     if(valid) for(int i=0;i<3;++i)

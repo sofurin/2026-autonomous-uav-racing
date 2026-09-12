@@ -1,3 +1,4 @@
+#include "racing_px4_control/trial_gate_geometry.hpp"
 #include "racing_px4_control/planner_crossing.hpp"
 #include "racing_px4_control/planner_spline_refinement.hpp"
 #include <racing_planning/global_spline_minimum_jerk_candidate.hpp>
@@ -55,11 +56,12 @@ bool valid_planner_policy(const PlannerCrossingPolicy& p)
       (p.allow_controller_aligned_trial && positive(p.cross_track_gain_s_inv)));
 }
 PlannerCrossingResult build_planner_crossing(
-  const PlannerObservation & o, const racing_planning::TrajectoryState & start,
+  const PlannerObservation & input, const racing_planning::TrajectoryState & start,
   double yaw, std::uint32_t epoch, double now_s, const PlannerCrossingPolicy & p,
   const ControllerCrossingEnvelope * reference, const bool continuation)
 {
   auto reject=[](const char* reason) { return PlannerCrossingResult{std::nullopt,reason}; };
+  auto o=input;
   const bool trial=p.allow_controller_aligned_trial;
   if (continuation && !trial) return reject("continuation_requires_trial");
   if (trial && !reference) return reject("controller_reference_missing");
@@ -74,6 +76,11 @@ PlannerCrossingResult build_planner_crossing(
     return reject("passage_margin_unproven");
   if (!trial) for (double x : {o.center_error_m,o.normal_error_rad,o.in_plane_error_rad})
     if (!std::isfinite(x) || x<0. || x>.3) return reject("unknown_pose_error");
+  if(trial && reference && epoch==0 && o.measured_center) {
+    const auto target=controller_trial_gate_target(o,*reference);
+    if(!target)return reject("controller_trial_target_outside_observed_region");
+    o.target=*target;
+  }
   const V target=vec(o.target), normal=vec(o.normal), head=vec(start.position);
   if (!target.allFinite() || !normal.allFinite() || !head.allFinite() ||
       !vec(start.velocity).allFinite() || !vec(start.acceleration).allFinite() ||

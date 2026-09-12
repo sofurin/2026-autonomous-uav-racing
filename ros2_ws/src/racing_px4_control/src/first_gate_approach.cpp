@@ -31,9 +31,11 @@ PlannerCrossingResult prepare_first_gate_approach(const FirstGateCrossingRequest
     vec(start.acceleration).norm()>amax || vec(start.velocity).dot(forward)<-.05 ||
     forward.dot(V(std::cos(yaw),std::sin(yaw),0.))<std::cos(.20))
     return reject("first_gate_approach_geometry_or_dynamics");
-  if((head-center).dot(normal)<1.) return reject("first_gate_approach_too_close");
+  const double standoff=cue.minimum_view_standoff_m.value_or(.90);
+  if(!std::isfinite(standoff) || standoff<.90)return reject("invalid_first_gate_view_distance");
+  if((head-center).dot(normal)<std::max(1.,standoff+.05)) return reject("first_gate_approach_too_close");
   const V horizontal_normal(normal.x(),normal.y(),0.);
-  V end=center+.90*horizontal_normal/horizontal_normal.squaredNorm();
+  V end=center+standoff*horizontal_normal/horizontal_normal.squaredNorm();
   // Preserve acquisition height while limiting this unconfirmed motion. The
   // plane bound below applies to every refined spline control point.
   const double dz=end.z()-head.z();
@@ -70,7 +72,7 @@ PlannerCrossingResult prepare_first_gate_approach(const FirstGateCrossingRequest
     bool inside=true;V bound_low=head,bound_high=head;
     for(const auto& cp:path->translation_control_points_m()) {
       const V point=vec(cp);bound_low=bound_low.cwiseMin(point);bound_high=bound_high.cwiseMax(point);
-      if((point-head).dot(forward)<-.05-1e-10 || (point-center).dot(normal)<.90-1e-10 ||
+      if((point-head).dot(forward)<-.05-1e-10 || (point-center).dot(normal)<standoff-1e-10 ||
         (point.array()<low.array()).any() || (point.array()>high.array()).any()) inside=false;
     }
     if(!inside || !same(path->realized_start_knot(),request.start) ||

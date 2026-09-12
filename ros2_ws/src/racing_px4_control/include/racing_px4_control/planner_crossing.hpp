@@ -21,6 +21,10 @@ struct PlannerObservation {
   double center_error_m{-1.}, normal_error_rad{-1.}, in_plane_error_rad{-1.};
   std::array<double,3> target{}, normal{};
   std::vector<std::array<double,3>> polygon;
+  // A full observation's geometry anchor is distinct from its proposed crossing point.
+  std::optional<std::array<double,3>> measured_center;
+  // Source-matched measured rectangle and camera model; view planning, not clearance proof.
+  std::optional<double> minimum_view_standoff_m;
   // Full-view association retained only for a bounded partial-view approach.
   std::optional<ApproachAnchor> approach_anchor;
 };
