@@ -11,7 +11,7 @@ StoppingTailPreview prepare_stopping_tail_preview(
 {
   StoppingTailPreview out;
   const auto reject=[&](const char* reason) {out.reason=reason;return out;};
-  if(!valid_planner_policy(policy) || !policy.allow_controller_aligned_trial ||
+  if(!valid_planner_policy(policy) || !explicit_planner_route(policy) ||
     !std::isfinite(elapsed) || !std::isfinite(lead) || !std::isfinite(now) ||
     elapsed<0. || lead<.02 || lead>.6 || elapsed+lead>=active.trajectory().duration_s())
     return reject("invalid_tail_preview_request");
@@ -48,6 +48,7 @@ StoppingTailPreview prepare_stopping_tail_preview(
       if((V(point.data())-center).dot(-normal)<.25-1e-10)
         return reject("suffix_reenters_current_gate_clearance");
   }
+  out.crossing=std::move(candidate.crossing);
   out.witness=std::move(candidate.witness);
   out.reason=out.witness ? (approach_only ? "candidate_gate_approach_ready" : "stopping_tail_preview_ready") : candidate.reason;
   // Full-speed prediction of the direct-observation age limit. Remembered

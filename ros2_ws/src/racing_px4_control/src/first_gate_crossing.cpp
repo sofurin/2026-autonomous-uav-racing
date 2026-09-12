@@ -4,7 +4,7 @@
 #include <vector>
 namespace racing_px4_control {
 PlannerCrossingResult prepare_first_gate_crossing(const FirstGateCrossingRequest& r) {
-  if(!r.policy.allow_controller_aligned_trial || r.observation.epoch!=0 ||
+  if(!explicit_planner_route(r.policy) || r.observation.epoch!=0 ||
     !r.observation.complete_frame || !std::isfinite(r.activation_s) ||
     !std::isfinite(r.requested_s) || r.activation_s<r.requested_s ||
     r.activation_s-r.observation.source_time_s>r.policy.maximum_age_s)
@@ -12,7 +12,7 @@ PlannerCrossingResult prepare_first_gate_crossing(const FirstGateCrossingRequest
   // Reuse dynamic-start trajectory generation, not the old settled admission.
   auto result=build_planner_crossing(r.observation,r.start,r.yaw,0,r.requested_s,
     r.policy,&r.reference,true);
-  if(!result.witness) return result;
+  if(!result.witness || r.policy.independent_aperture) return result;
   const auto& path=result.witness->trajectory();
   // Forward motion after any brief initial recovery must be monotone. A
   // negative derivative control is permitted only when its complete support

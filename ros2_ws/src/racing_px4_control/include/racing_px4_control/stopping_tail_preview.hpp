@@ -10,6 +10,7 @@ struct StoppingTailPreview {
   double observation_age_at_seam_s{0.};
   bool observation_fresh_at_seam{false};
   std::string reason;
+  std::optional<ApertureCrossingSelection> crossing;
 };
 StoppingTailPreview prepare_stopping_tail_preview(
   const racing_planning::GlobalSplineContinuousWitness& active,

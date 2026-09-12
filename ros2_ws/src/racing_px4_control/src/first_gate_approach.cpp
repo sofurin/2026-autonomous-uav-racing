@@ -14,7 +14,7 @@ PlannerCrossingResult prepare_first_gate_approach(const FirstGateCrossingRequest
   const auto& cue=r.observation;
   const auto& start=r.start;
   const double yaw=r.yaw;
-  if(!valid_planner_policy(policy) || !policy.allow_controller_aligned_trial ||
+  if(!valid_planner_policy(policy) || !explicit_planner_route(policy) ||
     policy.tracking_allowance_m>=.90 ||
     !r.id || cue.epoch!=0 || !cue.track_id || !cue.complete_frame ||
     !std::isfinite(r.requested_s) || !std::isfinite(r.activation_s) ||

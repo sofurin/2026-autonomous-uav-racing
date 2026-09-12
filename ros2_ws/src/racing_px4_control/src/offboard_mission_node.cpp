@@ -81,13 +81,16 @@ public:
     config.planner_policy.tracking_full_speed_fraction = declare_parameter("planner_tracking_full_speed_fraction",.375);
     config.planner_policy.tracking_hold_fraction = declare_parameter("planner_tracking_hold_fraction",.75);
     config.planner_policy.cross_track_feedback = declare_parameter("planner_cross_track_feedback",false);
-    // Unknown-opening certification stays closed. A separate explicit trial
-    // uses the original controller's alignment and crossing admission instead.
-    config.planner_policy.geometry_verified = false;
+    // Route choice and geometry admission are separate. Enabling the region
+    // planner alone cannot turn nominal shadow geometry into execution authority.
+    config.planner_policy.independent_aperture=declare_parameter("planner_independent_aperture",false);
+    const bool admitted_aperture_model=declare_parameter("planner_aperture_geometry_verified",false);
+    config.planner_policy.geometry_verified=config.planner_policy.independent_aperture && admitted_aperture_model;
+    config.planner_policy.aperture_slab_half_depth_m=declare_parameter("planner_aperture_slab_half_depth_m",.25);
     config.planner_policy.allow_controller_aligned_trial =
       declare_parameter("planner_controller_aligned_trial",false);
-    if (config.planner_policy.allow_controller_aligned_trial && !config.enable_planner_three_gate)
-      throw std::invalid_argument("controller aligned trial requires three-gate planner mode");
+    if (explicit_planner_route(config.planner_policy) && !config.enable_planner_three_gate)
+      throw std::invalid_argument("explicit planner route requires three-gate planner mode");
     if (config.enable_planner_three_gate) {
       const auto t=declare_parameter("planner_camera_translation_imu",std::vector<double>{.061641473439,.035563242774,-.007424960323});
       const auto q=declare_parameter("planner_camera_rotation_imu_xyzw",std::vector<double>{-.503052412427,.499995823483,-.496056850802,.500869291954});
@@ -432,17 +435,25 @@ public:
       });
     gate_guidance_sub_ = create_subscription<geometry_msgs::msg::Vector3Stamped>(
       gate_guidance_topic, 10,
-      [this](const geometry_msgs::msg::Vector3Stamped::SharedPtr msg) {
+      [this,independent_aperture=config.planner_policy.independent_aperture](const geometry_msgs::msg::Vector3Stamped::SharedPtr msg) {
         if (!std::isfinite(msg->vector.x) || !std::isfinite(msg->vector.y) ||
           !std::isfinite(msg->vector.z) || msg->vector.z < 0.0)
         {
           telemetry_.gate_guidance_valid = false;
           return;
         }
+        const auto received = now();
+        auto observation_time = received;
+        if (independent_aperture) {
+          if (msg->header.stamp.sec < 0 || msg->header.stamp.nanosec >= 1000000000U) return;
+          observation_time = rclcpp::Time(msg->header.stamp, get_clock()->get_clock_type());
+          if (observation_time.nanoseconds() <= 0 || observation_time > received) return;
+        }
         telemetry_.gate_horizontal_error_m = msg->vector.x;
         telemetry_.gate_vertical_error_m = msg->vector.y;
         telemetry_.gate_forward_distance_m = msg->vector.z;
-        last_gate_guidance_rx_ = now();
+        // Epoch freshness must follow the image, not a delayed DDS delivery.
+        last_gate_guidance_rx_ = observation_time;
         gate_guidance_received_ = true;
         ++telemetry_.gate_guidance_observation_sequence;
         const GateShape expected_shape = mission_->expected_gate_shape();
@@ -450,7 +461,6 @@ public:
           expected_shape == GateShape::Unknown ?
           telemetry_.gate_shape : expected_shape;
         auto view=telemetry_;
-        const auto received=now();
         view.position_age_s=position_received_ ? (received-last_position_rx_).seconds() :
           std::numeric_limits<double>::infinity();
         if(msg->header.stamp.nanosec<1000000000U)
@@ -533,7 +543,7 @@ public:
     if (config.enable_planner_three_gate) {
       planner_sub_=create_subscription<racing_interfaces::msg::UnifiedPassageShadow>(
         "/planning/shadow/unified_passage_result",rclcpp::QoS(1).reliable(),
-        [this,planner_camera_offset,first_gate_shape_check=config.planner_first_gate_handoff](racing_interfaces::msg::UnifiedPassageShadow::ConstSharedPtr m) {
+        [this,planner_camera_offset,first_gate_shape_check=config.planner_first_gate_handoff,independent_aperture=config.planner_policy.independent_aperture](racing_interfaces::msg::UnifiedPassageShadow::ConstSharedPtr m) {
           // Waiting publications do not erase a previous image: its source
           // age is checked at adoption. An invalid/new epoch cannot refresh it.
           if (m->status!=m->STATUS_CANDIDATE_BUILT) return;
@@ -546,7 +556,7 @@ public:
           const auto & g=m->planned_gates[0]; const auto & q=g.plane_pose.orientation;
           // The guidance event's shape is a task-routing label. The typed
           // perception result must independently identify the expected gate.
-          if(first_gate_shape_check && m->target_epoch==0 &&
+          if((independent_aperture || (first_gate_shape_check && m->target_epoch==0)) &&
             g.shape!=static_cast<std::uint8_t>(mission_->expected_gate_shape())) {
             mission_->set_planner_observation(std::nullopt);return;
           }
@@ -571,12 +581,12 @@ public:
           o.error_region_nonempty=g.error_region_nonempty; o.center_error_m=g.center_error_m;
           o.normal_error_rad=g.normal_error_rad;o.in_plane_error_rad=g.in_plane_error_rad;
           o.target=local(g.crossing_target);
-          if(first_gate_shape_check && m->target_epoch==0 && g.complete_frame)
+          if((independent_aperture || (first_gate_shape_check && m->target_epoch==0)) && g.complete_frame)
             o.measured_center=local(g.plane_pose.position);
           const Eigen::Vector3d n=frame->rotation*(Eigen::Quaterniond(q.w,q.x,q.y,q.z)*Eigen::Vector3d::UnitZ());
           o.normal={n.x(),n.y(),n.z()};
           for(const auto & p:g.nominal_region) o.polygon.push_back(local(p));
-          if(o.measured_center && g.shape==1) {
+          if(o.measured_center && m->target_epoch==0 && g.shape==1) {
             attach_first_gate_view(o,m->header.stamp);
             if(!o.minimum_view_standoff_m)
               first_gate_pending_view_=PendingFirstGateView{o,m->header.stamp,planner_frame_->generation()};

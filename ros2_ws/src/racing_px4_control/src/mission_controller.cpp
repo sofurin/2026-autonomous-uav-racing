@@ -1,4 +1,5 @@
 #include "racing_px4_control/trial_gate_geometry.hpp"
+#include "racing_px4_control/aperture_region_crossing.hpp"
 #include "racing_px4_control/planner_tracking_feedback.hpp"
 #include "racing_px4_control/mission_controller.hpp"
 #include "racing_px4_control/planner_execution_clock.hpp"
@@ -248,25 +249,25 @@ MissionController::MissionController(MissionConfig config)
   if(config_.planner_candidate_approach && !config_.planner_remembered_handoff)
     throw std::invalid_argument("candidate approach requires the explicit remembered forward-gate trial");
   if(config_.next_gate_search_hint &&
-    (!config_.planner_continuous_handoff || !config_.planner_policy.allow_controller_aligned_trial ||
+    (!config_.planner_continuous_handoff || !explicit_planner_route(config_.planner_policy) ||
     !std::isfinite(config_.next_gate_hint_vertical_rate_m_s) ||
     config_.next_gate_hint_vertical_rate_m_s<=0. || config_.next_gate_hint_vertical_rate_m_s>.30))
     throw std::invalid_argument("next-gate search hint requires aligned continuous trial and rate in (0, .30]");
   if(config_.planner_remembered_handoff && (!config_.planner_continuous_handoff ||
-    !config_.planner_policy.allow_controller_aligned_trial || !config_.planner_policy.cross_track_feedback ||
+    !explicit_planner_route(config_.planner_policy) || !config_.planner_policy.cross_track_feedback ||
     config_.task_sequence.size()<2 ||
     std::any_of(config_.task_sequence.begin(),config_.task_sequence.end(),[](GateShape shape) {
       return shape!=GateShape::Rectangle && shape!=GateShape::Circle;
     })))
     throw std::invalid_argument("remembered handoff requires explicit gate sequence trial with feedback");
   if (config_.planner_continuous_handoff &&
-    (!config_.enable_planner_three_gate || !config_.planner_policy.allow_controller_aligned_trial ||
+    (!config_.enable_planner_three_gate || !explicit_planner_route(config_.planner_policy) ||
     !std::isfinite(config_.planner_handoff_clearance_m) ||
     config_.planner_handoff_clearance_m<.25 ||
     config_.planner_handoff_clearance_m>=config_.planner_policy.post_distance_m))
     throw std::invalid_argument("planner handoff requires explicit trial and clearance inside the stopping tail");
   if(config_.planner_first_gate_handoff && (!config_.enable_planner_three_gate ||
-    !config_.planner_policy.allow_controller_aligned_trial || !config_.gate_search_hold_mode ||
+    !explicit_planner_route(config_.planner_policy) || !config_.gate_search_hold_mode ||
     config_.smooth_first_gate_capture || config_.task_sequence.empty() ||
     (config_.task_sequence.front()!=GateShape::Rectangle && config_.task_sequence.front()!=GateShape::Circle)))
     throw std::invalid_argument("first gate handoff requires explicit known-shape trial without height capture");
@@ -2014,7 +2015,10 @@ bool MissionController::try_first_gate_handoff(double now, const Telemetry& t) {
     if(!std::isfinite(distance) || distance+1e-6<*live.minimum_view_standoff_m)
       return reject("live_view_excludes_approach_endpoint");
   }
-  if(!r.approach_only && live.measured_center && !controller_trial_gate_target(live,r.reference))
+  if(!r.approach_only && config_.planner_policy.independent_aperture) {
+    if(!first_gate_result_->crossing || !aperture_path_admitted(live,config_.planner_policy,first_gate_result_->witness->trajectory()))
+      return reject("live_aperture_excludes_crossing");
+  } else if(!r.approach_only && live.measured_center && !controller_trial_gate_target(live,r.reference))
     return reject("live_region_excludes_crossing");
   const double tolerance=std::min(.08,config_.planner_policy.tracking_full_speed_fraction*
     config_.planner_policy.tracking_allowance_m);
@@ -2048,11 +2052,12 @@ bool MissionController::try_first_gate_handoff(double now, const Telemetry& t) {
     suffix_elapsed=planner_elapsed_s_+dt-r.active_seam_s;
   }
   const bool approach_only=r.approach_only;
-  auto reference=r.reference;
+  const auto selection=first_gate_result_->crossing;
+  auto reference=selection ? aperture_execution_envelope(*selection) : r.reference;
   auto witness=std::move(*first_gate_result_->witness);
   if(approach_only) reference.terminal=witness.trajectory().realized_terminal_knot().translation.position;
   invalidate_first_gate_plan();
-  commit_planner_handoff(std::move(witness),reference,*seam,suffix_elapsed,now);
+  commit_planner_handoff(std::move(witness),reference,*seam,suffix_elapsed,now,selection ? &*selection : nullptr);
   if(!on_approach) {planner_feedback_velocity_={};planner_feedback_acceleration_={};}
   transition(approach_only ? MissionState::FirstGateApproach : MissionState::GateCross,now);
   planner_status_=approach_only ? "first_gate_candidate_approach_executing" : "first_gate_planned_crossing_executing";
@@ -2117,6 +2122,8 @@ void MissionController::update_first_gate_evidence(double now,const Telemetry& t
 }
 void MissionController::set_planner_observation(std::optional<PlannerObservation> observation)
 {
+  if(config_.planner_policy.independent_aperture && observation && observation->complete_frame &&
+     !anchor_first_gate_geometry(*observation))observation.reset();
   if(config_.planner_first_gate_handoff && completed_gate_count_==0) {
     if(observation && observation->complete_frame && observation->measured_center &&
        !anchor_first_gate_geometry(*observation)) observation.reset();
@@ -2190,9 +2197,11 @@ std::optional<RememberedHandoffRequest> MissionController::take_remembered_hando
   const auto current_epoch=preview_current_epoch();
   if(!current_epoch) return {};
   const auto confirmed=forward_gate_tracker_.confirmed(now);
+  const bool confirmed_for_crossing=confirmed && (!config_.planner_policy.independent_aperture ||
+    aperture_region_admitted(*confirmed,config_.planner_policy));
   // Fresh full confirmation can supersede an unadopted approach proposal.
   // Its in-flight worker result is ignored using the unchanged request-id check.
-  if(remembered_request_ && remembered_request_->approach_only && confirmed &&
+  if(remembered_request_ && remembered_request_->approach_only && confirmed_for_crossing &&
       state_==MissionState::GateCross) {
     remembered_request_.reset();remembered_result_.reset();++remembered_request_id_;
   }
@@ -2202,9 +2211,9 @@ std::optional<RememberedHandoffRequest> MissionController::take_remembered_hando
     (state_!=MissionState::GateCross && !recovering) || !position_is_fresh(t) ||
     !vio_trajectory_allows_gate_cross(t) || vio_trajectory_speed_scale(t)<1.-1e-9 ||
     planner_speed_scale_<1.-1e-9) return {};
-  const bool approach_only=!confirmed && config_.planner_candidate_approach;
-  const auto next=confirmed ? confirmed : approach_only ? forward_gate_tracker_.approach_candidate(now) :
-    std::optional<PlannerObservation>{};
+  const bool approach_only=!confirmed_for_crossing && config_.planner_candidate_approach;
+  const auto next=confirmed_for_crossing ? confirmed : approach_only ?
+    (confirmed ? confirmed : forward_gate_tracker_.approach_candidate(now)) : std::optional<PlannerObservation>{};
   // A missed future seam does not invalidate its observed gate. Rebuild from
   // the live tail, retaining the original source stamp and the existing 0.8 s
   // activation deadline. Only bounded recovery can reuse the same observation.
@@ -2214,7 +2223,8 @@ std::optional<RememberedHandoffRequest> MissionController::take_remembered_hando
     now-next->source_time_s>maximum_age ||
     (recovering && next->source_time_s==remembered_last_source_s_ && remembered_recovery_requests_>=3)) return {};
   PlannerObservation current;current.epoch=*current_epoch;current.track_id=static_cast<std::uint64_t>(*current_epoch)+1;
-  current.target={active_gate_center_.x_m,active_gate_center_.y_m,active_gate_center_z_};
+  current.target=config_.planner_policy.independent_aperture ? active_gate_route_point_ :
+    std::array<double,3>{active_gate_center_.x_m,active_gate_center_.y_m,active_gate_center_z_};
   current.normal={-active_gate_direction_x_,-active_gate_direction_y_,-active_gate_direction_z_};
   // Repeated recovery requests can otherwise choose a seam earlier than the
   // worker can finish, then miss it again. Give full-evidence retries a bounded
@@ -2312,6 +2322,12 @@ bool MissionController::try_remembered_handoff(double now,const Telemetry& t)
   ControllerCrossingEnvelope reference;reference.center=target.target;
   for(int i=0;i<3;++i) {reference.direction[i]=-target.normal[i];
     reference.terminal[i]=target.target[i]-config_.planner_policy.post_distance_m*target.normal[i];}
+  const auto selection=remembered_result_->crossing;
+  if(!approach_only && config_.planner_policy.independent_aperture) {
+    if(!selection || !aperture_path_admitted(*fresh,config_.planner_policy,remembered_result_->witness->trajectory()))
+      return reject("live_aperture_excludes_crossing");
+    reference=aperture_execution_envelope(*selection);
+  }
   const double suffix_elapsed=planner_elapsed_s_+dt-seam_time;
   auto witness=std::move(*remembered_result_->witness);
   if(approach_only) {
@@ -2329,7 +2345,7 @@ bool MissionController::try_remembered_handoff(double now,const Telemetry& t)
     planner_status_="candidate_approach_executing_gate_"+std::to_string(completed_gate_count_+1);
     return true;
   }
-  commit_planner_handoff(std::move(witness),reference,*seam,suffix_elapsed,now);
+  commit_planner_handoff(std::move(witness),reference,*seam,suffix_elapsed,now,selection ? &*selection : nullptr);
   invalidate_next_gate_hint(now);
   planner_status_="remembered_handoff_executing_gate_"+std::to_string(completed_gate_count_+1);
   return true;
@@ -2341,7 +2357,7 @@ void MissionController::observe_next_gate_hint(
   // A weak search cue, not an admitted gate. The selected-guidance channel
   // only proves the current shape: limit this first slice to rectangle 1 -> 2.
   if (!config_.next_gate_search_hint || !config_.planner_continuous_handoff ||
-    !config_.planner_policy.allow_controller_aligned_trial || !planner_witness_ ||
+    !explicit_planner_route(config_.planner_policy) || !planner_witness_ ||
     state_!=MissionState::GateCross || completed_gate_count_!=0U || effective_gate_count()<2U ||
     (!config_.task_sequence.empty() && (config_.task_sequence[0]!=GateShape::Rectangle ||
     config_.task_sequence[1]!=GateShape::Rectangle)) ||
@@ -2425,9 +2441,11 @@ bool MissionController::planner_gate_cleared(const Telemetry& telemetry) const
     completed_gate_count_+1>=effective_gate_count()) return false;
   const auto sample=planner_witness_->trajectory().sample_at(planner_elapsed_s_);
   if(!sample) return false;
+  const auto crossing=config_.planner_policy.independent_aperture ? active_gate_route_point_ :
+    std::array<double,3>{active_gate_center_.x_m,active_gate_center_.y_m,active_gate_center_z_};
   const auto cleared=[&](double x,double y,double z) {
-    const double dx=x-active_gate_center_.x_m,dy=y-active_gate_center_.y_m;
-    const double dz=z-active_gate_center_z_;
+    const double dx=x-crossing[0],dy=y-crossing[1];
+    const double dz=z-crossing[2];
     const double along=dx*active_gate_direction_x_+dy*active_gate_direction_y_+
       dz*active_gate_direction_z_;
     return along>=config_.planner_handoff_clearance_m &&
@@ -2488,20 +2506,23 @@ bool MissionController::try_planner_handoff(double now_s,const Telemetry& teleme
     if(!target_within_flight_boundary(v[0],v[1],v[2])) {
       planner_status_="handoff_path_outside_boundary";return false;
     }
-  commit_planner_handoff(std::move(*result.witness),reference,*seam,0.,now_s);
+  if(result.crossing)reference=aperture_execution_envelope(*result.crossing);
+  commit_planner_handoff(std::move(*result.witness),reference,*seam,0.,now_s,result.crossing ? &*result.crossing : nullptr);
   invalidate_next_gate_hint(now_s);
   return true;
 }
 
 void MissionController::commit_planner_handoff(
   racing_planning::GlobalSplineContinuousWitness witness,const ControllerCrossingEnvelope& reference,
-  const racing_planning::CanonicalTrajectorySample& seam,double elapsed_s,double now_s)
+  const racing_planning::CanonicalTrajectorySample& seam,double elapsed_s,double now_s,
+  const ApertureCrossingSelection* selection)
 {
   candidate_approach_active_=false;
   // Call only after candidate geometry, live tracking and the seam pass.
   GateWorldCenter center{reference.center[0],reference.center[1]};
   const double yaw=seam.yaw.unwrapped_yaw_rad;
   active_gate_center_=center;active_gate_center_z_=reference.center[2];
+  active_gate_route_point_=selection ? selection->point : reference.center;
   active_gate_direction_x_=reference.direction[0];active_gate_direction_y_=reference.direction[1];
   active_gate_direction_z_=reference.direction[2];active_gate_normal_valid_=true;
   active_gate_heading_=yaw;
@@ -2551,6 +2572,13 @@ bool MissionController::begin_planner_crossing(double now_s,const Telemetry & te
   }
   const auto end=result.witness->trajectory().realized_terminal_knot().translation.position;
   gate_cross_target_x_=end[0];gate_cross_target_y_=end[1];gate_cross_target_z_=end[2];
+  if(result.crossing) {
+    reference=aperture_execution_envelope(*result.crossing);
+    active_gate_center_={reference.center[0],reference.center[1]};active_gate_center_z_=reference.center[2];
+    active_gate_route_point_=result.crossing->point;
+    active_gate_direction_x_=reference.direction[0];active_gate_direction_y_=reference.direction[1];
+    active_gate_direction_z_=reference.direction[2];active_gate_normal_valid_=true;
+  }
   if(config_.planner_continuous_handoff) {
     gate_cross_distance_m_=0.;
     for(std::size_t i=0;i<3;++i)
@@ -2559,7 +2587,8 @@ bool MissionController::begin_planner_crossing(double now_s,const Telemetry & te
   planner_witness_=std::move(result.witness);
   planner_elapsed_s_=0.; planner_last_update_s_=now_s;planner_speed_scale_=1.;
   planner_feedback_velocity_={};planner_feedback_acceleration_={};
-  planner_status_=(config_.planner_policy.allow_controller_aligned_trial ?
+  planner_status_=(config_.planner_policy.independent_aperture ? "independent_aperture_executing_gate_" :
+    config_.planner_policy.allow_controller_aligned_trial ?
     "controller_aligned_trial_executing_gate_":"executing_gate_")+std::to_string(completed_gate_count_+1);
   return true;
 }

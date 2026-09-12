@@ -4,7 +4,8 @@ from pathlib import Path
 import rclpy
 from rclpy.qos import QoSProfile, ReliabilityPolicy, DurabilityPolicy
 from std_msgs.msg import Bool, String, Float64, UInt32, UInt32MultiArray
-from geometry_msgs.msg import Vector3Stamped
+from geometry_msgs.msg import Vector3Stamped, Point
+import copy
 from nav_msgs.msg import Odometry
 from px4_msgs.msg import (VehicleLocalPosition, VehicleStatus, EstimatorStatusFlags,
                          VehicleLandDetected, TrajectorySetpoint, VehicleCommand)
@@ -14,6 +15,9 @@ assert os.environ.get('ROS_LOCALHOST_ONLY') == '1'
 assert os.environ.get('ROS_DOMAIN_ID') == '199'
 root=Path(os.environ.get("RACING_HANDOFF_TEST_OUTPUT", "/tmp/racing-remembered-handoff-ros"))
 root.mkdir(parents=True,exist_ok=True)
+independent_mode=os.environ.get('RACING_HANDOFF_INDEPENDENT_APERTURE')=='1'
+unknown_aperture=os.environ.get('RACING_HANDOFF_APERTURE_UNKNOWN')=='1'
+if unknown_aperture:assert independent_mode
 ir_supplement_mode=os.environ.get('RACING_HANDOFF_IR_SUPPLEMENT')=='1'
 ir_bypass_mode=os.environ.get('RACING_HANDOFF_IR_RECTANGLE_BYPASS')=='1'
 candidate_mode=os.environ.get('RACING_HANDOFF_CANDIDATE_APPROACH')=='1'
@@ -25,6 +29,7 @@ if partial_mode: assert candidate_mode
 reject_partial_join=os.environ.get('RACING_HANDOFF_REJECT_PARTIAL_JOIN')=='1'
 if reject_partial_join: assert partial_mode and no_reacquire
 partial_sources=[]
+epoch_seen_at={}
 params=dict(allow_mission_start=True, auto_start=True, allow_arming_command=False,
     enable_gate_alignment=True,enable_gate_crossing=True,enable_planner_three_gate=True,
     planner_controller_aligned_trial=True,planner_continuous_handoff=True,planner_remembered_handoff=True,
@@ -36,6 +41,11 @@ params=dict(allow_mission_start=True, auto_start=True, allow_arming_command=Fals
     planner_camera_rotation_imu_xyzw='[0.0,0.0,0.0,1.0]',gate_count=3,
     task_sequence='rectangle,rectangle,circle',max_horizontal_distance_m=10.,
     preflight_stable_s=0.,warmup_duration_s=0.,hover_duration_s=0.,alignment_hold_s=0.,phase_timeout_s=30.)
+if independent_mode:
+    assert not candidate_mode and not ir_supplement_mode and not ir_bypass_mode
+    params.update(planner_controller_aligned_trial=False,planner_independent_aperture=True,
+        planner_aperture_geometry_verified=True,planner_first_gate_handoff=True,
+        planner_remembered_handoff=False,gate_search_hold_mode=True,smooth_first_gate_capture=False)
 if ir_supplement_mode or ir_bypass_mode:
     params.update(planner_supplemental_detections_topic='/perception/gates/preview_detections')
 if ir_supplement_mode:params.update(task_sequence='rectangle,circle,circle')
@@ -75,7 +85,7 @@ def on_status(m):
     if status=='remembered_handoff_preparing':drop=True
     if status=='remembered_handoff_executing_gate_2':adopted=True
     if status=='candidate_approach_executing_gate_2':approached=True
-    if candidate_mode and status=='continuous_handoff_executing_gate_2':adopted=True
+    if (candidate_mode or independent_mode) and status=='continuous_handoff_executing_gate_2':adopted=True
 def on_epoch(m):
     global epoch
     epoch=m.data
@@ -95,8 +105,8 @@ def stamp(t):
     from builtin_interfaces.msg import Time
     sec=int(t);return Time(sec=sec,nanosec=int((t-sec)*1e9))
 try:
-    deadline=time.monotonic()+25.;index=0
-    while time.monotonic()<deadline and epoch<2:
+    deadline=time.monotonic()+(6. if unknown_aperture else 25.);index=0
+    while time.monotonic()<deadline and epoch<(3 if independent_mode else 2):
         assert process.poll() is None, 'node exited'
         for _ in range(12):rclpy.spin_once(node,timeout_sec=0.)
         now=time.time();history.append((now,position[:]))
@@ -126,11 +136,20 @@ try:
         visible=epoch==0 or (candidate_mode and approached and not no_reacquire and
                             epoch==1 and abs(position[2]+1.5)<(.10 if strict_height else .30))
         goal=[1.,0.,-1.] if epoch==0 else [3.,.2,-1.5]
+        if independent_mode:
+            visible=True;goal=[1.+2.*epoch,.30,-1.]
         send(Bool,'/perception/square_gate/guidance_valid',Bool(data=visible),10)
-        send(Bool,'/perception/square_gate/centered',Bool(data=True),10)
-        send(String,'/perception/square_gate/shape',String(data='rectangle'),10)
+        send(Bool,'/perception/square_gate/centered',Bool(data=not independent_mode),10)
+        send(String,'/perception/square_gate/shape',String(data='circle' if independent_mode and epoch==2 else 'rectangle'),10)
         guide=Vector3Stamped();guide.header.stamp=stamp(now)
         guide.vector.x=goal[1]-position[1];guide.vector.y=goal[2]-position[2];guide.vector.z=max(0.,goal[0]-position[0])
+        if independent_mode and epoch>0:
+            switched=epoch_seen_at.setdefault(epoch,now)
+            if now-switched<.12:
+                # Deliver a previous-gate image after the new epoch starts.
+                # Reception time must not make it eligible to lock the next gate.
+                guide.header.stamp=stamp(switched-.20)
+                guide.vector.z=0.
         if visible:send(Vector3Stamped,'/perception/square_gate/guidance_error',guide,10)
         normal=Vector3Stamped();normal.header.stamp=stamp(now);normal.vector.z=-math.cos(.17) if strict_height and epoch==1 else -1.
         if strict_height and epoch==1:normal.vector.y=math.sin(.17)
@@ -153,6 +172,16 @@ try:
             gate=UnifiedPassageTrack();gate.track_id=epoch+1;gate.complete_frame=True
             gate.crossing_target.x=goal[1]-p[1];gate.crossing_target.y=goal[2]-p[2];gate.crossing_target.z=goal[0]-p[0]
             gate.plane_pose.orientation.y=1.;gate.plane_pose.orientation.w=0.;shadow.planned_gates=[gate]
+            if independent_mode:
+                gate.shape=2 if epoch==2 else 1;gate.plane_pose.position=copy.deepcopy(gate.crossing_target)
+                c=gate.plane_pose.position
+                gate.nominal_region=[Point(x=c.x+x,y=c.y+y,z=c.z) for x,y in [(-.7,-.5),(.7,-.5),(.7,.5),(-.7,.5)]]
+                if gate.shape==2:
+                    gate.nominal_region=[Point(x=c.x+.7*math.cos(k*2.*math.pi/32.),y=c.y+.7*math.sin(k*2.*math.pi/32.),z=c.z) for k in range(32)]
+                gate.center_error_m=.02;gate.normal_error_rad=gate.in_plane_error_rad=0.
+                gate.error_region_checked=True;gate.error_region_nonempty=not unknown_aperture
+                gate.crossing_target.x+=.26 if index%2 else 0.  # Identity must not follow this proposal.
+
             if strict_height and epoch==1:
                 gate.plane_pose.orientation.y=0.;gate.plane_pose.orientation.x=math.cos(.085);gate.plane_pose.orientation.w=-math.sin(.085)
             if partial_mode and epoch==1 and not visible:
@@ -209,7 +238,7 @@ try:
     handoff_metrics=None
     if adopted:
         clear=next(e['t'] for e in events if e.get('state')=='post_gate_acquire')
-        seam_status='continuous_handoff_executing_gate_2' if candidate_mode else 'remembered_handoff_executing_gate_2'
+        seam_status='continuous_handoff_executing_gate_2' if candidate_mode or independent_mode else 'remembered_handoff_executing_gate_2'
         seam=next(e['t'] for e in events if e.get('planner')==seam_status)
         window=[s for s in setpoints if clear-.04<=s['t']<=seam+.10]
         assert len(window)>=3, 'missing handoff setpoints'
@@ -250,14 +279,17 @@ try:
     (root/'ros_setpoints.json').write_text(json.dumps(setpoints))
     (root/'ros_input_history.json').write_text(json.dumps(history))
     print(json.dumps(result))
-    if reject_partial_join:
+    if unknown_aperture:
+        assert epoch==0 and not adopted and not any(e.get('state')=='gate_cross' for e in events),result
+        assert any('aperture_geometry_or_error_budget_unproven' in e.get('planner','') for e in events),result
+    elif reject_partial_join:
         assert not approached and not adopted and epoch==1 and state=='gate_search_hold',result
     elif no_reacquire:
         assert approached and not adopted and epoch==1 and state=='gate_search_hold',result
         after=next(e['t'] for e in events if e.get('planner')=='candidate_approach_executing_gate_2')
         assert all(s['p'][0]<=2.10+1e-5 for s in setpoints if s['t']>=after)
     else:
-        assert adopted and epoch==2, result
+        assert adopted and epoch==(3 if independent_mode else 2), result
     if partial_mode and not reject_partial_join:
         assert len(partial_sources)>=2
         after=next(e['t'] for e in events if e.get('planner')=='candidate_approach_executing_gate_2')
@@ -271,6 +303,10 @@ try:
         else:
             assert len(brief_sources)==4 and .2<=brief_sources[-1]-brief_sources[0]<.3, brief_sources
     assert 400 not in commands
+    if independent_mode and not unknown_aperture:
+        # All three gate centers are Y=.30. The independent route should preserve the
+        # straight Y=0 entry instead of centering before each crossing.
+        assert max(abs(s['p'][1]) for s in setpoints)<.08, result
     if delayed_pose:
         assert queue_status and queue_status[-1][7]>=4, queue_status[-1:]
 finally:

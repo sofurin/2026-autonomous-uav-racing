@@ -397,7 +397,7 @@ private:
   bool try_remembered_handoff(double now_s, const Telemetry& telemetry);
   void commit_planner_handoff(racing_planning::GlobalSplineContinuousWitness witness,
     const ControllerCrossingEnvelope& reference, const racing_planning::CanonicalTrajectorySample& seam,
-    double elapsed_s, double now_s);
+    double elapsed_s, double now_s,const ApertureCrossingSelection* selection=nullptr);
   NextGateSearchHint next_gate_hint_{};
   double next_gate_hint_not_before_s_{-1.};
   bool use_next_gate_hint(double now_s, const Telemetry & telemetry);
@@ -574,6 +574,7 @@ private:
   std::optional<racing_planning::QuinticSegment> gate_exit_trajectory_{};
   GateWorldCenter active_gate_center_{};
   double active_gate_center_z_{0.0};
+  std::array<double,3> active_gate_route_point_{};
   GateWorldCenter active_gate_lock_center_{};
   bool active_gate_lock_valid_{false};
   GateTargetMemory target_memory_{};

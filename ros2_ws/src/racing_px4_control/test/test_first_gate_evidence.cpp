@@ -183,4 +183,60 @@ TEST(FirstGateEvidence,RectangleViewJoinDoesNotDisableExistingCircleApproach) {
   EXPECT_TRUE(r->approach_only);
 }
 
+TEST(FirstGateEvidence,IndependentRouteExecutesOffCenterAndCountsPlaneCrossing) {
+  auto c=first_gate_trial_config();c.planner_policy.allow_controller_aligned_trial=false;
+  c.planner_policy.independent_aperture=true;c.planner_policy.geometry_verified=true;
+  c.planner_continuous_handoff=true;c.planner_handoff_clearance_m=.25;
+  c.planner_policy.post_distance_m=.8;c.gate_cross_max_horizontal_error_m=.12;
+  MissionController m{c};auto t=valid_telemetry();advance_gate_search_to_takeoff(m,t);
+  t.z=-1.;t.y=.30;t.gate_shape=GateShape::Rectangle;t.gate_guidance_valid=true;
+  t.gate_forward_distance_m=1.;t.gate_horizontal_error_m=-.30;
+  t.gate_guidance_observation_sequence=1;t.gate_guidance_age_s=0.;
+  auto o=trial_observation(0,.32);o.measured_center=o.target;
+  o.polygon={{1.,-.7,-1.5},{1.,.7,-1.5},{1.,.7,-.5},{1.,-.7,-.5}};
+  m.set_planner_observation(o);m.update(.32,t);
+  o.source_time_s=.38;t.gate_guidance_observation_sequence=2;
+  m.set_planner_observation(o);m.update(.38,t);
+  auto r=m.take_first_gate_request(.38,t);ASSERT_TRUE(r);
+  auto result=prepare_first_gate_crossing(*r);ASSERT_TRUE(result.witness)<<result.reason;
+  ASSERT_TRUE(result.crossing);EXPECT_NEAR(result.crossing->point[1],.30,1e-5);
+  auto path=result.witness->trajectory();m.submit_first_gate_result(r->id,std::move(result));
+  m.update(.48,t);ASSERT_EQ(m.state(),MissionState::GateCross)<<m.planner_status();
+  t.gate_guidance_valid=false;
+  for(double elapsed=.02;elapsed<path.duration_s() && m.target_epoch()==0;elapsed+=.02) {
+    auto sample=path.sample_at(elapsed);ASSERT_TRUE(sample);const auto& q=sample->translation;
+    t.x=q.position[0];t.y=q.position[1];t.z=q.position[2];
+    t.vx=q.velocity[0];t.vy=q.velocity[1];t.vz=q.velocity[2];m.update(.48+elapsed,t);
+  }
+  EXPECT_EQ(m.target_epoch(),1U)<<m.planner_status();
+  EXPECT_NEAR(t.y,.30,1e-5);
+}
+
+TEST(FirstGateEvidence,IndependentModeUsesPointOnlyMemoryForApproachNotCrossing) {
+  auto c=first_gate_trial_config();c.planner_policy.allow_controller_aligned_trial=false;
+  c.planner_policy.independent_aperture=true;c.planner_policy.geometry_verified=true;
+  c.planner_continuous_handoff=true;c.planner_handoff_clearance_m=.25;c.planner_policy.post_distance_m=.8;
+  c.planner_remembered_handoff=true;c.planner_candidate_approach=true;c.planner_policy.cross_track_feedback=true;
+  MissionController m{c};auto t=valid_telemetry();advance_gate_search_to_takeoff(m,t);
+  t.z=-1.;t.gate_shape=GateShape::Rectangle;t.gate_guidance_valid=true;t.gate_forward_distance_m=1.;
+  t.gate_guidance_observation_sequence=1;t.gate_guidance_age_s=0.;
+  auto o=trial_observation(0,.32);o.measured_center=o.target;
+  o.polygon={{1.,-.7,-1.5},{1.,.7,-1.5},{1.,.7,-.5},{1.,-.7,-.5}};
+  m.set_planner_observation(o);m.update(.32,t);o.source_time_s=.38;t.gate_guidance_observation_sequence=2;
+  m.set_planner_observation(o);m.update(.38,t);auto r=m.take_first_gate_request(.38,t);ASSERT_TRUE(r);
+  auto result=prepare_first_gate_crossing(*r);ASSERT_TRUE(result.witness)<<result.reason;
+  auto path=result.witness->trajectory();m.submit_first_gate_result(r->id,std::move(result));m.update(.48,t);
+  ASSERT_EQ(m.state(),MissionState::GateCross);t.gate_guidance_valid=false;
+  std::optional<RememberedHandoffRequest> next;
+  for(double elapsed=.02;elapsed<path.duration_s() && !next;elapsed+=.02) {
+    const double now=.48+elapsed;auto q=path.sample_at(elapsed)->translation;
+    t.x=q.position[0];t.y=q.position[1];t.z=q.position[2];t.vx=q.velocity[0];t.vy=q.velocity[1];t.vz=q.velocity[2];
+    m.update(now,t);PreviewDetection d;d.shape=1;d.quality=.8;d.gate=trial_observation(1,now-.01);
+    d.gate.target={3.,.3,-1.};m.observe_forward_gates(now-.01,now,{d},t);
+    if(elapsed>.45)next=m.take_remembered_handoff_request(now,t);
+  }
+  ASSERT_TRUE(next);EXPECT_TRUE(next->approach_only);
+  EXPECT_FALSE(next->next.error_region_nonempty);
+}
+
 }

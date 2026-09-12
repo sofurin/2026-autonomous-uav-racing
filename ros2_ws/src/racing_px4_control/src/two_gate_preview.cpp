@@ -142,6 +142,7 @@ PlannerCrossingResult build_forward_gate_preview(const PlannerObservation& gate,
   const racing_planning::TrajectoryState& start,double yaw,double now,
   const PlannerCrossingPolicy& policy)
 {
+  if(policy.independent_aperture)return build_planner_crossing(gate,start,yaw,gate.epoch,now,policy,nullptr,true);
   auto result=build_preview_path({gate},start,yaw,now,policy);
   return {std::move(result.witness),std::move(result.reason)};
 }
