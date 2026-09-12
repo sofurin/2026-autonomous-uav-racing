@@ -8,7 +8,7 @@ from geometry_msgs.msg import Vector3Stamped, Point
 import copy
 from nav_msgs.msg import Odometry
 from px4_msgs.msg import (VehicleLocalPosition, VehicleStatus, EstimatorStatusFlags,
-                         VehicleLandDetected, TrajectorySetpoint, VehicleCommand)
+                         VehicleLandDetected, TrajectorySetpoint, VehicleCommand, VehicleAttitude)
 from racing_interfaces.msg import GateDetectionArray, GateDetection, UnifiedPassageShadow, UnifiedPassageTrack
 
 assert os.environ.get('ROS_LOCALHOST_ONLY') == '1'
@@ -16,8 +16,13 @@ assert os.environ.get('ROS_DOMAIN_ID') == '199'
 root=Path(os.environ.get("RACING_HANDOFF_TEST_OUTPUT", "/tmp/racing-remembered-handoff-ros"))
 root.mkdir(parents=True,exist_ok=True)
 independent_mode=os.environ.get('RACING_HANDOFF_INDEPENDENT_APERTURE')=='1'
+physical_pitch=math.radians(10.) if independent_mode else 0.
 unknown_aperture=os.environ.get('RACING_HANDOFF_APERTURE_UNKNOWN')=='1'
-if unknown_aperture:assert independent_mode
+missing_attitude=os.environ.get('RACING_HANDOFF_MISSING_ATTITUDE')=='1'
+wrong_shape=os.environ.get('RACING_HANDOFF_WRONG_SHAPE')=='1'
+invalid_attitude=os.environ.get('RACING_HANDOFF_INVALID_ATTITUDE')=='1'
+negative_mode=unknown_aperture or missing_attitude or wrong_shape or invalid_attitude
+if negative_mode:assert independent_mode
 ir_supplement_mode=os.environ.get('RACING_HANDOFF_IR_SUPPLEMENT')=='1'
 ir_bypass_mode=os.environ.get('RACING_HANDOFF_IR_RECTANGLE_BYPASS')=='1'
 candidate_mode=os.environ.get('RACING_HANDOFF_CANDIDATE_APPROACH')=='1'
@@ -45,7 +50,8 @@ if independent_mode:
     assert not candidate_mode and not ir_supplement_mode and not ir_bypass_mode
     params.update(planner_controller_aligned_trial=False,planner_independent_aperture=True,
         planner_aperture_geometry_verified=True,planner_first_gate_handoff=True,
-        planner_remembered_handoff=False,gate_search_hold_mode=True,smooth_first_gate_capture=False)
+        planner_remembered_handoff=False,gate_search_hold_mode=True,smooth_first_gate_capture=False,
+        planner_camera_rotation_imu_xyzw="[-0.5,0.5,-0.5,0.5]")
 if ir_supplement_mode or ir_bypass_mode:
     params.update(planner_supplemental_detections_topic='/perception/gates/preview_detections')
 if ir_supplement_mode:params.update(task_sequence='rectangle,circle,circle')
@@ -105,7 +111,7 @@ def stamp(t):
     from builtin_interfaces.msg import Time
     sec=int(t);return Time(sec=sec,nanosec=int((t-sec)*1e9))
 try:
-    deadline=time.monotonic()+(6. if unknown_aperture else 25.);index=0
+    deadline=time.monotonic()+(6. if negative_mode else 25.);index=0
     while time.monotonic()<deadline and epoch<(3 if independent_mode else 2):
         assert process.poll() is None, 'node exited'
         for _ in range(12):rclpy.spin_once(node,timeout_sec=0.)
@@ -125,7 +131,13 @@ try:
         send(VehicleLandDetected,'/fmu/out/vehicle_land_detected',VehicleLandDetected(landed=not armed))
         send(Bool,'/uav/vio_sanity_ok',Bool(data=True),latched)
         send(Float64,'/uav/vio_prediction_error_ratio',Float64(data=0.))
+        if independent_mode and not missing_attitude:
+            send(VehicleAttitude,'/fmu/out/vehicle_attitude',VehicleAttitude(timestamp=int(now*1e6),
+                timestamp_sample=int(now*1e6),q=[0.,0.,0.,0.] if invalid_attitude else [math.cos(physical_pitch/2.),0.,math.sin(physical_pitch/2.),0.]))
         odom=Odometry();odom.header.stamp=stamp(now);odom.pose.pose.orientation.w=1.
+        if independent_mode:
+            odom.pose.pose.position.x=position[0];odom.pose.pose.position.y=-position[1];odom.pose.pose.position.z=-position[2]
+            odom.pose.pose.orientation.w=math.cos(physical_pitch/2.);odom.pose.pose.orientation.y=-math.sin(physical_pitch/2.)
         for k in [0,7,14]:odom.pose.covariance[k]=.001
         send(Odometry,'/ov_msckf/odomimu',odom)
         # A synthetic field-of-view condition: a new selected observation is
@@ -150,6 +162,8 @@ try:
                 # Reception time must not make it eligible to lock the next gate.
                 guide.header.stamp=stamp(switched-.20)
                 guide.vector.z=0.
+        if independent_mode:
+            guide.vector.x+=1.;guide.vector.y-=.7  # Deliberately disagreeing legacy guidance must have no authority.
         if visible:send(Vector3Stamped,'/perception/square_gate/guidance_error',guide,10)
         normal=Vector3Stamped();normal.header.stamp=stamp(now);normal.vector.z=-math.cos(.17) if strict_height and epoch==1 else -1.
         if strict_height and epoch==1:normal.vector.y=math.sin(.17)
@@ -173,14 +187,19 @@ try:
             gate.crossing_target.x=goal[1]-p[1];gate.crossing_target.y=goal[2]-p[2];gate.crossing_target.z=goal[0]-p[0]
             gate.plane_pose.orientation.y=1.;gate.plane_pose.orientation.w=0.;shadow.planned_gates=[gate]
             if independent_mode:
-                gate.shape=2 if epoch==2 else 1;gate.plane_pose.position=copy.deepcopy(gate.crossing_target)
+                gate.shape=2 if epoch==2 or wrong_shape else 1
+                gate.plane_pose.position=Point(x=goal[0],y=-goal[1],z=-goal[2])
+                # Fixed world gate: camera/body attitude must not rotate its geometry.
+                gate.plane_pose.orientation.x=.5;gate.plane_pose.orientation.y=.5
+                gate.plane_pose.orientation.z=-.5;gate.plane_pose.orientation.w=-.5
+                gate.crossing_target=copy.deepcopy(gate.plane_pose.position)
                 c=gate.plane_pose.position
-                gate.nominal_region=[Point(x=c.x+x,y=c.y+y,z=c.z) for x,y in [(-.7,-.5),(.7,-.5),(.7,.5),(-.7,.5)]]
+                gate.nominal_region=[Point(x=c.x,y=c.y-x,z=c.z-y) for x,y in [(-.7,-.5),(.7,-.5),(.7,.5),(-.7,.5)]]
                 if gate.shape==2:
-                    gate.nominal_region=[Point(x=c.x+.7*math.cos(k*2.*math.pi/32.),y=c.y+.7*math.sin(k*2.*math.pi/32.),z=c.z) for k in range(32)]
+                    gate.nominal_region=[Point(x=c.x,y=c.y-.7*math.cos(k*2.*math.pi/32.),z=c.z-.7*math.sin(k*2.*math.pi/32.)) for k in range(32)]
                 gate.center_error_m=.02;gate.normal_error_rad=gate.in_plane_error_rad=0.
                 gate.error_region_checked=True;gate.error_region_nonempty=not unknown_aperture
-                gate.crossing_target.x+=.26 if index%2 else 0.  # Identity must not follow this proposal.
+                gate.crossing_target.y+=.26 if index%2 else 0.  # Identity must not follow this proposal.
 
             if strict_height and epoch==1:
                 gate.plane_pose.orientation.y=0.;gate.plane_pose.orientation.x=math.cos(.085);gate.plane_pose.orientation.w=-math.sin(.085)
@@ -279,7 +298,10 @@ try:
     (root/'ros_setpoints.json').write_text(json.dumps(setpoints))
     (root/'ros_input_history.json').write_text(json.dumps(history))
     print(json.dumps(result))
-    if unknown_aperture:
+    if missing_attitude or wrong_shape or invalid_attitude:
+        assert not adopted and epoch==0, result
+        assert max(abs(s["p"][0]) for s in setpoints)<.1, result
+    elif unknown_aperture:
         assert epoch==0 and not adopted and not any(e.get('state')=='gate_cross' for e in events),result
         assert any('aperture_geometry_or_error_budget_unproven' in e.get('planner','') for e in events),result
     elif reject_partial_join:
@@ -303,7 +325,7 @@ try:
         else:
             assert len(brief_sources)==4 and .2<=brief_sources[-1]-brief_sources[0]<.3, brief_sources
     assert 400 not in commands
-    if independent_mode and not unknown_aperture:
+    if independent_mode and not negative_mode:
         # All three gate centers are Y=.30. The independent route should preserve the
         # straight Y=0 entry instead of centering before each crossing.
         assert max(abs(s['p'][1]) for s in setpoints)<.08, result

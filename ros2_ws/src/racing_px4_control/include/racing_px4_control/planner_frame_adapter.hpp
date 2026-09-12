@@ -10,10 +10,12 @@ namespace racing_px4_control {
 // Reconstruct the source optical observation, then apply the SAME optical
 // right/down/forward convention as the legacy controller. This adapter is for
 // controller-aligned trials, not a gravity-aligned free-space map transform.
-// Both histories use sensor sample times on the ROS/IMU clock, never receipts.
+// Explicit physical_* methods additionally require source-time PX4 body-FRD attitude.
+// Histories use sensor sample times on the ROS/IMU clock, never receipts.
 class PlannerFrameAdapter {
 public:
   struct Pose { double t; Eigen::Vector3d p; Eigen::Quaterniond q; };
+  struct Attitude { double t; Eigen::Quaterniond q; };
   struct LocalPose { double t; Eigen::Vector3d p; double yaw; };
   struct Transform {
     Eigen::Matrix3d rotation;
@@ -22,7 +24,7 @@ public:
   };
   PlannerFrameAdapter(Eigen::Vector3d camera_translation, Eigen::Quaterniond camera_rotation)
     : camera_translation_(std::move(camera_translation)),camera_rotation_(std::move(camera_rotation)) {}
-  void clear() { vio_.clear();local_.clear();++generation_; }
+  void clear() { vio_.clear();local_.clear();attitude_.clear();++generation_; }
   std::uint64_t generation() const { return generation_; }
   void add_vio(Pose p) {
     if (!std::isfinite(p.t) || !p.p.allFinite() || !p.q.coeffs().allFinite() ||
@@ -32,6 +34,39 @@ public:
   void add_local(LocalPose p) {
     if (!std::isfinite(p.t) || !p.p.allFinite() || !std::isfinite(p.yaw)) { clear(); return; }
     append(local_,std::move(p));
+  }
+  void add_attitude(Attitude p) {
+    if (!std::isfinite(p.t) || !p.q.coeffs().allFinite() || std::abs(p.q.norm()-1.)>1e-5) {
+      clear(); return;
+    }
+    p.q.normalize();append(attitude_,std::move(p));
+  }
+  // PX4 q maps body FRD into its local frame. Camera extrinsics use the VIO
+  // IMU FLU convention, as in odom_bridge. The IMU origins must be aligned;
+  // this algebra does not establish a physical calibration or uncertainty bound.
+  std::optional<Transform> physical_optical_at(double t) const {
+    if(!valid_extrinsic() || !std::isfinite(t))return {};
+    const auto l=bracket(local_,t),a=bracket(attitude_,t);if(!l || !a)return {};
+    const auto& l0=local_[*l];const auto& l1=local_[*l+1];
+    const auto& a0=attitude_[*a];const auto& a1=attitude_[*a+1];
+    const double u=(t-l0.t)/(l1.t-l0.t),v=(t-a0.t)/(a1.t-a0.t);
+    const Eigen::Matrix3d body_flip=Eigen::Vector3d(1.,-1.,-1.).asDiagonal();
+    const Eigen::Matrix3d local_from_imu=a0.q.slerp(v,a1.q).toRotationMatrix()*body_flip;
+    Transform result;
+    result.rotation=local_from_imu*camera_rotation_.normalized().toRotationMatrix();
+    result.translation=(1.-u)*l0.p+u*l1.p+local_from_imu*camera_translation_;
+    return result;
+  }
+  std::optional<Transform> physical_at(double t) const {
+    const auto optical=physical_optical_at(t);if(!optical)return {};
+    const auto v=bracket(vio_,t);if(!v)return {};
+    const auto& a=vio_[*v];const auto& b=vio_[*v+1];const double u=(t-a.t)/(b.t-a.t);
+    const auto q=a.q.slerp(u,b.q);
+    const Eigen::Vector3d camera=(1.-u)*a.p+u*b.p+q*camera_translation_;
+    Transform result;
+    result.rotation=optical->rotation*(q*camera_rotation_.normalized()).toRotationMatrix().transpose();
+    result.translation=optical->translation-result.rotation*camera;
+    return result;
   }
   // Raw camera detections have not been transformed through VIO. Use the
   // source-time local history directly, with the controller's optical axes.
@@ -69,6 +104,10 @@ public:
     return result;
   }
 private:
+  bool valid_extrinsic() const {
+    return camera_translation_.allFinite() && camera_rotation_.coeffs().allFinite() &&
+      std::abs(camera_rotation_.norm()-1.)<=1e-5;
+  }
   template<class T> void append(std::deque<T> & history,T p) {
     if (!history.empty() && p.t<=history.back().t) { clear(); }
     history.push_back(std::move(p));
@@ -84,6 +123,7 @@ private:
   Eigen::Quaterniond camera_rotation_;
   std::deque<Pose> vio_;
   std::deque<LocalPose> local_;
+  std::deque<Attitude> attitude_;
   std::uint64_t generation_{};
 };
 }

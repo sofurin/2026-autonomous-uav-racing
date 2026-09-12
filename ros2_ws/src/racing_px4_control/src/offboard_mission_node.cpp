@@ -11,6 +11,7 @@
 #include <px4_msgs/msg/offboard_control_mode.hpp>
 #include <px4_msgs/msg/trajectory_setpoint.hpp>
 #include <px4_msgs/msg/vehicle_command.hpp>
+#include <px4_msgs/msg/vehicle_attitude.hpp>
 #include <px4_msgs/msg/vehicle_land_detected.hpp>
 #include <px4_msgs/msg/vehicle_local_position.hpp>
 #include <px4_msgs/msg/vehicle_status.hpp>
@@ -84,6 +85,7 @@ public:
     // Route choice and geometry admission are separate. Enabling the region
     // planner alone cannot turn nominal shadow geometry into execution authority.
     config.planner_policy.independent_aperture=declare_parameter("planner_independent_aperture",false);
+    independent_aperture_=config.planner_policy.independent_aperture;
     const bool admitted_aperture_model=declare_parameter("planner_aperture_geometry_verified",false);
     config.planner_policy.geometry_verified=config.planner_policy.independent_aperture && admitted_aperture_model;
     config.planner_policy.aperture_slab_half_depth_m=declare_parameter("planner_aperture_slab_half_depth_m",.25);
@@ -435,7 +437,8 @@ public:
       });
     gate_guidance_sub_ = create_subscription<geometry_msgs::msg::Vector3Stamped>(
       gate_guidance_topic, 10,
-      [this,independent_aperture=config.planner_policy.independent_aperture](const geometry_msgs::msg::Vector3Stamped::SharedPtr msg) {
+      [this](const geometry_msgs::msg::Vector3Stamped::SharedPtr msg) {
+        if(independent_aperture_)return; // Geometry and guidance come from one typed physical observation.
         if (!std::isfinite(msg->vector.x) || !std::isfinite(msg->vector.y) ||
           !std::isfinite(msg->vector.z) || msg->vector.z < 0.0)
         {
@@ -443,17 +446,10 @@ public:
           return;
         }
         const auto received = now();
-        auto observation_time = received;
-        if (independent_aperture) {
-          if (msg->header.stamp.sec < 0 || msg->header.stamp.nanosec >= 1000000000U) return;
-          observation_time = rclcpp::Time(msg->header.stamp, get_clock()->get_clock_type());
-          if (observation_time.nanoseconds() <= 0 || observation_time > received) return;
-        }
         telemetry_.gate_horizontal_error_m = msg->vector.x;
         telemetry_.gate_vertical_error_m = msg->vector.y;
         telemetry_.gate_forward_distance_m = msg->vector.z;
-        // Epoch freshness must follow the image, not a delayed DDS delivery.
-        last_gate_guidance_rx_ = observation_time;
+        last_gate_guidance_rx_ = received;
         gate_guidance_received_ = true;
         ++telemetry_.gate_guidance_observation_sequence;
         const GateShape expected_shape = mission_->expected_gate_shape();
@@ -470,16 +466,19 @@ public:
     gate_guidance_valid_sub_ = create_subscription<std_msgs::msg::Bool>(
       gate_guidance_valid_topic, 10,
       [this](const std_msgs::msg::Bool::SharedPtr msg) {
+        if(independent_aperture_)return;
         telemetry_.gate_guidance_valid = msg->data;
       });
     gate_centered_sub_ = create_subscription<std_msgs::msg::Bool>(
       gate_centered_topic, 10,
       [this](const std_msgs::msg::Bool::SharedPtr msg) {
+        if(independent_aperture_)return;
         telemetry_.gate_centered = msg->data;
       });
     gate_shape_sub_ = create_subscription<std_msgs::msg::String>(
       gate_shape_topic, 10,
       [this](const std_msgs::msg::String::SharedPtr msg) {
+        if(independent_aperture_)return;
         try {
           telemetry_.gate_shape = gate_shape_from_string(msg->data);
         } catch (const std::invalid_argument &) {
@@ -489,6 +488,7 @@ public:
     gate_normal_sub_ = create_subscription<geometry_msgs::msg::Vector3Stamped>(
       gate_normal_topic, 10,
       [this](const geometry_msgs::msg::Vector3Stamped::SharedPtr msg) {
+        if(independent_aperture_)return;
         // Perception publishes the gate normal pointing back toward the camera
         // in optical coordinates (right, down, forward). Negate it to obtain
         // the passage direction in body FRD coordinates.
@@ -540,6 +540,24 @@ public:
     planner_tracking_pub_=create_publisher<std_msgs::msg::Float64MultiArray>("~/planner_tracking",10);
     planner_active_pub_=create_publisher<std_msgs::msg::Bool>("~/planner_active",10);
     planner_status_pub_=create_publisher<std_msgs::msg::String>("~/planner_status",rclcpp::QoS(1).transient_local());
+    if (independent_aperture_) {
+      planner_attitude_sub_=create_subscription<px4_msgs::msg::VehicleAttitude>(
+        "/fmu/out/vehicle_attitude",rclcpp::QoS(20).best_effort(),
+        [this](px4_msgs::msg::VehicleAttitude::ConstSharedPtr m) {
+          const auto generation=planner_frame_->generation();
+          if(planner_attitude_reset_ && *planner_attitude_reset_!=m->quat_reset_counter)
+            planner_frame_->clear();
+          planner_attitude_reset_=m->quat_reset_counter;
+          planner_frame_->add_attitude({static_cast<double>(m->timestamp_sample)*1e-6,
+            Eigen::Quaterniond(m->q[0],m->q[1],m->q[2],m->q[3])});
+          if(planner_frame_->generation()!=generation) {
+            first_gate_pending_view_.reset();first_gate_view_frames_.clear();
+            telemetry_.gate_guidance_valid=false;telemetry_.gate_normal_valid=false;
+            mission_->set_planner_observation(std::nullopt);mission_->invalidate_next_gate_hint(seconds_now());
+          }
+          drain_forward_gate_frames();
+        });
+    }
     if (config.enable_planner_three_gate) {
       planner_sub_=create_subscription<racing_interfaces::msg::UnifiedPassageShadow>(
         "/planning/shadow/unified_passage_result",rclcpp::QoS(1).reliable(),
@@ -567,7 +585,7 @@ public:
           PlannerObservation o;
           o.epoch=m->target_epoch;o.track_id=m->target_id;
           o.source_time_s=rclcpp::Time(m->header.stamp,get_clock()->get_clock_type()).seconds()+planner_camera_offset;
-          const auto frame=planner_frame_->at(o.source_time_s);
+          const auto frame=independent_aperture ? planner_frame_->physical_at(o.source_time_s) : planner_frame_->at(o.source_time_s);
           if (!frame) {
             RCLCPP_DEBUG_THROTTLE(get_logger(), *get_clock(), 1000,
               "Planner observation awaiting source-time transform");
@@ -606,6 +624,10 @@ public:
             "Planner observation local=(%.3f, %.3f, %.3f), normal=(%.3f, %.3f, %.3f), age=%.3f",
             o.target[0], o.target[1], o.target[2], o.normal[0], o.normal[1], o.normal[2],
             seconds_now()-o.source_time_s);
+          if(independent_aperture && o.complete_frame) {
+            if(!anchor_first_gate_geometry(o)) {mission_->set_planner_observation(std::nullopt);return;}
+            update_physical_guidance(o,g.shape);
+          }
           mission_->set_planner_observation(std::move(o));
         });
     }
@@ -705,6 +727,30 @@ public:
   }
 
 private:
+  std::optional<PlannerFrameAdapter::Transform> planner_optical_at(double source) const {
+    return independent_aperture_ ? planner_frame_->physical_optical_at(source) : planner_frame_->optical_at(source);
+  }
+  void update_physical_guidance(const PlannerObservation& o,std::uint8_t shape) {
+    if(!o.measured_center || !telemetry_.position_valid || !std::isfinite(telemetry_.heading))return;
+    const double age=seconds_now()-o.source_time_s;if(!std::isfinite(age) || age<0. || age>.50)return;
+    const double c=std::cos(telemetry_.heading),s=std::sin(telemetry_.heading);
+    const double dx=(*o.measured_center)[0]-telemetry_.x,dy=(*o.measured_center)[1]-telemetry_.y;
+    const double forward=dx*c+dy*s;
+    if(forward<0.) {telemetry_.gate_guidance_valid=false;return;}
+    telemetry_.gate_horizontal_error_m=-dx*s+dy*c;
+    telemetry_.gate_vertical_error_m=(*o.measured_center)[2]-telemetry_.z;
+    telemetry_.gate_forward_distance_m=forward;
+    telemetry_.gate_shape=static_cast<GateShape>(shape);
+    telemetry_.gate_guidance_observation_shape=telemetry_.gate_shape;
+    ++telemetry_.gate_guidance_observation_sequence;
+    telemetry_.gate_guidance_valid=true;telemetry_.gate_centered=false;
+    last_gate_guidance_rx_=rclcpp::Time(static_cast<int64_t>(std::llround(o.source_time_s*1e9)),get_clock()->get_clock_type());
+    gate_guidance_received_=true;
+    telemetry_.gate_normal_forward=-o.normal[0]*c-o.normal[1]*s;
+    telemetry_.gate_normal_right=o.normal[0]*s-o.normal[1]*c;
+    telemetry_.gate_normal_down=-o.normal[2];
+    telemetry_.gate_normal_valid=true;gate_normal_received_=true;last_gate_normal_rx_=last_gate_guidance_rx_;
+  }
   double seconds_now() const
   {
     return now().seconds();
@@ -1046,9 +1092,9 @@ private:
     if(!planner_frame_ || !mission_) return;
     const double processed=seconds_now();
     auto ready=forward_frames_.take_ready(processed,mission_->target_epoch(),planner_frame_->generation(),
-      [this](double source){return planner_frame_->optical_at(source).has_value();});
+      [this](double source){return planner_optical_at(source).has_value();});
     for(const auto& queued:ready) {
-      const auto frame=planner_frame_->optical_at(queued.source);if(!frame)continue;
+      const auto frame=planner_optical_at(queued.source);if(!frame)continue;
       const auto shape=mission_->next_gate_preview_shape();
       const auto mask=shape==GateShape::Rectangle ? queued.payload->EVALUATED_RECTANGLE :
         shape==GateShape::Circle ? queued.payload->EVALUATED_CIRCLE : 0;
@@ -1088,7 +1134,7 @@ private:
         ++matches;
         const auto& q=raw.pose.orientation;const Eigen::Quaterniond rotation(q.w,q.x,q.y,q.z);
         if(!rotation.coeffs().allFinite() || std::abs(rotation.norm()-1.)>1e-5)continue;
-        const auto optical=planner_frame_->optical_at(o.source_time_s);if(!optical)continue;
+        const auto optical=planner_optical_at(o.source_time_s);if(!optical)continue;
         const Eigen::Vector3d center_offset=optical->rotation.transpose()*
           (*center-Eigen::Vector3d(o.measured_center->data()));
         const Eigen::Vector3d approach_normal=optical->rotation.transpose()*Eigen::Vector3d(o.normal.data());
@@ -1120,7 +1166,7 @@ private:
   };
   std::optional<PendingFirstGateView> first_gate_pending_view_;
   std::optional<Eigen::Vector3d> local_optical_point(const geometry_msgs::msg::Point& p,double source) const {
-    const auto frame=planner_frame_->optical_at(source);if(!frame)return {};
+    const auto frame=planner_optical_at(source);if(!frame)return {};
     return frame->point({p.x,p.y,p.z});
   }
   std::optional<GateViewIntrinsics> gate_view_info_;
@@ -1131,6 +1177,9 @@ private:
   SourceFrameQueue<racing_interfaces::msg::GateDetectionArray::ConstSharedPtr> forward_frames_;
   rclcpp::Publisher<std_msgs::msg::UInt32MultiArray>::SharedPtr forward_frame_queue_pub_;
   std::unique_ptr<PlannerFrameAdapter> planner_frame_;
+  bool independent_aperture_{false};
+  std::optional<std::uint8_t> planner_attitude_reset_;
+  rclcpp::Subscription<px4_msgs::msg::VehicleAttitude>::SharedPtr planner_attitude_sub_;
   rclcpp::Subscription<racing_interfaces::msg::GateDetectionArray>::SharedPtr forward_gates_sub_,supplemental_gates_sub_;
   std::future<std::pair<std::uint64_t,racing_px4_control::PlannerCrossingResult>> first_gate_job_;
   std::future<std::pair<std::uint64_t,StoppingTailPreview>> remembered_job_;

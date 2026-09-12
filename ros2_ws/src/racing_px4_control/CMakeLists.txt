@@ -46,6 +46,10 @@ ament_export_dependencies(geometry_msgs px4_msgs racing_planning rclcpp std_msgs
 
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
+  ament_add_gtest(test_physical_planner_frame test/test_physical_planner_frame.cpp)
+  target_link_libraries(test_physical_planner_frame mission_controller)
+  target_compile_definitions(test_physical_planner_frame PRIVATE
+    PHYSICAL_FRAME_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/test/data/physical_frame_20260912.txt")
   ament_add_gtest(test_aperture_region_crossing test/test_aperture_region_crossing.cpp)
   target_link_libraries(test_aperture_region_crossing mission_controller)
   ament_add_gtest(test_first_gate_target_view test/test_first_gate_target_view.cpp)
