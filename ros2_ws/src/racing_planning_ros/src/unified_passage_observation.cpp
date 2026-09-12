@@ -39,6 +39,26 @@ void choose_target(WorldPassageRegion & r) {
   r.target.setZero();for(const auto & p:r.polygon)r.target+=p;
   r.target/=static_cast<double>(r.polygon.size()); // Convex combination, inside.
 }
+racing_interfaces::msg::FullPassageSource full_source(
+    const PassageEvidence& e,uint32_t index) {
+  racing_interfaces::msg::FullPassageSource s;
+  s.version=1;s.header=e.region.header;s.source_frame_index=index;
+  s.shape=e.shape;s.model_key=e.model_key;s.nominal_budget=e.nominal_budget;
+  const auto point=[](const Eigen::Vector3d& v) {
+    geometry_msgs::msg::Point p;p.x=v.x();p.y=v.y();p.z=v.z();return p;
+  };
+  s.plane_pose.position=point(e.region.center);
+  auto& q=s.plane_pose.orientation;
+  q.w=e.region.orientation.w();q.x=e.region.orientation.x();
+  q.y=e.region.orientation.y();q.z=e.region.orientation.z();
+  s.crossing_target=point(e.region.target);
+  for(const auto& v:e.region.polygon)s.nominal_region.push_back(point(v));
+  for(const auto& v:e.opening_region)s.opening_region.push_back(point(v));
+  s.quality=e.quality;s.center_error_m=e.center_error_m;
+  s.normal_error_rad=e.normal_error_rad;s.in_plane_error_rad=e.in_plane_error_rad;
+  s.error_region_checked=e.error_region_checked;s.error_region_nonempty=e.error_region_nonempty;
+  return s;
+}
 }
 std::optional<VerifiedRigidTransformAtBatch> full_passage_event_transform(
     const racing_interfaces::msg::GateDetectionArray & full,
@@ -126,6 +146,8 @@ PassageObservationResult merge_passage_observations(const A & a,
       }
       choose_target(e.region);
       if(!o.partial)evaluate_position_budget(e,e.center_error_m);
+      if(!o.partial && e.quality>=.5)
+        e.full_source=full_source(e,full.source_frame_index());
       result.observations.push_back(std::move(e));
     }
   }
@@ -152,6 +174,9 @@ PassageObservationResult merge_passage_observations(const A & a,
           partial->region.orientation*Eigen::Vector3d(v[0],v[1],0.));
         partial->source_mask=3;partial->region.complete_frame=true;
         partial->center_error_m=std::max(partial->center_error_m,e.center_error_m);
+        // Preserve the complete source in its own plane, independently of
+        // this narrower partial-frame intersection and its unknown angles.
+        partial->full_source=e.full_source;
         // A full observation cannot supply the missing partial angular bound.
         evaluate_position_budget(*partial,partial->center_error_m);choose_target(partial->region);
       }

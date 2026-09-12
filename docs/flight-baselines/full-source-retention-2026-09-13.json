@@ -1,0 +1,126 @@
+{
+  "producer_cpp_tests": 26,
+  "control_cpp_tests": 388,
+  "runtime_summary": {
+    "full_partial_share_identity_and_support": true,
+    "same_image_counted_once": true,
+    "current_full_source_preserved_without_replacing_partial_constraints": true,
+    "past_full_source_not_retimestamped_as_current": true,
+    "one_two_three_gate_prefix": true,
+    "one_minco_entry": true,
+    "duplicate_clears_then_recovers": true,
+    "missing_region_clears": true,
+    "delayed_vio_preserves_support_without_old_plan": true,
+    "epoch_resets_identity": true,
+    "expiry_and_late_subscriber_clear": true,
+    "disabled_has_no_sensor_inputs": true,
+    "newest_absence_supersedes_queued_geometry": true,
+    "shape_change_clears": true,
+    "wrong_stamp_join_rejected": true,
+    "next_gate_cannot_replace_target": true,
+    "nearby_hypotheses_rejected": true,
+    "unmatched_input_expires": true,
+    "queue_overflow_rejected": true,
+    "clock_rollback_latches_fault": true,
+    "invalid_shape_blocks_until_valid_shape": true,
+    "newer_unpaired_input_does_not_starve_completed_event": true,
+    "narrowing_and_negative_configuration_rejected": true,
+    "no_flight_output": true,
+    "path_clearance_checked": false
+  },
+  "control_ros": {
+    "adopted": true,
+    "candidate_approached": false,
+    "completed_gates": 3,
+    "state": "gate_cross",
+    "planner_status": "planner_crossing_completed",
+    "handoff_metrics": {
+      "clear_to_handoff_s": 0.09499025344848633,
+      "minimum_speed_m_s": 0.48924198746681213,
+      "maximum_position_step_m": 0.011534333229064941,
+      "maximum_velocity_step_m_s": 0.008758246898651123
+    },
+    "brief_view_sources": [],
+    "partial_source_count": 0,
+    "source_frame_queue": [],
+    "automatic_arm_command_seen": false,
+    "events": [
+      {
+        "t": 1789230010.5262506,
+        "state": "wait_for_arm"
+      },
+      {
+        "t": 1789230010.5689778,
+        "state": "wait_for_offboard"
+      },
+      {
+        "t": 1789230010.5865824,
+        "state": "takeoff"
+      },
+      {
+        "t": 1789230010.5866182,
+        "planner": "waiting_for_verified_observation"
+      },
+      {
+        "t": 1789230010.6042068,
+        "state": "gate_search_hold"
+      },
+      {
+        "t": 1789230010.6042438,
+        "planner": "first_gate_plan_waiting_for_activation"
+      },
+      {
+        "t": 1789230010.62174,
+        "state": "gate_align"
+      },
+      {
+        "t": 1789230010.8083994,
+        "state": "gate_cross"
+      },
+      {
+        "t": 1789230010.808472,
+        "planner": "first_gate_planned_crossing_executing"
+      },
+      {
+        "t": 1789230013.8854313,
+        "state": "post_gate_acquire"
+      },
+      {
+        "t": 1789230013.88552,
+        "planner": "acquiring_next_gate_on_stopping_tail"
+      },
+      {
+        "t": 1789230013.9803767,
+        "state": "gate_cross"
+      },
+      {
+        "t": 1789230013.9804215,
+        "planner": "continuous_handoff_executing_gate_2"
+      },
+      {
+        "t": 1789230017.5891027,
+        "state": "post_gate_acquire"
+      },
+      {
+        "t": 1789230017.5891538,
+        "planner": "acquiring_next_gate_on_stopping_tail"
+      },
+      {
+        "t": 1789230017.7004998,
+        "state": "gate_cross"
+      },
+      {
+        "t": 1789230017.7005374,
+        "planner": "continuous_handoff_executing_gate_3"
+      },
+      {
+        "t": 1789230022.7194743,
+        "planner": "planner_crossing_completed"
+      }
+    ],
+    "setpoint_count": 611
+  },
+  "flight_executor_consumes_full_source": false,
+  "nuc_deployed": false,
+  "scope": "Source-preservation and interface-compatibility validation; no flight improvement claim."
+}

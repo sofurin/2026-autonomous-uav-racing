@@ -1,5 +1,6 @@
 #include "racing_planning_ros/unified_passage_minco.hpp"
 #include <gtest/gtest.h>
+#include <limits>
 namespace {
 using namespace racing_planning_ros;
 using A=racing_interfaces::msg::PartialPassageAssessment;
@@ -36,6 +37,74 @@ PassageStoreResult prefix(const SealedOpenVinsEventState & state,int count) {
 racing_planning::RollingMincoShadowPolicy policy() {
   racing_planning::RollingMincoShadowPolicy p;p.nominal_speed_m_s=1.;p.minimum_piece_duration_s=.25;
   p.maximum_piece_duration_s=3.;p.maximum_total_duration_s=10.;p.post_terminal_stop_distance_m=.5;return p;
+}
+PassageStoreResult prefix_with_full_source(const SealedOpenVinsEventState& state) {
+  auto records=prefix(state,1);auto& e=records.prefix.front().evidence;
+  e.region.complete_frame=true;e.source_mask=3;
+  e.normal_error_rad=e.in_plane_error_rad=-1.;
+  auto& b=e.nominal_budget;b.version=1;b.body_width_m=.4;b.body_height_m=.2;
+  b.tracking_error_m=.02;b.safety_margin_m=.05;
+  auto& s=e.full_source;s.version=1;s.header=e.region.header;s.source_frame_index=137;
+  s.shape=1;s.model_key=e.model_key;s.nominal_budget=b;
+  s.plane_pose.position.z=1.;s.plane_pose.orientation.x=1.;s.plane_pose.orientation.w=0.;
+  s.crossing_target.z=1.;s.quality=.9;s.center_error_m=.1;s.normal_error_rad=.03;
+  s.in_plane_error_rad=-1.;s.error_region_checked=s.error_region_nonempty=true;
+  for(auto xy:{std::array<double,2>{-.33,.18},{.33,.18},{.33,-.18},{-.33,-.18}}) {
+    geometry_msgs::msg::Point p;p.x=xy[0];p.y=xy[1];p.z=1.;s.nominal_region.push_back(p);
+    p.x*=.6/.33;p.y*=.35/.18;s.opening_region.push_back(p);
+  }
+  return records;
+}
+TEST(UnifiedPassageMinco,PreservesFullSourceWithoutReplacingCombinedConstraints) {
+  auto a=assessment();auto state=state_for(a);auto records=prefix_with_full_source(state);
+  const auto& e=records.prefix.front().evidence;
+  ASSERT_TRUE(valid_full_passage_source(e));
+  const auto result=build_unified_passage_minco(a,records,state,policy());
+  ASSERT_EQ(result.status,result.STATUS_CANDIDATE_BUILT);
+  ASSERT_EQ(result.planned_gates.size(),1U);
+  const auto& g=result.planned_gates.front();
+  EXPECT_EQ(g.full_source,e.full_source);
+  EXPECT_EQ(g.full_source.source_frame_index,137U);
+  EXPECT_EQ(g.nominal_region.size(),4U);
+  EXPECT_DOUBLE_EQ(g.nominal_region.front().x,-.2);
+  EXPECT_DOUBLE_EQ(g.full_source.nominal_region.front().x,-.33);
+  EXPECT_LT(g.normal_error_rad,0.);EXPECT_GT(g.full_source.normal_error_rad,0.);
+  EXPECT_EQ(g.opening_region_version,0);EXPECT_TRUE(g.opening_region.empty());
+  EXPECT_FALSE(result.path_clearance_checked);EXPECT_FALSE(result.crossing_authorized);
+}
+TEST(UnifiedPassageMinco,RejectsStaleConflictingOrWidenedFullSourceInStoreAndPublisher) {
+  auto a=assessment();auto state=state_for(a);
+  for(int fault=0;fault<17;++fault) {
+    auto records=prefix_with_full_source(state);auto& e=records.prefix.front().evidence;
+    auto& s=e.full_source;
+    if(fault==0)s.header.stamp.nanosec+=1;
+    if(fault==1)s.header.frame_id="other";
+    if(fault==2)s.shape=2;
+    if(fault==3)s.model_key="other-model";
+    if(fault==4)s.nominal_budget.tracking_error_m+=.01;
+    if(fault==5)s.normal_error_rad=std::numeric_limits<double>::quiet_NaN();
+    if(fault==6)s.plane_pose.orientation.x=2.;
+    if(fault==7)s.plane_pose.position.z+=.4;
+    if(fault==8)s.opening_region.front().z+=.1;
+    if(fault==9)e.region.polygon.front().x()=-.5;
+    if(fault==10)s.version=2;
+    if(fault==11)s.version=0;
+    if(fault==12)e.source_mask=2;
+    if(fault==13)s.crossing_target.x=2.;
+    if(fault==14)e.source_mask=1; // full-only record must equal its own source
+    if(fault==15) {
+      e.nominal_budget=racing_interfaces::msg::NominalApertureBudget{};
+      s.nominal_budget=e.nominal_budget;
+    }
+    if(fault==16)s.crossing_target.z+=.1;
+    EXPECT_FALSE(valid_full_passage_source(e))<<fault;
+    UnifiedPassageStore store;store.reset(1);
+    EXPECT_EQ(store.observe(e.region.header,1,1,{e},Eigen::Vector3d::Zero(),10.,1.).status,
+              PassageStoreStatus::InvalidInput)<<fault;
+    const auto result=build_unified_passage_minco(a,records,state,policy());
+    EXPECT_EQ(result.status,result.STATUS_INVALID_INPUT)<<fault;
+    EXPECT_TRUE(result.planned_gates.empty())<<fault;
+  }
 }
 TEST(UnifiedPassageMinco, OneTwoThreeGatesUseOneBackendAndAllCrossingKnots) {
   auto a=assessment();auto s=state_for(a);

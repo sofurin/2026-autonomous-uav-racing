@@ -26,6 +26,62 @@ bool valid_nominal_aperture_budget(const racing_interfaces::msg::NominalAperture
     std::isfinite(b.tracking_error_m) && b.tracking_error_m>=0. &&
     std::isfinite(b.safety_margin_m) && b.safety_margin_m>=0.;
 }
+bool valid_full_passage_source(const PassageEvidence& e) {
+  using Source=racing_interfaces::msg::FullPassageSource;
+  const auto& s=e.full_source;
+  if(s.version==0)return s==Source{};
+  if(s.version!=1 || !(e.source_mask&1) || !e.region.complete_frame ||
+      s.header!=e.region.header || !ros_event_time_token(s.header.stamp) ||
+      s.shape!=e.shape || s.model_key!=e.model_key || s.nominal_budget!=e.nominal_budget ||
+      (s.shape!=1 && s.shape!=2) || s.model_key.empty() || s.model_key.size()>2048 ||
+      s.nominal_budget.version!=1 || !valid_nominal_aperture_budget(s.nominal_budget) ||
+      !std::isfinite(s.quality) || s.quality<.5 || s.quality>1. ||
+      !std::isfinite(s.center_error_m) || s.center_error_m<0. ||
+      !std::isfinite(s.normal_error_rad) || s.normal_error_rad<0. ||
+      !std::isfinite(s.in_plane_error_rad) ||
+      (s.error_region_nonempty && !s.error_region_checked))return false;
+  const auto vector=[](const geometry_msgs::msg::Point& p) {return Eigen::Vector3d(p.x,p.y,p.z);};
+  PassageEvidence full;full.region.header=s.header;full.region.complete_frame=true;
+  full.source_mask=1;full.opening_region_version=1;
+  full.region.center=vector(s.plane_pose.position);full.region.target=vector(s.crossing_target);
+  const auto& q=s.plane_pose.orientation;
+  full.region.orientation=Eigen::Quaterniond(q.w,q.x,q.y,q.z);
+  for(const auto& p:s.nominal_region)full.region.polygon.push_back(vector(p));
+  for(const auto& p:s.opening_region)full.opening_region.push_back(vector(p));
+  if(e.source_mask==1) {
+    // With no partial merge the parent IS this full source, not a second
+    // nearby pose that can be substituted while retaining its identity.
+    if((e.region.center.array()!=full.region.center.array()).any() ||
+        (e.region.target.array()!=full.region.target.array()).any() ||
+        (e.region.orientation.coeffs().array()!=full.region.orientation.coeffs().array()).any() ||
+        e.opening_region_version!=1 || e.region.polygon!=full.region.polygon ||
+        e.opening_region!=full.opening_region || e.quality!=s.quality ||
+        e.center_error_m!=s.center_error_m || e.normal_error_rad!=s.normal_error_rad ||
+        e.in_plane_error_rad!=s.in_plane_error_rad ||
+        e.error_region_checked!=s.error_region_checked ||
+        e.error_region_nonempty!=s.error_region_nonempty)return false;
+  }
+  if(!valid_passage_opening(full) ||
+      common_nominal_passage_region(full.region,full.region).status!=ConditionalRegionStatus::Nonempty ||
+      common_nominal_passage_region(e.region,full.region).status!=ConditionalRegionStatus::Nonempty)
+    return false;
+  // Projection along the combined region's crossing lines. The retained
+  // source must contain the combined nominal polygon; it cannot widen it.
+  const auto contains=[&](const Eigen::Vector3d& point,const Eigen::Vector3d& normal) {
+    for(size_t i=0;i<full.region.polygon.size();++i) {
+      const auto& a=full.region.polygon[i];
+      const Eigen::Vector3d edge=full.region.polygon[(i+1)%full.region.polygon.size()]-a;
+      if(edge.cross(point-a).dot(normal)<-1e-8)return false;
+    }
+    return true;
+  };
+  const Eigen::Vector3d full_normal=full.region.orientation*Eigen::Vector3d::UnitZ();
+  if(std::abs((full.region.target-full.region.center).dot(full_normal))>1e-7 ||
+      !contains(full.region.target,full_normal))return false;
+  const Eigen::Vector3d normal=e.region.orientation*Eigen::Vector3d::UnitZ();
+  for(const auto& p:e.region.polygon)if(!contains(p,normal))return false;
+  return true;
+}
 namespace {
 double seconds(const std_msgs::msg::Header & h) {return h.stamp.sec+h.stamp.nanosec*1e-9;}
 Eigen::Vector3d normal(const PassageEvidence & e) {return e.region.orientation*Eigen::Vector3d::UnitZ();}
@@ -41,7 +97,7 @@ bool compatible(const PassageEvidence & a,const PassageEvidence & b) {
     a.region.orientation.angularDistance(b.region.orientation*reverse))<=.2;
 }
 bool valid(const PassageEvidence & e,const std_msgs::msg::Header & h) {
-  if(!valid_passage_opening(e) || !valid_nominal_aperture_budget(e.nominal_budget) || e.region.header!=h || (e.shape!=1 && e.shape!=2) || e.source_mask<1 || e.source_mask>3 ||
+  if(!valid_full_passage_source(e) || !valid_passage_opening(e) || !valid_nominal_aperture_budget(e.nominal_budget) || e.region.header!=h || (e.shape!=1 && e.shape!=2) || e.source_mask<1 || e.source_mask>3 ||
       e.model_key.empty() || e.model_key.size()>2048 || !std::isfinite(e.quality) ||
       e.quality<0. || e.quality>1. || !std::isfinite(e.center_error_m) ||
       !std::isfinite(e.normal_error_rad) || !std::isfinite(e.in_plane_error_rad) ||

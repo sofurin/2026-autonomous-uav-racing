@@ -2,6 +2,7 @@
 #include "racing_planning_ros/world_passage_region.hpp"
 #include <memory>
 #include <racing_interfaces/msg/nominal_aperture_budget.hpp>
+#include <racing_interfaces/msg/full_passage_source.hpp>
 #include <string>
 
 namespace racing_planning_ros {
@@ -15,7 +16,9 @@ struct PassageEvidence {
   racing_interfaces::msg::NominalApertureBudget nominal_budget;
   uint8_t opening_region_version=0;
   std::vector<Eigen::Vector3d> opening_region;
+  racing_interfaces::msg::FullPassageSource full_source;
 };
+bool valid_full_passage_source(const PassageEvidence& evidence);
 bool valid_passage_opening(const PassageEvidence& evidence);
 // Unknown all-zero ledgers may remain shadow diagnostics, but grant no credit.
 bool valid_nominal_aperture_budget(const racing_interfaces::msg::NominalApertureBudget& budget);

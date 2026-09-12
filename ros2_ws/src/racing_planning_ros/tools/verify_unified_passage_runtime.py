@@ -89,7 +89,12 @@ try:
     identity=first.target_id;assert first.planned_gates[0].support_samples==3
     full=send(10_400_000_000,4,False,1);assert full.status==M.STATUS_CANDIDATE_BUILT
     assert full.target_id==identity and full.planned_gates[0].support_samples==4
+    reference=full.planned_gates[0].full_source
+    assert reference.version==1 and reference.header==full.header
+    assert reference.source_frame_index==4 and len(reference.opening_region)==4
+    assert reference.normal_error_rad>0 and reference.in_plane_error_rad<0
     partial=send(10_500_000_000,5,True,0);assert partial.status==M.STATUS_CANDIDATE_BUILT and partial.target_id==identity
+    assert partial.planned_gates[0].full_source.version==0, 'old complete source relabeled current'
     for i in (6,7,8):two=send(10_000_000_000+i*100_000_000,i,False,2)
     assert len(two.planned_gates)==2 and len(two.trajectory_samples)==97
     for i in (9,10,11):three=send(10_000_000_000+i*100_000_000,i,False,3)
@@ -97,6 +102,12 @@ try:
     both=send(11_200_000_000,12,True,3)
     assert both.target_id==identity and both.planned_gates[0].source_mask==3
     assert both.planned_gates[0].support_samples==12,'same image counted twice'
+    fused=both.planned_gates[0];reference=fused.full_source
+    assert reference.version==1 and reference.header==both.header
+    assert reference.source_frame_index==12 and len(reference.opening_region)==4
+    assert reference.normal_error_rad>0 and fused.normal_error_rad<0
+    assert fused.opening_region_version==0 and not fused.opening_region
+    assert fused.nominal_region!=reference.nominal_region, 'partial restriction was lost'
     # Duplicate image must clear output and support, then recover the same ID.
     duplicate=send(11_200_000_000,12,True,3);cleared(duplicate)
     for i in (13,14,15):recovered=send(10_000_000_000+i*100_000_000,i,True,0)
@@ -190,6 +201,8 @@ try:
         process=subprocess.Popen(args+['-p',override],stdout=log,stderr=subprocess.STDOUT)
         assert process.wait(timeout=5)==1,'invalid configuration was accepted: '+override
     report=dict(full_partial_share_identity_and_support=True,same_image_counted_once=True,
+      current_full_source_preserved_without_replacing_partial_constraints=True,
+      past_full_source_not_retimestamped_as_current=True,
       one_two_three_gate_prefix=True,one_minco_entry=True,duplicate_clears_then_recovers=True,
       missing_region_clears=True,delayed_vio_preserves_support_without_old_plan=True,
       epoch_resets_identity=True,expiry_and_late_subscriber_clear=True,disabled_has_no_sensor_inputs=True,

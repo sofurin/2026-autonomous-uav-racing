@@ -25,3 +25,7 @@ racing_interfaces/NominalApertureBudget nominal_budget
 # Version 0 requires empty geometry; partial/fused regions cannot be expanded.
 uint8 opening_region_version
 geometry_msgs/Point[<=32] opening_region
+
+# Preserve complete evidence independently when a partial observation narrows
+# the current record. Never expand nominal_region by substituting this source.
+racing_interfaces/FullPassageSource full_source

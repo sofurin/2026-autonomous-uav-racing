@@ -48,6 +48,15 @@ TEST(UnifiedPassageObservation, OneImageWithFullAndPartialIsOneEvidenceItem) {
   ASSERT_EQ(r.status,PassageObservationStatus::Accepted);ASSERT_EQ(r.observations.size(),1U);
   EXPECT_EQ(r.observations[0].source_mask,3);EXPECT_TRUE(r.observations[0].region.complete_frame);
   EXPECT_LT(r.observations[0].in_plane_error_rad,0.);
+  const auto& source=r.observations[0].full_source;
+  EXPECT_EQ(source.version,1);
+  EXPECT_GT(source.normal_error_rad,0.);
+  EXPECT_LT(source.in_plane_error_rad,0.);
+  EXPECT_EQ(source.header,s.world_header());
+  EXPECT_EQ(source.opening_region.size(),4U);
+  // Retaining the complete source must not erase the narrower partial region.
+  EXPECT_EQ(r.observations[0].opening_region_version,0);
+  EXPECT_TRUE(r.observations[0].opening_region.empty());
 }
 TEST(UnifiedPassageObservation, FullOnlyAndPartialOnlyUseTheSameModelKey) {
   auto a=assessment();auto s=state_for(a);auto b=batch(a);auto c=converted(b,s);
@@ -65,6 +74,9 @@ TEST(UnifiedPassageObservation, FullOnlyAndPartialOnlyUseTheSameModelKey) {
   EXPECT_TRUE(partial.observations[0].opening_region.empty());
   auto merged=merge_passage_observations(assessment(),c,s);
   ASSERT_EQ(merged.observations.size(),1U);
+  EXPECT_EQ(full.observations[0].full_source.version,1);
+  EXPECT_EQ(merged.observations[0].full_source,full.observations[0].full_source);
+  EXPECT_EQ(partial.observations[0].full_source.version,0);
   for(const auto* e:{&full.observations[0],&partial.observations[0],&merged.observations[0]}) {
     EXPECT_EQ(e->nominal_budget.version,1);
     EXPECT_DOUBLE_EQ(e->nominal_budget.body_width_m,.4);
@@ -116,6 +128,23 @@ TEST(UnifiedPassageObservation, SameCameraEventAllowsIndependentProducerCounters
   EXPECT_EQ(result.observations[0].source_mask,3);
   EXPECT_EQ(a.source_frame_index,98U);
   EXPECT_EQ(c.source_frame_index(),100U);
+  EXPECT_EQ(result.observations[0].full_source.source_frame_index,100U);
+}
+TEST(UnifiedPassageObservation,FullSourceKeepsItsOwnPlaneWhenPartialPlaneDiffers) {
+  auto a=assessment();auto s=state_for(a);auto c=converted(batch(a),s);
+  a.plane_pose.position.z+=.04;
+  a.target_point.z+=.04;a.preferred_point.z+=.04;
+  for(auto& p:a.feasible_polygon)p.z+=.04;
+  const auto r=merge_passage_observations(a,c,s);
+  ASSERT_EQ(r.status,PassageObservationStatus::Accepted);
+  ASSERT_EQ(r.observations.size(),1U);
+  const auto& e=r.observations[0];
+  EXPECT_NEAR(e.region.center.z(),2.04,1e-12);
+  EXPECT_EQ(e.full_source.version,1);
+  EXPECT_DOUBLE_EQ(e.full_source.plane_pose.position.z,2.);
+  EXPECT_GT(e.full_source.normal_error_rad,0.);
+  EXPECT_LT(e.normal_error_rad,0.);
+  for(const auto& p:e.full_source.opening_region)EXPECT_DOUBLE_EQ(p.z,2.);
 }
 TEST(UnifiedPassageObservation, DifferentCameraEventsCannotBeJoinedEvenWithSameCounter) {
   auto a=assessment();auto s=state_for(a);
