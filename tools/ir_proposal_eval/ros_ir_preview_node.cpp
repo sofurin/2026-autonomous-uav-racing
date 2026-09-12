@@ -1,3 +1,4 @@
+#include "compressed_depth_encoding.hpp"
 // Diagnostic evidence plus opt-in measured-circle supplements for the preview join.
 // Never publishes the current-target guidance or flight-command topics.
 #include "ir_roi_adapter.hpp"
@@ -124,7 +125,7 @@ class IrPreview : public rclcpp::Node {
     const auto started=Steady::now();const auto started_ns=clock_ns();
     if(started_ns<source || started_ns-source>150000000){dropped_+=2;last_rejection_="stale_before_processing";return;}
     try {
-      if(ir.image->format.find("jpeg")==std::string::npos || depth.image->format.find("16UC1; compressedDepth png")==std::string::npos || depth.image->data.size()<20)
+      if(ir.image->format.find("jpeg")==std::string::npos || !ir_roi_adapter::is_supported_compressed_depth_format(depth.image->format) || depth.image->data.size()<20)
         throw std::runtime_error("unsupported compressed image encoding");
       static const uint8_t png[8]={137,80,78,71,13,10,26,10};
       if(!std::equal(png,png+8,depth.image->data.begin()+12))throw std::runtime_error("missing compressedDepth PNG header");

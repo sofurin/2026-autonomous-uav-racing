@@ -89,3 +89,7 @@ if(BUILD_ROS_IR_PREVIEW)
   add_test(NAME preview_frame_join COMMAND test_preview_frame_join)
 
 endif()
+
+add_executable(test_compressed_depth_encoding test_compressed_depth_encoding.cpp)
+target_link_libraries(test_compressed_depth_encoding PRIVATE GTest::gtest_main)
+add_test(NAME compressed_depth_encoding COMMAND test_compressed_depth_encoding)
