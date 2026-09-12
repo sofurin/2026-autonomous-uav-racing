@@ -2200,7 +2200,13 @@ std::optional<RememberedHandoffRequest> MissionController::take_remembered_hando
   PlannerObservation current;current.epoch=*current_epoch;current.track_id=static_cast<std::uint64_t>(*current_epoch)+1;
   current.target={active_gate_center_.x_m,active_gate_center_.y_m,active_gate_center_z_};
   current.normal={-active_gate_direction_x_,-active_gate_direction_y_,-active_gate_direction_z_};
-  for(double lead=.10;lead<=.60;lead+=.02) {
+  // Repeated recovery requests can otherwise choose a seam earlier than the
+  // worker can finish, then miss it again. Give full-evidence retries a bounded
+  // extra lead; partial observations retain their separate freshness horizon.
+  const unsigned retries=next->source_time_s>remembered_last_source_s_ ?
+    0U : std::min(remembered_recovery_requests_,2U);
+  const double minimum_lead=recovering && next->complete_frame ? .10+.10*retries : .10;
+  for(double lead=minimum_lead;lead<=.60;lead+=.02) {
     const auto seam=planner_witness_->trajectory().sample_at(planner_elapsed_s_+lead);
     if(!seam) break;
     double along=0.;for(int i=0;i<3;++i)along+=(seam->translation.position[i]-current.target[i])*(-current.normal[i]);

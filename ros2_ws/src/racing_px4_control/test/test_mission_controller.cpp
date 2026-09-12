@@ -7569,3 +7569,52 @@ TEST(MissionController, PreparedHandoffDoesNotLoseSeamToStateTransitionTick) {
   }
   EXPECT_EQ(opportunities,2U);
 }
+
+TEST(MissionController, LateConfirmationRecoversAcrossWorkerAndVisualDelays) {
+  for(double worker_delay:{.04,.08,.12,.20}) for(double guidance_delay:{0.,.1,.3,.6}) {
+    auto f=candidate_approach_flight();
+    const auto approach=two_frame_candidate_request(f);ASSERT_TRUE(approach);
+    auto ready=racing_px4_control::prepare_stopping_tail_preview(approach->active,
+      approach->current,approach->next,approach->elapsed_s,approach->lead_s,
+      approach->now_s,approach->policy,true);ASSERT_TRUE(ready.witness);
+    f.mission.submit_remembered_handoff(approach->id,std::move(ready));
+    const double start=f.now;unsigned extra=0,requests=0;double clear=-1.,approached=-1.,cross=-1.;
+    std::optional<racing_px4_control::StoppingTailPreview> pending;std::uint64_t id=0;double due=0.;
+    for(int i=0;i<3000 && f.mission.target_epoch()<2;++i) {
+      if(pending && f.now>=due) {f.mission.submit_remembered_handoff(id,std::move(*pending));pending.reset();}
+      const unsigned epoch=f.mission.target_epoch();
+      const bool visible=epoch==0 || (clear>=0 && f.now-clear>=guidance_delay);
+      f.observe(epoch,visible);
+      if(epoch==1 && visible) {
+        f.telemetry.gate_horizontal_error_m=.2-f.telemetry.y;
+        f.telemetry.gate_vertical_error_m=-1.5-f.telemetry.z;
+        auto observation=trial_observation(1,f.now);observation.target={3.,.2,-1.5};
+        f.mission.set_planner_observation(observation);
+      }
+      const auto output=f.update();
+      ASSERT_NE(f.mission.state(),MissionState::AbortLanding)<<f.mission.reason();
+      if(epoch==0 && f.mission.target_epoch()==1)clear=f.now;
+      if(approached<0 && f.mission.planner_status()=="candidate_approach_executing_gate_2")approached=f.now;
+      if(cross<0 && f.mission.target_epoch()==1 && f.mission.state()==MissionState::GateCross)cross=f.now;
+      if(f.mission.state()==MissionState::GateCross && f.mission.target_epoch()==0 &&
+         ((extra==0 && f.now-start>=.08) || (extra==1 && f.telemetry.x>=1.30))) {
+        f.mission.observe_forward_gates(f.now,f.now,{remembered_detection(f.now)},f.telemetry);++extra;
+      }
+      if(!pending)if(auto r=f.mission.take_remembered_handoff_request(f.now,f.telemetry)) {
+        ++requests;id=r->id;due=f.now+worker_delay;
+        pending=racing_px4_control::prepare_stopping_tail_preview(r->active,r->current,
+          r->next,r->elapsed_s,r->lead_s,r->now_s,r->policy,r->approach_only);
+        ASSERT_TRUE(pending->witness)<<pending->reason;
+      }
+    }
+    EXPECT_EQ(f.mission.target_epoch(),2U)<<f.mission.planner_status();
+    if(worker_delay==.12 && guidance_delay>0.) {
+      // Previously all three 100 ms recovery seams were missed by this
+      // 120 ms worker, and the fallback finished the next gate around 7.9 s.
+      EXPECT_LE(requests,3U);EXPECT_LT(f.now,7.25);
+    }
+    if(worker_delay<=.08) {EXPECT_EQ(requests,1U);EXPECT_LT(f.now,7.05);}
+    std::cout<<"LATE_TOTAL delay="<<worker_delay<<" guidance_delay="<<guidance_delay<<" clear="<<clear<<" approach="<<approached
+      <<" cross="<<cross<<" finish="<<f.now<<" requests="<<requests<<'\n';
+  }
+}
