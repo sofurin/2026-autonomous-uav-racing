@@ -1,0 +1,168 @@
+{
+  "analyzed_source_publications": 35,
+  "skipped": {
+    "shape_1_mask_3": 57,
+    "shape_2_mask_1": 59
+  },
+  "angular_bounds_known": 0,
+  "confirmed_body_size_m": [
+    0.4,
+    0.4,
+    0.2
+  ],
+  "measured_body_size_m": [
+    0.33,
+    0.33,
+    0.15
+  ],
+  "body_center_offset_assumption_m": [
+    0.0,
+    0.0,
+    0.0
+  ],
+  "input_sha256": {
+    "/home/lenovo/uav/analysis/flight-276e6f8-20260912/shadow_candidates.json": "ceb15fb9fa296206db8ffb5c55b517a76d1568aa67e444582616beef0113eadf",
+    "/tmp/aperture-budget-recorded-audit.json": "74216713241154656401dc6aa7b7b87773fe471e4ae0d381ffb1ff84607ab2cf"
+  },
+  "summary": {
+    "fixed_plane": {
+      "projected_height_m": {
+        "minimum": 0.4,
+        "median": 0.4,
+        "maximum": 0.4
+      },
+      "geometric_region_positive": 35,
+      "tracking_scenarios": {
+        "0.02": {
+          "position_region_positive": 0,
+          "minimum_opening_height_m": {
+            "minimum": 0.8259608316977518,
+            "median": 0.8605491883417848,
+            "maximum": 0.9715729443027735
+          }
+        },
+        "0.08": {
+          "position_region_positive": 0,
+          "minimum_opening_height_m": {
+            "minimum": 0.9459608316977518,
+            "median": 0.9805491883417848,
+            "maximum": 1.0915729443027735
+          }
+        },
+        "0.16": {
+          "position_region_positive": 0,
+          "minimum_opening_height_m": {
+            "minimum": 1.1059608316977518,
+            "median": 1.1405491883417849,
+            "maximum": 1.2515729443027737
+          }
+        }
+      }
+    },
+    "confirmed_snapshot": {
+      "projected_height_m": {
+        "minimum": 0.20533592332771036,
+        "median": 0.21910442953417233,
+        "maximum": 0.2633698231472186
+      },
+      "geometric_region_positive": 35,
+      "tracking_scenarios": {
+        "0.02": {
+          "position_region_positive": 22,
+          "minimum_opening_height_m": {
+            "minimum": 0.6407863119040955,
+            "median": 0.6798196948527823,
+            "maximum": 0.8011365230726233
+          }
+        },
+        "0.08": {
+          "position_region_positive": 0,
+          "minimum_opening_height_m": {
+            "minimum": 0.7607863119040954,
+            "median": 0.7998196948527823,
+            "maximum": 0.9211365230726232
+          }
+        },
+        "0.16": {
+          "position_region_positive": 0,
+          "minimum_opening_height_m": {
+            "minimum": 0.9207863119040955,
+            "median": 0.9598196948527822,
+            "maximum": 1.0811365230726233
+          }
+        }
+      }
+    },
+    "confirmed_rotation_ball_5deg": {
+      "projected_height_m": {
+        "minimum": 0.2536903934160938,
+        "median": 0.2669526928489999,
+        "maximum": 0.30935389074893027
+      },
+      "geometric_region_positive": 35,
+      "tracking_scenarios": {
+        "0.02": {
+          "position_region_positive": 6,
+          "minimum_opening_height_m": {
+            "minimum": 0.6888375494548535,
+            "median": 0.7276616458602363,
+            "maximum": 0.8485774862706501
+          }
+        },
+        "0.08": {
+          "position_region_positive": 0,
+          "minimum_opening_height_m": {
+            "minimum": 0.8088375494548535,
+            "median": 0.8476616458602363,
+            "maximum": 0.9685774862706501
+          }
+        },
+        "0.16": {
+          "position_region_positive": 0,
+          "minimum_opening_height_m": {
+            "minimum": 0.9688375494548536,
+            "median": 1.007661645860236,
+            "maximum": 1.1285774862706501
+          }
+        }
+      }
+    },
+    "measured_snapshot": {
+      "projected_height_m": {
+        "minimum": 0.1544029805727075,
+        "median": 0.16577234732626406,
+        "maximum": 0.20244571220431198
+      },
+      "geometric_region_positive": 35,
+      "tracking_scenarios": {
+        "0.02": {
+          "position_region_positive": 27,
+          "minimum_opening_height_m": {
+            "minimum": 0.5882490138501602,
+            "median": 0.6264587519172301,
+            "maximum": 0.7459926776064836
+          }
+        },
+        "0.08": {
+          "position_region_positive": 0,
+          "minimum_opening_height_m": {
+            "minimum": 0.70824901385016,
+            "median": 0.7464587519172301,
+            "maximum": 0.8659926776064835
+          }
+        },
+        "0.16": {
+          "position_region_positive": 0,
+          "minimum_opening_height_m": {
+            "minimum": 0.8682490138501602,
+            "median": 0.90645875191723,
+            "maximum": 1.0259926776064836
+          }
+        }
+      }
+    }
+  },
+  "path_clearance_checked": false,
+  "crossing_authorized": false,
+  "scope": "Source-time VIO IMU/body axes and approximate coincident origin, assumed opening only. No future attitude, target/path admission or angular-error clearance. Publications are not independent physical trials."
+}
