@@ -642,3 +642,46 @@ TEST(ForwardGatePreviewTracker, ChangingOrdinalOrShapeCannotReusePreviousGateEvi
   tracker.observe(std::numeric_limits<unsigned>::max(),gates()[0].target,0.,10.8,10.81,{d},2);
   EXPECT_FALSE(tracker.confirmed(10.81));
 }
+
+TEST(ForwardGatePreviewTracker, StableIdentitySurvivesTemporaryLossOfTightCandidate) {
+  for(unsigned shape:{1u,2u}) {
+    SCOPED_TRACE(shape);ForwardGatePreviewTracker tracker;
+    PreviewDetection d;d.gate=gates()[1];d.shape=shape;d.quality=.8;
+    const auto observe=[&](double t,double dz) {
+      auto v=d;v.gate.target[2]+=dz;
+      tracker.observe(0,gates()[0].target,0.,t,t+.01,{v},shape);
+    };
+    observe(10.,0.);observe(10.04,0.);
+    const auto candidate=tracker.approach_candidate(10.05);ASSERT_TRUE(candidate);
+    observe(10.10,.09); // Too noisy for 8 cm candidate, still same 15 cm track.
+    EXPECT_FALSE(tracker.approach_candidate(10.11));
+    EXPECT_FALSE(tracker.confirmed(10.11));
+    observe(10.42,.09); // Existing 0.4 s/4-view confirmation, unchanged.
+    const auto confirmed=tracker.confirmed(10.43);ASSERT_TRUE(confirmed);
+    EXPECT_EQ(confirmed->track_id,candidate->track_id);
+    EXPECT_DOUBLE_EQ(confirmed->source_time_s,10.42);
+    EXPECT_FALSE(tracker.approach_candidate(10.43));
+    EXPECT_FALSE(tracker.confirmed(11.23));
+  }
+}
+
+TEST(ForwardGatePreviewTracker, BrokenEvidenceCannotReuseCandidateIdentity) {
+  for(int fault=0;fault<6;++fault) {
+    SCOPED_TRACE(fault);ForwardGatePreviewTracker tracker;
+    PreviewDetection d;d.gate=gates()[1];d.shape=1;d.quality=.8;
+    for(double t:{10.,10.04})tracker.observe(0,gates()[0].target,0.,t,t+.01,{d});
+    const auto old=tracker.approach_candidate(10.05);ASSERT_TRUE(old);
+    unsigned epoch=0;double start=10.2;
+    if(fault==0) d.gate.target[2]+=.20; // Conflicting geometry.
+    if(fault==1)tracker.observe(0,gates()[0].target,0.,10.1,10.11,{d,d});
+    if(fault==2)tracker.reset(10.1);
+    if(fault==3)epoch=1;
+    if(fault==5)d.shape=2; // Changed expected shape.
+    if(fault==4)start=10.9; // No surviving sample/confirmation.
+    tracker.observe(epoch,gates()[0].target,0.,start,start+.01,{d},d.shape);
+    tracker.observe(epoch,gates()[0].target,0.,start+.04,start+.05,{d},d.shape);
+    const auto next=tracker.approach_candidate(start+.05);ASSERT_TRUE(next);
+    EXPECT_NE(next->track_id,old->track_id);
+    EXPECT_FALSE(tracker.confirmed(start+.05));
+  }
+}

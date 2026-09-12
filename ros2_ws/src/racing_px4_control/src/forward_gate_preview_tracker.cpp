@@ -39,6 +39,11 @@ void ForwardGatePreviewTracker::observe(std::uint32_t epoch,const std::array<dou
   for(const auto& old:samples_) if((vec(selected->target)-vec(old.target)).norm()>.15 ||
     vec(selected->normal).dot(vec(old.normal))<std::cos(.20)) consistent=false;
   if(!consistent) {samples_.clear();confirmed_.reset();candidate_.reset();anchor_.reset();partial_samples_.clear();partial_candidate_.reset();}
+  // Identity belongs to the surviving consistent evidence, not to the tighter
+  // approach-candidate admission result. A temporary precision failure must not
+  // relabel the same track when its longer confirmation window succeeds.
+  selected->track_id=!samples_.empty() ? samples_.back().track_id :
+    confirmed_ ? confirmed_->track_id : next_id_++;
   samples_.push_back(*selected);
   // Keep the window's oldest anchor even when the image rate exceeds 80 Hz;
   // otherwise a 32-element FIFO can never span the required 0.4 seconds.
@@ -53,7 +58,6 @@ void ForwardGatePreviewTracker::observe(std::uint32_t epoch,const std::array<dou
     for(const auto& g:samples_) {point+=vec(g.target);normal+=vec(g.normal);}
     point/=samples_.size();normal.normalize();
     cue.target={point.x(),point.y(),point.z()};cue.normal={normal.x(),normal.y(),normal.z()};
-    cue.track_id=candidate_ ? candidate_->track_id : next_id_++;
     cue.polygon.clear();cue.error_region_checked=false;cue.error_region_nonempty=false;
     cue.center_error_m=-1.;cue.normal_error_rad=-1.;cue.in_plane_error_rad=-1.;
     candidate_=std::move(cue);
@@ -76,7 +80,6 @@ void ForwardGatePreviewTracker::observe(std::uint32_t epoch,const std::array<dou
   point/=samples_.size();normal.normalize();
   selected->target={point.x(),point.y(),point.z()};
   selected->normal={normal.x(),normal.y(),normal.z()};
-  selected->track_id=confirmed_ ? confirmed_->track_id : candidate_ ? candidate_->track_id : next_id_++;
   // Averaging a point/normal does not manufacture a physical opening or pose
   // error certificate. The downstream preview never treats this as authority.
   selected->polygon.clear();selected->error_region_checked=false;selected->error_region_nonempty=false;

@@ -1,0 +1,170 @@
+{
+  "problem": "Candidate and later confirmation of the same surviving consistent sample window were assigned different track IDs.",
+  "base_commit": "9b32b89",
+  "before_failed_test": "StableIdentitySurvivesTemporaryLossOfTightCandidate (rectangle and circle)",
+  "new_tests": 2,
+  "replay_geometry_validity_and_source_times_identical": true,
+  "scope": "Conditional production tracker replay, not MissionController execution or flight speed validation",
+  "trace_sha256": {
+    "test.cpp": "d65814eaff6c3f33209531ecfa213941f0919f865de8d73af83df2f3ea1c02c0",
+    "red.log": "e90c5d0e035532167f3c0f1c3915cec5f73b5e63c6ba584eb8e26b84825079d6",
+    "green.log": "53ce3258dd61f3ba7c5dde09315f313705dc94cb076c23d51dacc9b2dc82f480",
+    "identity_trace.cpp": "55918c400165867572ec3a71bb87ee5bc312a5a5a98141eee37b7c52b2b02f05",
+    "before-frames.txt": "3562e41f89e9e84cb2b5dacb9df4ca4fe7e0cbbfb7e4ff51993b02e010131a44",
+    "after-frames.txt": "3562e41f89e9e84cb2b5dacb9df4ca4fe7e0cbbfb7e4ff51993b02e010131a44",
+    "before-ids.txt": "cafc7943b94cb273f356c284b6c821089cb29d4c9502617dc818eead2a897168",
+    "after-ids.txt": "6eb06a3a42d9644d5d6c44d95c4516f7a432bf6a13f750dddce087e4ad30c24f"
+  },
+  "identity_trace": {
+    "before": {
+      "242": {
+        "baseline_candidate": "0",
+        "baseline_confirmed": "0",
+        "combined_candidate": "9223372036854775808",
+        "combined_confirmed": "0"
+      },
+      "245": {
+        "baseline_candidate": "0",
+        "baseline_confirmed": "0",
+        "combined_candidate": "9223372036854775808",
+        "combined_confirmed": "0"
+      },
+      "258": {
+        "baseline_candidate": "0",
+        "baseline_confirmed": "0",
+        "combined_candidate": "0",
+        "combined_confirmed": "0"
+      },
+      "259": {
+        "baseline_candidate": "0",
+        "baseline_confirmed": "0",
+        "combined_candidate": "0",
+        "combined_confirmed": "9223372036854775809"
+      },
+      "263": {
+        "baseline_candidate": "9223372036854775808",
+        "baseline_confirmed": "0",
+        "combined_candidate": "9223372036854775810",
+        "combined_confirmed": "9223372036854775809"
+      }
+    },
+    "after": {
+      "242": {
+        "baseline_candidate": "0",
+        "baseline_confirmed": "0",
+        "combined_candidate": "9223372036854775809",
+        "combined_confirmed": "0"
+      },
+      "245": {
+        "baseline_candidate": "0",
+        "baseline_confirmed": "0",
+        "combined_candidate": "9223372036854775809",
+        "combined_confirmed": "0"
+      },
+      "258": {
+        "baseline_candidate": "0",
+        "baseline_confirmed": "0",
+        "combined_candidate": "0",
+        "combined_confirmed": "0"
+      },
+      "259": {
+        "baseline_candidate": "0",
+        "baseline_confirmed": "0",
+        "combined_candidate": "0",
+        "combined_confirmed": "9223372036854775809"
+      },
+      "263": {
+        "baseline_candidate": "9223372036854775809",
+        "baseline_confirmed": "0",
+        "combined_candidate": "9223372036854775809",
+        "combined_confirmed": "9223372036854775809"
+      }
+    }
+  },
+  "full_validation": {
+    "build_directory": "/tmp/preview-identity-build-0912",
+    "offboard_mission_built": true,
+    "results": [
+      {
+        "file": "/tmp/preview-identity-build-0912/test_results/racing_px4_control/test_six_gate_mission.gtest.xml",
+        "tests": 56,
+        "failures": 0,
+        "errors": 0
+      },
+      {
+        "file": "/tmp/preview-identity-build-0912/test_results/racing_px4_control/test_first_gate_evidence.gtest.xml",
+        "tests": 2,
+        "failures": 0,
+        "errors": 0
+      },
+      {
+        "file": "/tmp/preview-identity-build-0912/test_results/racing_px4_control/test_mission_controller.gtest.xml",
+        "tests": 204,
+        "failures": 0,
+        "errors": 0
+      },
+      {
+        "file": "/tmp/preview-identity-build-0912/test_results/racing_px4_control/test_planner_tracking_regression.gtest.xml",
+        "tests": 5,
+        "failures": 0,
+        "errors": 0
+      },
+      {
+        "file": "/tmp/preview-identity-build-0912/test_results/racing_px4_control/test_source_frame_queue.gtest.xml",
+        "tests": 4,
+        "failures": 0,
+        "errors": 0
+      },
+      {
+        "file": "/tmp/preview-identity-build-0912/test_results/racing_px4_control/test_recorded_planner_crossing.gtest.xml",
+        "tests": 8,
+        "failures": 0,
+        "errors": 0
+      },
+      {
+        "file": "/tmp/preview-identity-build-0912/test_results/racing_px4_control/test_first_gate_height_fallback.gtest.xml",
+        "tests": 7,
+        "failures": 0,
+        "errors": 0
+      },
+      {
+        "file": "/tmp/preview-identity-build-0912/test_results/racing_px4_control/test_planner_tracking_feedback.gtest.xml",
+        "tests": 6,
+        "failures": 0,
+        "errors": 0
+      },
+      {
+        "file": "/tmp/preview-identity-build-0912/test_results/racing_px4_control/test_two_gate_preview.gtest.xml",
+        "tests": 32,
+        "failures": 0,
+        "errors": 0
+      },
+      {
+        "file": "/tmp/preview-identity-build-0912/test_results/racing_px4_control/test_planner_crossing.gtest.xml",
+        "tests": 17,
+        "failures": 0,
+        "errors": 0
+      },
+      {
+        "file": "/tmp/preview-identity-build-0912/test_results/racing_px4_control/test_first_gate_approach.gtest.xml",
+        "tests": 10,
+        "failures": 0,
+        "errors": 0
+      }
+    ],
+    "total_tests": 351,
+    "all_passed": true,
+    "build_log_sha256": "dc3772c5e256c26f539a55f46e18f168ca20a5a6aee0a12f8cf17a13afb18de8",
+    "final_tests_log_sha256": "473a49ddc4ba29ff434979fb3be0867b0d9a8861f0365b1c103b51b34baa3bc7",
+    "resolved_environment_errors": [
+      "Initial CMake configure needed existing racing_interfaces_DIR/racing_planning_DIR",
+      "One CTest invocation omitted ROS environment; rerun with source /opt/ros/humble/setup.bash passed all tests"
+    ]
+  },
+  "independent_review": {
+    "provider": "DSH",
+    "status": "incomplete",
+    "exit_code": 1,
+    "reason": "DeepSeek API transport failure; no report.md produced. No independent approval claimed."
+  }
+}
