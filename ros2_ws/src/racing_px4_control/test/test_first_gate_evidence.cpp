@@ -134,6 +134,7 @@ TEST(FirstGateEvidence,ProposalChangesKeepPendingPlanButNewRegionMustAdmitItsCro
     t.gate_forward_distance_m=1.;t.gate_vertical_error_m=0.;
     t.gate_guidance_observation_sequence=1;t.gate_guidance_age_s=0.;
     auto o=trial_observation(0,.32);o.measured_center=o.target;
+  o.nominal_budget={1,.4,.4,0.,.05};
     m.set_planner_observation(o);m.update(.32,t);
     o.source_time_s=.38;t.gate_guidance_observation_sequence=2;
     m.set_planner_observation(o);m.update(.38,t);
@@ -193,6 +194,7 @@ TEST(FirstGateEvidence,IndependentRouteExecutesOffCenterAndCountsPlaneCrossing) 
   t.gate_forward_distance_m=1.;t.gate_horizontal_error_m=-.30;
   t.gate_guidance_observation_sequence=1;t.gate_guidance_age_s=0.;
   auto o=trial_observation(0,.32);o.measured_center=o.target;
+  o.nominal_budget={1,.4,.4,0.,.05};
   o.polygon={{1.,-.7,-1.5},{1.,.7,-1.5},{1.,.7,-.5},{1.,-.7,-.5}};
   m.set_planner_observation(o);m.update(.32,t);
   o.source_time_s=.38;t.gate_guidance_observation_sequence=2;
@@ -221,6 +223,7 @@ TEST(FirstGateEvidence,IndependentModeUsesPointOnlyMemoryForApproachNotCrossing)
   t.z=-1.;t.gate_shape=GateShape::Rectangle;t.gate_guidance_valid=true;t.gate_forward_distance_m=1.;
   t.gate_guidance_observation_sequence=1;t.gate_guidance_age_s=0.;
   auto o=trial_observation(0,.32);o.measured_center=o.target;
+  o.nominal_budget={1,.4,.4,0.,.05};
   o.polygon={{1.,-.7,-1.5},{1.,.7,-1.5},{1.,.7,-.5},{1.,-.7,-.5}};
   m.set_planner_observation(o);m.update(.32,t);o.source_time_s=.38;t.gate_guidance_observation_sequence=2;
   m.set_planner_observation(o);m.update(.38,t);auto r=m.take_first_gate_request(.38,t);ASSERT_TRUE(r);

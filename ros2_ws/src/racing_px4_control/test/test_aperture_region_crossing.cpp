@@ -6,6 +6,7 @@ using namespace racing_px4_control;
 namespace {
 PlannerObservation gate(unsigned epoch=0) {
   PlannerObservation o;o.epoch=epoch;o.track_id=epoch+1;o.source_time_s=10.;
+  o.nominal_budget={1,.4,.4,0.,.05};
   o.complete_frame=o.error_region_checked=o.error_region_nonempty=true;
   o.measured_center=std::array<double,3>{2.,0.,-1.};o.target=*o.measured_center;
   o.normal={-1.,0.,0.};o.center_error_m=.01;o.normal_error_rad=o.in_plane_error_rad=0.;
@@ -104,4 +105,33 @@ TEST(ApertureRegionCrossing,ThirdCircularRegionAlsoChoosesOffCenter) {
   racing_planning::TrajectoryState start;start.position={0.,.3,-1.};
   auto r=build_planner_crossing(o,start,0.,2,10.05,p);ASSERT_TRUE(r.witness)<<r.reason;
   EXPECT_NEAR(r.crossing->point[1],.3,1e-5);EXPECT_TRUE(aperture_path_admitted(o,p,r.witness->trajectory()));
+}
+
+TEST(ApertureRegionCrossing,EmbeddedTrackingIsCreditedExactlyOnce) {
+  auto o=gate();auto p=policy();p.tracking_allowance_m=.16;
+  o.nominal_budget.tracking_error_m=.02;
+  o.polygon={{2.,-.5,-1.16},{2.,.5,-1.16},{2.,.5,-.84},{2.,-.5,-.84}};
+  // 0.16 half-height - 0.01 pose - (0.16 required - 0.02 embedded) > 0.
+  EXPECT_TRUE(aperture_region_admitted(o,p));
+  o.nominal_budget.tracking_error_m=0.;EXPECT_FALSE(aperture_region_admitted(o,p));
+  o.nominal_budget.tracking_error_m=.02;o.center_error_m=.03;
+  EXPECT_FALSE(aperture_region_admitted(o,p)); // pose is still fully reserved
+}
+TEST(ApertureRegionCrossing,ExcessEmbeddedTrackingNeverExpandsThePolygon) {
+  auto o=gate();auto p=policy();o.nominal_budget.tracking_error_m=.3;
+  o.polygon={{2.,-.5,-1.009},{2.,.5,-1.009},{2.,.5,-.991},{2.,-.5,-.991}};
+  EXPECT_FALSE(aperture_region_admitted(o,p)); // pose alone consumes the opening
+}
+TEST(ApertureRegionCrossing,MissingOrMalformedBudgetCannotAuthorizeIndependentRoute) {
+  for(int fault=0;fault<7;++fault) {
+    auto o=gate();auto p=policy();
+    if(fault==0)o.nominal_budget.version=0;
+    if(fault==1)o.nominal_budget.version=2;
+    if(fault==2)o.nominal_budget.tracking_error_m=-.01;
+    if(fault==3)o.nominal_budget.body_height_m=0.;
+    if(fault==4)o.nominal_budget.safety_margin_m=-.01;
+    if(fault==5)o.nominal_budget.body_width_m=std::numeric_limits<double>::quiet_NaN();
+    if(fault==6)o.nominal_budget.tracking_error_m=std::numeric_limits<double>::infinity();
+    EXPECT_FALSE(aperture_region_admitted(o,p))<<fault;
+  }
 }

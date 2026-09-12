@@ -21,7 +21,9 @@ unknown_aperture=os.environ.get('RACING_HANDOFF_APERTURE_UNKNOWN')=='1'
 missing_attitude=os.environ.get('RACING_HANDOFF_MISSING_ATTITUDE')=='1'
 wrong_shape=os.environ.get('RACING_HANDOFF_WRONG_SHAPE')=='1'
 invalid_attitude=os.environ.get('RACING_HANDOFF_INVALID_ATTITUDE')=='1'
-negative_mode=unknown_aperture or missing_attitude or wrong_shape or invalid_attitude
+unknown_budget=os.environ.get('RACING_HANDOFF_UNKNOWN_BUDGET')=='1'
+invalid_budget=os.environ.get('RACING_HANDOFF_INVALID_BUDGET')=='1'
+negative_mode=unknown_aperture or missing_attitude or wrong_shape or invalid_attitude or unknown_budget or invalid_budget
 if negative_mode:assert independent_mode
 ir_supplement_mode=os.environ.get('RACING_HANDOFF_IR_SUPPLEMENT')=='1'
 ir_bypass_mode=os.environ.get('RACING_HANDOFF_IR_RECTANGLE_BYPASS')=='1'
@@ -197,6 +199,10 @@ try:
                 gate.nominal_region=[Point(x=c.x,y=c.y-x,z=c.z-y) for x,y in [(-.7,-.5),(.7,-.5),(.7,.5),(-.7,.5)]]
                 if gate.shape==2:
                     gate.nominal_region=[Point(x=c.x,y=c.y-.7*math.cos(k*2.*math.pi/32.),z=c.z-.7*math.sin(k*2.*math.pi/32.)) for k in range(32)]
+                gate.nominal_budget.version=0 if unknown_budget else 1
+                gate.nominal_budget.body_width_m=gate.nominal_budget.body_height_m=.4
+                gate.nominal_budget.tracking_error_m=-.02 if invalid_budget else .02
+                gate.nominal_budget.safety_margin_m=.05
                 gate.center_error_m=.02;gate.normal_error_rad=gate.in_plane_error_rad=0.
                 gate.error_region_checked=True;gate.error_region_nonempty=not unknown_aperture
                 gate.crossing_target.y+=.26 if index%2 else 0.  # Identity must not follow this proposal.
@@ -301,7 +307,7 @@ try:
     if missing_attitude or wrong_shape or invalid_attitude:
         assert not adopted and epoch==0, result
         assert max(abs(s["p"][0]) for s in setpoints)<.1, result
-    elif unknown_aperture:
+    elif unknown_aperture or unknown_budget or invalid_budget:
         assert epoch==0 and not adopted and not any(e.get('state')=='gate_cross' for e in events),result
         assert any('aperture_geometry_or_error_budget_unproven' in e.get('planner','') for e in events),result
     elif reject_partial_join:

@@ -13,6 +13,12 @@ struct ApproachAnchor {
   double source_time_s{0.};
   std::array<double,3> target{}, normal{};
 };
+// Version 1 declares margins already embedded in the supplied nominal polygon.
+// Assumed body dimensions remain subject to geometry_verified; this is no certificate.
+struct NominalApertureBudget {
+  std::uint8_t version{0};
+  double body_width_m{0.}, body_height_m{0.}, tracking_error_m{0.}, safety_margin_m{0.};
+};
 struct PlannerObservation {
   std::uint32_t epoch{0};
   std::uint64_t track_id{0};
@@ -27,6 +33,7 @@ struct PlannerObservation {
   std::optional<double> minimum_view_standoff_m;
   // Full-view association retained only for a bounded partial-view approach.
   std::optional<ApproachAnchor> approach_anchor;
+  NominalApertureBudget nominal_budget;
 };
 bool valid_partial_approach_observation(const PlannerObservation& observation, double now_s);
 struct PlannerCrossingPolicy {
@@ -44,7 +51,9 @@ struct PlannerCrossingPolicy {
   double maximum_acceleration_m_s2{.6};
   double maximum_duration_s{12.};
   double post_distance_m{.5};
-  // Extra execution tracking allowance beyond the upstream nominal region.
+  // Total execution tracking tolerance; independent aperture erosion tops up
+  // the producer's explicitly declared embedded tracking margin to this value.
+  // Legacy controller-aligned trial behavior is unchanged.
   double tracking_allowance_m{.08};
   double tracking_full_speed_fraction{.375};
   double tracking_hold_fraction{.75};

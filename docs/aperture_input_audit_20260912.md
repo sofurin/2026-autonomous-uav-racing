@@ -16,6 +16,8 @@ Rectangle components: fixed 0.08 m detector base, 0.01319–0.04667 m plane RMS,
 
 ## Budget ownership finding
 
+Historical audit state at `b5afc88`: the subsequent implementation is documented in [aperture_budget_contract_20260912.md](aperture_budget_contract_20260912.md).
+
 The producer's nominal polygon already incorporates tracking allowance. The independent consumer currently erodes it by the entire requested tracking allowance again, so the same tracking category gets 0.02 + 0.16 m in the audited scenario. A coherent contract should apply only `max(0, required_tracking - embedded_tracking)` in addition to the nominal polygon. The diagnostic tests validate that arithmetic; live code is not changed because `PlannerObservation` does not yet carry an independently validated embedded-budget contract. Guessing producer credit from polygon size or silently parsing an opaque model key would be unsound. Removing the 0.02 m overlap alone does not restore any recorded candidate.
 
 The nominal polygon is not the already position-eroded polygon: `evaluate_position_budget` sets a diagnostic flag without modifying vertices. Therefore adding the recorded center error to that nominal polygon is not automatically a second application of the same full-source positional error. Merged partial regions have additional hypothesis/pose erosion and need separate provenance; a blanket subtraction there is unjustified.

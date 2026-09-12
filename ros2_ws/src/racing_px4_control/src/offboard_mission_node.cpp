@@ -598,6 +598,9 @@ public:
           o.complete_frame=g.complete_frame; o.error_region_checked=g.error_region_checked;
           o.error_region_nonempty=g.error_region_nonempty; o.center_error_m=g.center_error_m;
           o.normal_error_rad=g.normal_error_rad;o.in_plane_error_rad=g.in_plane_error_rad;
+          const auto& budget=g.nominal_budget;
+          o.nominal_budget={budget.version,budget.body_width_m,budget.body_height_m,
+            budget.tracking_error_m,budget.safety_margin_m};
           o.target=local(g.crossing_target);
           if((independent_aperture || (first_gate_shape_check && m->target_epoch==0)) && g.complete_frame)
             o.measured_center=local(g.plane_pose.position);

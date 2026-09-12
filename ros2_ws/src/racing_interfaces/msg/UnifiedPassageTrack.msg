@@ -15,3 +15,6 @@ float64 in_plane_error_rad
 bool error_region_checked
 bool error_region_nonempty
 string<=2048 model_key
+
+# Bound to this track and its nominal_region, not to the enclosing current assessment.
+racing_interfaces/NominalApertureBudget nominal_budget

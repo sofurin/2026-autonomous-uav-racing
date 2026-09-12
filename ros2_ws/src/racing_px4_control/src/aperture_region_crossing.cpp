@@ -17,6 +17,11 @@ std::optional<Region> region(const PlannerObservation& o,const PlannerCrossingPo
      !o.measured_center || o.polygon.empty() || !inside_nominal_gate_region(o,o.polygon.front()))return {};
   for(double x:{o.center_error_m,o.normal_error_rad,o.in_plane_error_rad})
     if(!std::isfinite(x) || x<0. || x>.3)return {};
+  const auto& budget=o.nominal_budget;
+  if(budget.version!=1 || !std::isfinite(budget.body_width_m) || budget.body_width_m<=0. ||
+     !std::isfinite(budget.body_height_m) || budget.body_height_m<=0. ||
+     !std::isfinite(budget.tracking_error_m) || budget.tracking_error_m<0. ||
+     !std::isfinite(budget.safety_margin_m) || budget.safety_margin_m<0.)return {};
   Region r;r.center=vec(*o.measured_center);r.normal=vec(o.normal);
   double radius=0.,signed_area=0.;
   for(std::size_t i=0;i<o.polygon.size();++i) {
@@ -24,9 +29,11 @@ std::optional<Region> region(const PlannerObservation& o,const PlannerCrossingPo
     r.vertices.push_back(a);radius=std::max(radius,(a-r.center).norm());
     signed_area+=(a-r.center).cross(b-r.center).dot(r.normal);
   }
-  // The input is already nominally shrunk by its producer. Keep an explicit
-  // additional execution/pose budget; do not reinterpret an empty budget as valid.
-  const double margin=o.center_error_m+p.tracking_allowance_m+
+  // Tracking is a total execution requirement. Credit only the explicit
+  // embedded amount, without ever expanding the nominal polygon. Center and
+  // angle bounds remain fully reserved; their ownership is not in this ledger.
+  const double tracking_topup=std::max(0.,p.tracking_allowance_m-budget.tracking_error_m);
+  const double margin=o.center_error_m+tracking_topup+
     (radius+p.aperture_slab_half_depth_m)*(o.normal_error_rad+o.in_plane_error_rad)+1e-5;
   for(std::size_t i=0;i<o.polygon.size();++i) {
     const V a=vec(o.polygon[i]),b=vec(o.polygon[(i+1)%o.polygon.size()]);
