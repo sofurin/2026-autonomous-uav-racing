@@ -1,4 +1,5 @@
 #include "racing_px4_control/trial_gate_geometry.hpp"
+#include "racing_px4_control/aperture_region_crossing.hpp"
 #include "racing_px4_control/planner_crossing.hpp"
 #include "racing_px4_control/planner_spline_refinement.hpp"
 #include <racing_planning/global_spline_minimum_jerk_candidate.hpp>
@@ -47,13 +48,14 @@ bool keeps_forward_speed(const racing_planning::GlobalQuinticBsplineTrajectory& 
 }
 bool valid_planner_policy(const PlannerCrossingPolicy& p)
 {
-  return p.maximum_gate_count>0 && p.maximum_gate_count<=64 && positive(p.maximum_age_s) && positive(p.maximum_speed_m_s) &&
+  return !(p.independent_aperture && p.allow_controller_aligned_trial) &&
+    (!p.independent_aperture || (positive(p.aperture_slab_half_depth_m) && p.aperture_slab_half_depth_m<p.post_distance_m)) && p.maximum_gate_count>0 && p.maximum_gate_count<=64 && positive(p.maximum_age_s) && positive(p.maximum_speed_m_s) &&
     positive(p.maximum_acceleration_m_s2) && positive(p.maximum_duration_s) &&
     positive(p.post_distance_m) && positive(p.tracking_allowance_m) &&
     std::isfinite(p.tracking_full_speed_fraction) && std::isfinite(p.tracking_hold_fraction) &&
     p.tracking_full_speed_fraction>=0. && p.tracking_full_speed_fraction<p.tracking_hold_fraction &&
     p.tracking_hold_fraction<1. && (!p.cross_track_feedback ||
-      (p.allow_controller_aligned_trial && positive(p.cross_track_gain_s_inv)));
+      ((p.allow_controller_aligned_trial || p.independent_aperture) && positive(p.cross_track_gain_s_inv)));
 }
 PlannerCrossingResult build_planner_crossing(
   const PlannerObservation & input, const racing_planning::TrajectoryState & start,
@@ -61,6 +63,7 @@ PlannerCrossingResult build_planner_crossing(
   const ControllerCrossingEnvelope * reference, const bool continuation)
 {
   auto reject=[](const char* reason) { return PlannerCrossingResult{std::nullopt,reason}; };
+  if(p.independent_aperture)return build_aperture_region_crossing(input,start,yaw,epoch,now_s,p,continuation);
   auto o=input;
   const bool trial=p.allow_controller_aligned_trial;
   if (continuation && !trial) return reject("continuation_requires_trial");

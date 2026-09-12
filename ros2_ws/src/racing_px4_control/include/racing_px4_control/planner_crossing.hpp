@@ -31,6 +31,10 @@ struct PlannerObservation {
 bool valid_partial_approach_observation(const PlannerObservation& observation, double now_s);
 struct PlannerCrossingPolicy {
   bool geometry_verified{false};
+  // Independent region route: mutually exclusive with the legacy reference trial.
+  // Requires an admitted geometry/error budget; nominal shadow regions alone cannot authorize it.
+  bool independent_aperture{false};
+  double aperture_slab_half_depth_m{.25};
   // Experimental execution under the existing controller's GateAlign admission.
   // This does not certify an unknown opening or change shadow authorization.
   bool allow_controller_aligned_trial{false};
@@ -49,6 +53,9 @@ struct PlannerCrossingPolicy {
   bool cross_track_feedback{false};
   double cross_track_gain_s_inv{2.0};
 };
+inline bool explicit_planner_route(const PlannerCrossingPolicy& p) {
+  return p.allow_controller_aligned_trial || p.independent_aperture;
+}
 inline double planner_feedback_speed_reserve(const PlannerCrossingPolicy& p) {
   return p.cross_track_feedback ? .20*p.maximum_speed_m_s : 0.;
 }
@@ -59,9 +66,13 @@ bool valid_planner_policy(const PlannerCrossingPolicy & policy);
 struct ControllerCrossingEnvelope {
   std::array<double,3> center{}, direction{}, terminal{};
 };
+struct ApertureCrossingSelection {
+  std::array<double,3> plane_center{}, point{}, normal{}, terminal{};
+};
 struct PlannerCrossingResult {
   std::optional<racing_planning::GlobalSplineContinuousWitness> witness;
   std::string reason;
+  std::optional<ApertureCrossingSelection> crossing;
 };
 PlannerCrossingResult build_planner_crossing(
   const PlannerObservation & observation,

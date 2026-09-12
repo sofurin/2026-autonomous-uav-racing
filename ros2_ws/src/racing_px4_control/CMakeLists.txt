@@ -13,7 +13,7 @@ find_package(rclcpp REQUIRED)
 find_package(std_msgs REQUIRED)
 find_package(std_srvs REQUIRED)
 
-add_library(mission_controller src/mission_controller.cpp src/first_gate_crossing.cpp src/first_gate_approach.cpp src/planner_crossing.cpp src/two_gate_preview.cpp src/stopping_tail_preview.cpp src/forward_gate_preview_tracker.cpp src/candidate_gate_approach.cpp)
+add_library(mission_controller src/mission_controller.cpp src/first_gate_crossing.cpp src/first_gate_approach.cpp src/planner_crossing.cpp src/aperture_region_crossing.cpp src/two_gate_preview.cpp src/stopping_tail_preview.cpp src/forward_gate_preview_tracker.cpp src/candidate_gate_approach.cpp)
 target_compile_features(mission_controller PUBLIC cxx_std_17)
 ament_target_dependencies(mission_controller racing_planning)
 target_link_libraries(mission_controller Eigen3::Eigen)
@@ -46,6 +46,8 @@ ament_export_dependencies(geometry_msgs px4_msgs racing_planning rclcpp std_msgs
 
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
+  ament_add_gtest(test_aperture_region_crossing test/test_aperture_region_crossing.cpp)
+  target_link_libraries(test_aperture_region_crossing mission_controller)
   ament_add_gtest(test_first_gate_target_view test/test_first_gate_target_view.cpp)
   target_compile_definitions(test_first_gate_target_view PRIVATE
     FIRST_GATE_GEOMETRY_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/test/data/first_gate_20260912_geometry.txt")
