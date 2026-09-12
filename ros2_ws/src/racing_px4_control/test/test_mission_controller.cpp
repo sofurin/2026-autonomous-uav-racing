@@ -7511,3 +7511,61 @@ TEST(MissionController, FirstGateSingleGuidanceEventSurvivesInvalidBoolBeforeTim
   EXPECT_NEAR(output.target_x,.7,1e-6);EXPECT_NEAR(output.target_z,-1.,1e-6);
   EXPECT_FALSE(output.planner_trajectory_active);
 }
+
+
+TEST(MissionController, PreparedHandoffDoesNotLoseSeamToStateTransitionTick) {
+  unsigned opportunities=0;
+  for (double lag : {.02,.025,.03,.035,.04,.045,.05,.055,.06,.065,.07,.075,.08}) {
+    auto f=remembered_flight();
+    f.config.planner_policy.tracking_allowance_m=.16;
+    f.config.planner_policy.tracking_full_speed_fraction=.6;
+    f.config.planner_policy.tracking_hold_fraction=.9;
+    f.mission=MissionController(f.config);f.telemetry=valid_telemetry();f.initialize();
+    f.telemetry.gate_shape=GateShape::Rectangle;f.telemetry.gate_guidance_observation_shape=GateShape::Rectangle;
+    std::optional<racing_px4_control::RememberedHandoffRequest> pending;
+    std::optional<racing_px4_control::StoppingTailPreview> result;
+    double ready=0.,cleared_at=-1.;bool submitted=false,adopted=false,missed=false;unsigned requests=0;
+    for(int tick=0;tick<1200;++tick) {
+      const double now=f.now;
+      if(pending && now+1e-9>=ready) {
+        f.mission.submit_remembered_handoff(pending->id,std::move(*result));pending.reset();result.reset();submitted=true;
+      }
+      f.observe(0,f.mission.target_epoch()==0);
+      const auto telemetry=f.telemetry;const auto before=f.mission.target_epoch();
+      const auto output=f.update(false);f.now+=HandoffReferenceFollower::dt;
+      ASSERT_NE(f.mission.state(),MissionState::AbortLanding)<<f.mission.reason();
+      missed |= f.mission.planner_status()=="remembered_handoff_discarded:missed_seam";
+      if(before==0 && f.mission.target_epoch()==1 && submitted) {
+        cleared_at=now;
+        // These 4/4.5 cm tracking lags put the prepared seam inside the
+        // clearance transition tick of this 20 ms reference follower.
+        // Do not estimate the trajectory clock from request wall time.
+        if(lag==.04 || lag==.045) {
+          ++opportunities;
+          EXPECT_EQ(f.mission.planner_status(),"remembered_handoff_executing_gate_2")<<"lag="<<lag;
+        }
+      }
+      if(f.mission.planner_status()=="remembered_handoff_executing_gate_2") {
+        adopted=true;
+        std::cout<<"SEAM_AB lag="<<lag<<" clear="<<cleared_at<<" adopt="<<now
+          <<" delay="<<now-cleared_at<<" requests="<<requests<<" missed="<<missed<<'\n';
+        EXPECT_GT(output.target_velocity[0],.1);
+        break;
+      }
+      if(output.publish_setpoint) {
+        const double x=output.planner_trajectory_active ? std::max(f.telemetry.x,output.target_x-lag) : output.target_x;
+        f.telemetry.vx=(x-f.telemetry.x)/.02;f.telemetry.vy=(output.target_y-f.telemetry.y)/.02;f.telemetry.vz=(output.target_z-f.telemetry.z)/.02;
+        f.telemetry.x=x;f.telemetry.y=output.target_y;f.telemetry.z=output.target_z;
+      }
+      if(!requests && f.mission.state()==MissionState::GateCross)
+        f.mission.observe_forward_gates(now,now,{remembered_detection(now)},telemetry);
+      if(!pending)if(auto r=f.mission.take_remembered_handoff_request(now,telemetry)) {
+        ++requests;ready=now+.08;submitted=false;
+        result=racing_px4_control::prepare_stopping_tail_preview(r->active,r->current,r->next,r->elapsed_s,r->lead_s,r->now_s,r->policy);
+        ASSERT_TRUE(result->witness)<<result->reason;pending=std::move(r);
+      }
+    }
+    EXPECT_TRUE(adopted)<<"lag="<<lag;
+  }
+  EXPECT_EQ(opportunities,2U);
+}

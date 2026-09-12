@@ -1447,6 +1447,12 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
             planner_status_="acquiring_next_gate_on_stopping_tail";
           }
           transition(MissionState::PostGateAcquire, now_s);
+          // A prepared continuation may reach its seam in this same update.
+          // Try it before advancing the old trajectory by another command tick.
+          // The existing clearance, freshness, tracking and P/V/A checks apply.
+          if (try_remembered_handoff(now_s, telemetry) && !candidate_approach_active_) {
+            transition(MissionState::GateCross, now_s);
+          }
         } else {
           if (config_.use_landing_target) {
             transition(MissionState::Return, now_s);
