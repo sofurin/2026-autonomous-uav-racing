@@ -1,0 +1,95 @@
+{
+  "source_publications": 35,
+  "summary": {
+    "width": {
+      "saved_per_side_m": {
+        "minimum": 1.529163217824786e-06,
+        "median": 5.800680340395381e-06,
+        "maximum": 0.0002105978815060902
+      }
+    },
+    "height": {
+      "saved_per_side_m": {
+        "minimum": 1.5628756066185523e-06,
+        "median": 3.0920563353395436e-05,
+        "maximum": 0.0043101197112159
+      }
+    },
+    "normal": {
+      "saved_per_side_m": {
+        "minimum": 0.02630785063953537,
+        "median": 0.03363356251129445,
+        "maximum": 0.05917842770679098
+      }
+    }
+  },
+  "position_scenarios": {
+    "fixed_plane": {
+      "0.02": {
+        "isotropic_positive": 0,
+        "directional_positive": 0
+      },
+      "0.08": {
+        "isotropic_positive": 0,
+        "directional_positive": 0
+      },
+      "0.16": {
+        "isotropic_positive": 0,
+        "directional_positive": 0
+      }
+    },
+    "confirmed_snapshot": {
+      "0.02": {
+        "isotropic_positive": 22,
+        "directional_positive": 22
+      },
+      "0.08": {
+        "isotropic_positive": 0,
+        "directional_positive": 0
+      },
+      "0.16": {
+        "isotropic_positive": 0,
+        "directional_positive": 0
+      }
+    },
+    "confirmed_rotation_ball_5deg": {
+      "0.02": {
+        "isotropic_positive": 6,
+        "directional_positive": 6
+      },
+      "0.08": {
+        "isotropic_positive": 0,
+        "directional_positive": 0
+      },
+      "0.16": {
+        "isotropic_positive": 0,
+        "directional_positive": 0
+      }
+    },
+    "measured_snapshot": {
+      "0.02": {
+        "isotropic_positive": 27,
+        "directional_positive": 27
+      },
+      "0.08": {
+        "isotropic_positive": 0,
+        "directional_positive": 0
+      },
+      "0.16": {
+        "isotropic_positive": 0,
+        "directional_positive": 0
+      }
+    }
+  },
+  "input_sha256": {
+    "/home/lenovo/uav/analysis/flight-276e6f8-20260912/telemetry.json": "98cf2bb4a7096cd9c0631f24a0e5d9e641f19409c77ef32bddd3e812530db4c6",
+    "/home/lenovo/uav/analysis/flight-276e6f8-20260912/shadow_candidates.json": "ceb15fb9fa296206db8ffb5c55b517a76d1568aa67e444582616beef0113eadf",
+    "/tmp/aperture-budget-recorded-audit.json": "74216713241154656401dc6aa7b7b87773fe471e4ae0d381ffb1ff84607ab2cf",
+    "/home/lenovo/uav/analysis/flight-276e6f8-20260912/aperture_conservatism.json": "3ca6281698e95384300f2bf11585863c3a0f00b1eb5462bd5cea0739abbc18e0",
+    "/home/lenovo/uav/worktrees/perception-gate-continuity/ros2_ws/src/racing_planning_ros/config/unified_passage_shadow_recorded_20260905.yaml": "5a612aed065e60e534a92402c92c002f3e6dfcf6d3047cfa56e1e8954801b798"
+  },
+  "path_clearance_checked": false,
+  "crossing_authorized": false,
+  "scope": "Exact directional transform-rotation comparison under existing configured bounds; detector base, RMS, translation, tracking and safety retained. Assumed opening, source-time body only. Unknown rectangle in-plane error remains unknown. No trajectory/angular admission, survey or independent flight trials.",
+  "full_result_path": "/home/lenovo/uav/analysis/flight-276e6f8-20260912/directional_center_error.json"
+}
