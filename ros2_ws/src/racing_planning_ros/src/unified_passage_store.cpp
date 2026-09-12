@@ -6,6 +6,18 @@
 #include <optional>
 
 namespace racing_planning_ros {
+bool valid_passage_opening(const PassageEvidence& e) {
+  if(e.opening_region_version==0)return e.opening_region.empty();
+  if(e.opening_region_version!=1 || !e.region.complete_frame || e.source_mask!=1)return false;
+  auto opening=e.region;opening.polygon=e.opening_region;
+  if(common_nominal_passage_region(opening,opening).status!=ConditionalRegionStatus::Nonempty)return false;
+  const auto n=e.region.orientation*Eigen::Vector3d::UnitZ();
+  for(size_t i=0;i<opening.polygon.size();++i) {
+    const auto& a=opening.polygon[i];const Eigen::Vector3d edge=opening.polygon[(i+1)%opening.polygon.size()]-a;
+    for(const auto& v:e.region.polygon)if(edge.cross(v-a).dot(n)<-1e-8)return false;
+  }
+  return true;
+}
 bool valid_nominal_aperture_budget(const racing_interfaces::msg::NominalApertureBudget& b) {
   if(b.version==0)return b.body_width_m==0. && b.body_height_m==0. &&
     b.tracking_error_m==0. && b.safety_margin_m==0.;
@@ -29,7 +41,7 @@ bool compatible(const PassageEvidence & a,const PassageEvidence & b) {
     a.region.orientation.angularDistance(b.region.orientation*reverse))<=.2;
 }
 bool valid(const PassageEvidence & e,const std_msgs::msg::Header & h) {
-  if(!valid_nominal_aperture_budget(e.nominal_budget) || e.region.header!=h || (e.shape!=1 && e.shape!=2) || e.source_mask<1 || e.source_mask>3 ||
+  if(!valid_passage_opening(e) || !valid_nominal_aperture_budget(e.nominal_budget) || e.region.header!=h || (e.shape!=1 && e.shape!=2) || e.source_mask<1 || e.source_mask>3 ||
       e.model_key.empty() || e.model_key.size()>2048 || !std::isfinite(e.quality) ||
       e.quality<0. || e.quality>1. || !std::isfinite(e.center_error_m) ||
       !std::isfinite(e.normal_error_rad) || !std::isfinite(e.in_plane_error_rad) ||

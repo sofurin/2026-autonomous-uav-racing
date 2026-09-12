@@ -110,6 +110,20 @@ PassageObservationResult merge_passage_observations(const A & a,
         e.model_key=model_key(a,2,g.nominal_opening_radius_m);
       } else return {};
       for(const auto & v:local)e.region.polygon.push_back(e.region.center+e.region.orientation*v);
+      if(!o.partial) {
+        e.opening_region_version=1;
+        if(e.shape==1) {
+          const double x=.5*a.assumed_opening_width_m,y=.5*a.assumed_opening_height_m;
+          for(const Eigen::Vector3d& v:std::vector<Eigen::Vector3d>{{-x,-y,0.},{x,-y,0.},{x,y,0.},{-x,y,0.}})
+            e.opening_region.push_back(e.region.center+e.region.orientation*v);
+        } else {
+          for(int k=0;k<32;++k) {
+            const double angle=2.*3.141592653589793*k/32.;
+            const Eigen::Vector3d v(g.nominal_opening_radius_m*std::cos(angle),g.nominal_opening_radius_m*std::sin(angle),0.);
+            e.opening_region.push_back(e.region.center+e.region.orientation*v);
+          }
+        }
+      }
       choose_target(e.region);
       if(!o.partial)evaluate_position_budget(e,e.center_error_m);
       result.observations.push_back(std::move(e));

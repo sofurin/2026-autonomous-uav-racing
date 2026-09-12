@@ -59,6 +59,10 @@ TEST(UnifiedPassageObservation, FullOnlyAndPartialOnlyUseTheSameModelKey) {
   ASSERT_EQ(full.observations.size(),1U);ASSERT_EQ(partial.observations.size(),1U);
   EXPECT_EQ(full.observations[0].model_key,partial.observations[0].model_key);
   EXPECT_EQ(full.observations[0].source_mask,1);EXPECT_EQ(partial.observations[0].source_mask,2);
+  EXPECT_EQ(full.observations[0].opening_region_version,1);
+  ASSERT_EQ(full.observations[0].opening_region.size(),4U);
+  EXPECT_EQ(partial.observations[0].opening_region_version,0);
+  EXPECT_TRUE(partial.observations[0].opening_region.empty());
   auto merged=merge_passage_observations(assessment(),c,s);
   ASSERT_EQ(merged.observations.size(),1U);
   for(const auto* e:{&full.observations[0],&partial.observations[0],&merged.observations[0]}) {

@@ -77,4 +77,17 @@ TEST(UnifiedPassageMinco,MalformedBudgetCannotBeSerializedAsCandidate) {
   auto r=build_unified_passage_minco(a,records,s,policy());
   EXPECT_NE(r.status,r.STATUS_CANDIDATE_BUILT);EXPECT_TRUE(r.planned_gates.empty());
 }
+TEST(UnifiedPassageMinco,OpeningGeometryIsPerTrackAndPartialCannotClaimFullOpening) {
+  auto a=assessment();auto s=state_for(a);auto records=prefix(s,2);
+  auto& first=records.prefix[0].evidence;first.region.complete_frame=true;first.opening_region_version=1;
+  for(const auto& v:first.region.polygon)first.opening_region.push_back(first.region.center+2.*(v-first.region.center));
+  auto r=build_unified_passage_minco(a,records,s,policy());
+  ASSERT_EQ(r.status,r.STATUS_CANDIDATE_BUILT);ASSERT_EQ(r.planned_gates.size(),2U);
+  EXPECT_EQ(r.planned_gates[0].opening_region_version,1);ASSERT_EQ(r.planned_gates[0].opening_region.size(),4U);
+  EXPECT_DOUBLE_EQ(r.planned_gates[0].opening_region[0].x,first.opening_region[0].x());
+  EXPECT_EQ(r.planned_gates[1].opening_region_version,0);EXPECT_TRUE(r.planned_gates[1].opening_region.empty());
+  first.source_mask=3;
+  auto bad=build_unified_passage_minco(a,records,s,policy());
+  EXPECT_NE(bad.status,bad.STATUS_CANDIDATE_BUILT);EXPECT_TRUE(bad.planned_gates.empty());
+}
 } // namespace

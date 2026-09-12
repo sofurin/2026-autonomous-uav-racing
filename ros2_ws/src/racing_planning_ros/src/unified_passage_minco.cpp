@@ -52,7 +52,7 @@ racing_interfaces::msg::UnifiedPassageShadow build_unified_passage_minco(
   };
   for(const auto & track:records.prefix) {
     const auto & e=track.evidence;const auto & g=e.region;
-    if(!valid_nominal_aperture_budget(e.nominal_budget) || !track.id || !ids.insert(track.id).second || track.support_samples<3 ||
+    if(!valid_passage_opening(e) || !valid_nominal_aperture_budget(e.nominal_budget) || !track.id || !ids.insert(track.id).second || track.support_samples<3 ||
         g.header!=state.world_header() || e.source_mask<1 || e.source_mask>3 ||
         (e.shape!=1 && e.shape!=2) || e.model_key.empty() || e.model_key.size()>2048 ||
         !std::isfinite(e.quality) || e.quality<.5 || e.quality>1. ||
@@ -70,7 +70,8 @@ racing_interfaces::msg::UnifiedPassageShadow build_unified_passage_minco(
     request.interior_positions_m.push_back(array(g.target));
     request.interior_yaw_states.push_back(request.start.yaw);previous=g.target;
     racing_interfaces::msg::UnifiedPassageTrack out;
-    out.nominal_budget=e.nominal_budget;
+    out.nominal_budget=e.nominal_budget;out.opening_region_version=e.opening_region_version;
+    for(const auto& v:e.opening_region)out.opening_region.push_back(point(v));
     out.track_id=track.id;out.support_samples=track.support_samples;out.shape=e.shape;
     out.source_mask=e.source_mask;out.complete_frame=g.complete_frame;out.model_key=e.model_key;
     out.plane_pose.position=point(g.center);auto & q=out.plane_pose.orientation;

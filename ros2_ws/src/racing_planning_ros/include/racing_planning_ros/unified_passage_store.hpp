@@ -13,7 +13,10 @@ struct PassageEvidence {
   double center_error_m=-1.,normal_error_rad=-1.,in_plane_error_rad=-1.;
   bool error_region_checked=false,error_region_nonempty=false;
   racing_interfaces::msg::NominalApertureBudget nominal_budget;
+  uint8_t opening_region_version=0;
+  std::vector<Eigen::Vector3d> opening_region;
 };
+bool valid_passage_opening(const PassageEvidence& evidence);
 // Unknown all-zero ledgers may remain shadow diagnostics, but grant no credit.
 bool valid_nominal_aperture_budget(const racing_interfaces::msg::NominalApertureBudget& budget);
 struct PassageTrackView {
