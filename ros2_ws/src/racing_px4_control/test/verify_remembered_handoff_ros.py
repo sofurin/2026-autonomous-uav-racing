@@ -14,7 +14,10 @@ assert os.environ.get('ROS_LOCALHOST_ONLY') == '1'
 assert os.environ.get('ROS_DOMAIN_ID') == '199'
 root=Path(os.environ.get("RACING_HANDOFF_TEST_OUTPUT", "/tmp/racing-remembered-handoff-ros"))
 root.mkdir(parents=True,exist_ok=True)
+ir_supplement_mode=os.environ.get('RACING_HANDOFF_IR_SUPPLEMENT')=='1'
+ir_bypass_mode=os.environ.get('RACING_HANDOFF_IR_RECTANGLE_BYPASS')=='1'
 candidate_mode=os.environ.get('RACING_HANDOFF_CANDIDATE_APPROACH')=='1'
+if ir_supplement_mode:assert not candidate_mode
 strict_height=os.environ.get('RACING_HANDOFF_STRICT_HEIGHT')=='1'
 no_reacquire=os.environ.get('RACING_HANDOFF_CANDIDATE_NO_REACQUIRE')=='1'
 partial_mode=os.environ.get('RACING_HANDOFF_PARTIAL_APPROACH')=='1'
@@ -33,6 +36,9 @@ params=dict(allow_mission_start=True, auto_start=True, allow_arming_command=Fals
     planner_camera_rotation_imu_xyzw='[0.0,0.0,0.0,1.0]',gate_count=3,
     task_sequence='rectangle,rectangle,circle',max_horizontal_distance_m=10.,
     preflight_stable_s=0.,warmup_duration_s=0.,hover_duration_s=0.,alignment_hold_s=0.,phase_timeout_s=30.)
+if ir_supplement_mode or ir_bypass_mode:
+    params.update(planner_supplemental_detections_topic='/perception/gates/preview_detections')
+if ir_supplement_mode:params.update(task_sequence='rectangle,circle,circle')
 if strict_height:
     assert candidate_mode
     params.update(gate_acquire_hold_s=.4,gate_acquire_evidence_window_s=.6,gate_acquire_min_observations=4)
@@ -188,6 +194,14 @@ try:
                     d.pose.orientation.y=0.;d.pose.orientation.x=math.cos(.085);d.pose.orientation.w=-math.sin(.085)
                 # Use the detector's production output, independently of the
                 # controller subscription. A private test topic hid a wiring bug.
+                if ir_supplement_mode:
+                    import copy
+                    batch.source_image_width=batch.roi.width=848;batch.evaluated_shape_mask=3
+                    d.shape=2;d.detection_quality=.8;d.measured_ring_radius_m=.5
+                    d.nominal_opening_radius_m=.5;d.plane_rms_m=.01
+                    supplement=copy.deepcopy(batch);supplement.is_full_frame=False;supplement.is_truncated=True
+                    batch.detections=[]  # The next target exists only in the supplemental stream.
+                    send(GateDetectionArray,'/ir_supplemental_preview/candidates',supplement,10)
                 send(GateDetectionArray,'/perception/gates/detections',batch)
                 if brief_view:brief_sources.append(t)
         assert not state.startswith('abort'), (state,status)

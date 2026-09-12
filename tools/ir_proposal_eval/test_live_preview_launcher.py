@@ -32,3 +32,19 @@ class PreviewLauncherTest(unittest.TestCase):
         with patch('launch_ir_preview.subprocess.run',side_effect=subprocess.TimeoutExpired('sdk',15)):
             with self.assertRaises(subprocess.TimeoutExpired):prepare_parameters(self.path,'live','/test/sdk')
 if __name__=='__main__':unittest.main()
+
+class SupervisorTests(unittest.TestCase):
+    def test_ir_exit_keeps_baseline_join_running_until_it_exits(self):
+        from unittest.mock import Mock,patch
+        from launch_ir_preview import main
+        join=Mock();join.poll.return_value=None;join.wait.return_value=0
+        producer=Mock();producer.poll.return_value=1
+        with patch('sys.argv',['launch','/fake/ir','/fake/grid','--mode','recorded_replay',
+                               '--planner-candidates','--join-binary','/fake/join']), \
+             patch('launch_ir_preview.prepare_parameters',return_value={}), \
+             patch('launch_ir_preview.Path.is_file',return_value=True), \
+             patch('launch_ir_preview.subprocess.Popen',side_effect=[join,producer]):
+            with self.assertRaises(SystemExit) as result:main()
+        self.assertEqual(result.exception.code,0)
+        self.assertEqual(join.wait.call_args_list[0].args,())
+        producer.terminate.assert_not_called()

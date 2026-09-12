@@ -1,6 +1,8 @@
-// Diagnostic producer only: no gate selector, trajectory or flight command output.
+// Diagnostic evidence plus opt-in measured-circle supplements for the preview join.
+// Never publishes the current-target guidance or flight-command topics.
 #include "ir_roi_adapter.hpp"
 #include "supplemental_geometry.hpp"
+#include "racing_perception_cpp/gate_detection_batch.hpp"
 #include <rclcpp/rclcpp.hpp>
 #include <sensor_msgs/msg/compressed_image.hpp>
 #include <sensor_msgs/msg/camera_info.hpp>
@@ -29,6 +31,11 @@ class IrPreview : public rclcpp::Node {
     cfg_.depth.max_depth_m=4.5;cfg_.depth.pixel_stride=6;cfg_.depth.min_cluster_points=25;
     cfg_.depth.min_frame_score=.18;cfg_.depth.expected_opening_width_m=1.2;cfg_.depth.expected_opening_height_m=.7;
     cfg_.depth.max_aspect_ratio_log_error=.25;cfg_.depth.min_outer_opening_scale=1.1;
+    if(declare_parameter<bool>("publish_planner_candidates",false)) {
+      batch_cfg_={1.2,.7,declare_parameter<double>("nominal_circle_opening_radius_m",.5),32,.05};
+      rp::validate_gate_detection_batch_config(batch_cfg_);
+      candidates_pub_=create_publisher<racing_interfaces::msg::GateDetectionArray>("~/candidates",rclcpp::QoS(4));
+    }
     pub_=create_publisher<std_msgs::msg::String>("~/evidence",rclcpp::QoS(4));
     const auto qos=rclcpp::SensorDataQoS().keep_last(2);
     ir_sub_=create_subscription<Image>("ir",qos,[this](Image::ConstSharedPtr m){receive(m,true);});
@@ -66,6 +73,8 @@ class IrPreview : public rclcpp::Node {
   bool info_valid_{false},epoch_seen_{false};uint32_t epoch_{0};uint64_t generation_{0},ordinal_{0},dropped_{0};
   int64_t last_source_{-1},not_before_{-1},last_clock_{-1};std::vector<uint32_t> resets_;
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr pub_,status_pub_;
+  rp::GateDetectionBatchConfig batch_cfg_;
+  rclcpp::Publisher<racing_interfaces::msg::GateDetectionArray>::SharedPtr candidates_pub_;
   rclcpp::Subscription<Image>::SharedPtr ir_sub_,depth_sub_;
   rclcpp::Subscription<sensor_msgs::msg::CameraInfo>::SharedPtr info_sub_;
   rclcpp::Subscription<std_msgs::msg::UInt32>::SharedPtr epoch_sub_;
@@ -157,6 +166,22 @@ class IrPreview : public rclcpp::Node {
       for(const auto& g:distinct) { write_geometry(out,g); }
       out<<"]"<<"ambiguous_supplemental"<<int(distinct.size()>1);
       std_msgs::msg::String message;message.data=out.releaseAndGetString();pub_->publish(message);
+      if(candidates_pub_ && epoch_seen_ && resets_.size()==5) {
+        racing_interfaces::msg::GateDetectionArray batch;
+        batch.header=depth.image->header;batch.source_frame_index=static_cast<uint32_t>(in.frame_id);
+        batch.source_image_width=width_;batch.source_image_height=height_;
+        batch.roi.width=width_;batch.roi.height=height_;
+        // This is only a positive subset: consumers must never use it as a
+        // full-scene negative observation or feed it directly to a tracker.
+        batch.is_full_frame=false;batch.is_truncated=true;
+        batch.evaluated_shape_mask=batch.EVALUATED_CIRCLE;
+        for(const auto& g:distinct) {
+          const auto detection=rp::try_make_gate_detection(g,batch_cfg_);
+          if(detection && detection->geometry_confidence>=.6 && batch.detections.size()<32)
+            batch.detections.push_back(*detection);
+        }
+        candidates_pub_->publish(batch);
+      }
     } catch(const std::exception& e) {dropped_+=2;last_rejection_="decode_or_fit";RCLCPP_WARN_THROTTLE(get_logger(),*get_clock(),2000,"preview input rejected: %s",e.what());}
   }
 };

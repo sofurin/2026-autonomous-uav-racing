@@ -1,3 +1,8 @@
+> Current opt-in planning integration is documented in
+> [IR preview integration](../../docs/ir_preview_integration_20260912.md).
+> The offline/diagnostic-only descriptions below describe the original experiments;
+> default launch remains diagnostic-only, and planner use requires explicit enablement.
+
 # Offline IR proposal adapter
 
 This standalone experiment uses the teammate's IR candidate extractor to propose at most four depth ROIs, then runs our existing measured-depth geometry fitter. It does not publish ROS messages or change flight code. An Obstacle here is a geometric hypothesis, not confirmation of target identity, free opening, or crossing authorization.

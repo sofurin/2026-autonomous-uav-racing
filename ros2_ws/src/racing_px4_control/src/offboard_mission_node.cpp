@@ -591,9 +591,15 @@ public:
     if(config.planner_remembered_handoff) {
       forward_frame_queue_pub_=create_publisher<std_msgs::msg::UInt32MultiArray>(
         "~/forward_frame_queue",rclcpp::QoS(1).reliable().transient_local());
-      forward_gates_sub_=create_subscription<racing_interfaces::msg::GateDetectionArray>(
-        "/perception/gates/detections",rclcpp::QoS(1).best_effort(),
-        [this,planner_camera_offset](racing_interfaces::msg::GateDetectionArray::ConstSharedPtr m) {
+      const auto supplemental_topic=declare_parameter<std::string>("planner_supplemental_detections_topic","");
+      if(supplemental_topic=="/perception/gates/detections")
+        throw std::invalid_argument("supplemental preview must use a separate merged topic");
+      const auto receive_forward=[this,planner_camera_offset,enabled=!supplemental_topic.empty()](
+          racing_interfaces::msg::GateDetectionArray::ConstSharedPtr m,bool supplemental) {
+          // Only circles have validated supplemental geometry. Other shapes keep
+          // the original stream and incur no IR join delay or duplicate count.
+          const bool use_supplement=enabled && mission_->next_gate_preview_shape()==GateShape::Circle;
+          if(supplemental!=use_supplement)return;
           const double received=seconds_now();
           if(m->header.frame_id!="camera_depth_optical_frame" || !m->is_full_frame || m->is_truncated ||
             !(m->evaluated_shape_mask&(m->EVALUATED_RECTANGLE|m->EVALUATED_CIRCLE)) ||
@@ -602,7 +608,14 @@ public:
           const double source=static_cast<double>(m->header.stamp.sec)+1e-9*m->header.stamp.nanosec+planner_camera_offset;
           forward_frames_.push(source,received,mission_->target_epoch(),planner_frame_->generation(),m);
           drain_forward_gate_frames();
-        });
+        };
+      forward_gates_sub_=create_subscription<racing_interfaces::msg::GateDetectionArray>(
+        "/perception/gates/detections",rclcpp::QoS(1).best_effort(),
+        [receive_forward](racing_interfaces::msg::GateDetectionArray::ConstSharedPtr m){receive_forward(m,false);});
+      if(!supplemental_topic.empty())
+        supplemental_gates_sub_=create_subscription<racing_interfaces::msg::GateDetectionArray>(
+          supplemental_topic,rclcpp::QoS(1).best_effort(),
+          [receive_forward](racing_interfaces::msg::GateDetectionArray::ConstSharedPtr m){receive_forward(m,true);});
     }
 
     start_service_ = create_service<std_srvs::srv::Trigger>(
@@ -1012,7 +1025,7 @@ private:
   SourceFrameQueue<racing_interfaces::msg::GateDetectionArray::ConstSharedPtr> forward_frames_;
   rclcpp::Publisher<std_msgs::msg::UInt32MultiArray>::SharedPtr forward_frame_queue_pub_;
   std::unique_ptr<PlannerFrameAdapter> planner_frame_;
-  rclcpp::Subscription<racing_interfaces::msg::GateDetectionArray>::SharedPtr forward_gates_sub_;
+  rclcpp::Subscription<racing_interfaces::msg::GateDetectionArray>::SharedPtr forward_gates_sub_,supplemental_gates_sub_;
   std::future<std::pair<std::uint64_t,racing_px4_control::PlannerCrossingResult>> first_gate_job_;
   std::future<std::pair<std::uint64_t,StoppingTailPreview>> remembered_job_;
   std::optional<std::array<uint8_t,5>> planner_frame_resets_;
