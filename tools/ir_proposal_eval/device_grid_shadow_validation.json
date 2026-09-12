@@ -1,0 +1,30 @@
+{
+  "evidence_source": "current D435 SDK query plus same-device recorded stream profiles and depth CameraInfo; raw files revalidated",
+  "pixel_grid_verified_for_this_recorded_configuration": true,
+  "historical_ir_camera_info_present": false,
+  "registration_evidence_sha256": "e122cf11a1fa89b4e2803d669b9b4db7c8f662174bef51b12b70dd9d7e60b29f",
+  "cpp_tests_previous_unchanged": 23,
+  "python_tests_passed": 43,
+  "replayed_frames": 300,
+  "baseline_lists_preserved": 300,
+  "supplemental_sample_ids": [
+    227,
+    239,
+    242,
+    245,
+    258,
+    259,
+    260,
+    261
+  ],
+  "live_ros_node_started": false,
+  "controller_connected": false,
+  "shadow_output_sha256": "f053578c46820136272a89a488b446cded8d09cf37c28c1f88a7cc9ddc35fdb7",
+  "controller_deployment": "4f708fa",
+  "replay_output_sha256": "9caa2eb05fed88e526644060f71fa0965b4b8c56724b5b360919d0e07c71c5f5",
+  "source_pair_manifest_sha256": "0f46c57fc8d4b30989edf491c55d85091262c35b541613137783c9b2077f48a6",
+  "negative_cli_checks": {
+    "mismatched_source_manifest_rejected": true,
+    "conflicting_calibration_modes_rejected": true
+  }
+}

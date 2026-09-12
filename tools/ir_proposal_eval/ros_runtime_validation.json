@@ -1,0 +1,27 @@
+{
+  "ros_graph": "isolated domain 179, localhost only",
+  "recorded_images_processed": 300,
+  "supplemental_frames": 8,
+  "exact_pair_mismatch_rejected": true,
+  "stale_pair_rejected": true,
+  "changed_projection_rejected": true,
+  "epoch_straddling_pair_rejected": true,
+  "fresh_pair_after_epoch_change_accepted": true,
+  "backwards_clock_recovery": true,
+  "control_topics_present": false,
+  "control_authority": "none",
+  "scope": "ROS runtime with recorded payloads, not flight load",
+  "python_tests_passed": 50,
+  "cpp_tests_passed": 28,
+  "nuc_verified_address": "10.123.183.126",
+  "nuc_hostname": "nuc-13",
+  "nuc_flight_deployed": false,
+  "controller_subscriber_connected": false,
+  "processing_ms_on_wsl": {
+    "median": 17.023799500000003,
+    "p95": 19.783598,
+    "max": 22.029597
+  },
+  "binary_sha256": "d179b602ada0c7ba812a6c460e0fd05edaa212a1b8d882dfe5df0743575be674",
+  "rows_sha256": "bdbb0e1710ea95b8b2efdf7f901a8d37425105c02f67a6239ece73e0d74d3862"
+}

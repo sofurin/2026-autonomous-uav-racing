@@ -1,0 +1,106 @@
+{
+  "scope": "Offline fixed-anchor compatibility. No identity promotion, no gate geometry refresh, no controller changes or flight validation.",
+  "source_commit": "eb79c04",
+  "inputs_sha256": {
+    "ir_anchor_compatibility_probe.py": "eebde09344f4648297c855d8a9fd359e86964c25e501edb033fcdd97773a7c9f",
+    "ir_anchor_compatibility.json": "135f19335bbe4f5d25285193f4940223090a3b2d5d4a64c18c298327e2430449",
+    "holdout_anchor_probe.py": "2e76687033ca4144fda5bbbe0474665a94d815f2e9b63158ffa11e86d1965729",
+    "holdout_232008/anchor_compatibility.json": "7ae3138cfdddf8ffda93cc247b04d181a3b3a1a08c91225c93daff7bb7634efa",
+    "source_transform_probe.cpp": "8af518d25b039810efc68089301d4c133a9a91168a8534b47fd6c72b7ec0d74b",
+    "source_transforms_nominal.txt": "4b3ee9bee0a7ced1a3e7e2220192ffa5fcec5134a0a9b4ba613ae0cb8464d285",
+    "raw_ir_support_300.json": "28c9275a5b0cd095d1a4ec6c9f10a78a24479b5c5ac11d86ff7b78e50de2149a",
+    "proposal_support_probe.cpp": "d3c26819ba6f482edac5149a7a01080c814743b2bcc2624091bc27e7afa4044b",
+    "extract_holdout_remote.py": "0e93e30bb8597175315a4e73c1a756c7b2e1d6c998fb551828424a36e7ffcd99",
+    "decode_holdout.py": "8b964abb4471c39420ed56ae4eacd64284a2f870e3825a8347ccfbf52b1c0ff8",
+    "holdout_232008/pairs.json": "94bf0c37f8ad3dc14aabba51046660f82659ac4d26fa579fa640e66dfb8bd38f",
+    "holdout_232008/telemetry.json": "f24c8728c5476b59c92c4d5418da6950b1b3a14d9d6d3b73489979a5fc1fdd2b",
+    "holdout_232008/transforms.txt": "b56a87aa846b3ba91ecd1568c8f2174fd59bf48e7a677c58672f9ff5a1fa54da",
+    "holdout_232008/replay.json": "4efd5ab518767111e03893d178cb226ee345bb2e6f4d869617d91fb1c20198d7",
+    "holdout_232008/provenance.json": "5fdf05a3d498d9e160e352f7d322de6cbb9848e36687b2cbc5e654d2523828a5",
+    "dsh_ir_memory_design_review.md": "31a217da029e95443b046865d48c3ccbc10205632b0d3df1990dcc1a08dd4e92"
+  },
+  "initial": {
+    "rows": 44,
+    "unique_frames": 36,
+    "results": {
+      "anchor": {
+        "ir": 44,
+        "depth": 44
+      },
+      "left": {
+        "ir": 39,
+        "depth": 0
+      },
+      "right": {
+        "ir": 39,
+        "depth": 1
+      },
+      "up": {
+        "ir": 35,
+        "depth": 1
+      },
+      "down": {
+        "ir": 6,
+        "depth": 0
+      },
+      "neighbor": {
+        "ir": 11,
+        "depth": 0
+      },
+      "small": {
+        "ir": 40,
+        "depth": 0
+      },
+      "large": {
+        "ir": 41,
+        "depth": 0
+      },
+      "same_projection": {
+        "ir": 44,
+        "depth": 0
+      }
+    }
+  },
+  "holdout": {
+    "rows": 44,
+    "unique_frames": 44,
+    "results": {
+      "anchor": {
+        "ir": 41,
+        "depth": 40
+      },
+      "left": {
+        "ir": 24,
+        "depth": 0
+      },
+      "right": {
+        "ir": 35,
+        "depth": 0
+      },
+      "up": {
+        "ir": 44,
+        "depth": 3
+      },
+      "down": {
+        "ir": 8,
+        "depth": 0
+      },
+      "neighbor": {
+        "ir": 17,
+        "depth": 0
+      },
+      "small": {
+        "ir": 29,
+        "depth": 0
+      },
+      "large": {
+        "ir": 29,
+        "depth": 0
+      },
+      "same_projection": {
+        "ir": 41,
+        "depth": 0
+      }
+    }
+  }
+}
