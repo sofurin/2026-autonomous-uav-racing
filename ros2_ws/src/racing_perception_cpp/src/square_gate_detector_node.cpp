@@ -1,4 +1,5 @@
 #include "racing_perception_cpp/depth_geometry.hpp"
+#include "racing_perception_cpp/depth_frame_proposals.hpp"
 #include "racing_perception_cpp/gate_contract.hpp"
 #include "racing_perception_cpp/gate_detection_batch.hpp"
 #include "racing_perception_cpp/obs_detector.hpp"
@@ -217,6 +218,11 @@ public:
         declare_parameter<int>("lookahead_detection_divisor", 2);
     full_frame_batch_every_frame_ =
         declare_parameter<bool>("full_frame_batch_every_frame", false);
+    depth_frame_proposals_enabled_ =
+        declare_parameter<bool>("depth_frame_proposals_enabled", false);
+    if (depth_frame_proposals_enabled_ && !full_frame_batch_every_frame_)
+      throw std::invalid_argument(
+          "depth frame proposals require full_frame_batch_every_frame");
     if (full_frame_batch_every_frame_ && !enable_circle_detection_)
       throw std::invalid_argument(
           "full_frame_batch_every_frame requires circle detection");
@@ -516,6 +522,18 @@ private:
         frame_timing.ring_ms += batch_timing.ring_ms;
         frame_timing.point_count += batch_timing.point_count;
         frame_timing.cluster_count += batch_timing.cluster_count;
+      }
+      if (depth_frame_proposals_enabled_ && !batch_scan_failed) {
+        const auto started=std::chrono::steady_clock::now();
+        const auto supplement=detect_depth_frame_proposals(
+            depth_image_,*intrinsics_,full_cfg);
+        full_frame_batch=merge_depth_frame_proposals(
+            full_frame_batch ? *full_frame_batch : detections_,supplement);
+        frame_timing.square_ms+=1000.*std::chrono::duration<double>(
+            std::chrono::steady_clock::now()-started).count();
+        if(supplement.overflow)
+          RCLCPP_WARN_THROTTLE(get_logger(),*get_clock(),5000,
+              "Depth frame proposal budget exceeded; retained original batch");
       }
     } catch (const std::exception &e) {
       errors_++;
@@ -878,6 +896,7 @@ private:
   int locked_pixel_stride_ = 4;
   int lookahead_detection_divisor_ = 2;
   bool full_frame_batch_every_frame_ = false;
+  bool depth_frame_proposals_enabled_ = false;
   double scene_max_depth_m_ = 4.5;
   std::array<double, 4> locked_roi_ = {0.15, 0.85, 0.0, 0.90};
 

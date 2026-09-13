@@ -13,13 +13,21 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 find_package(ament_cmake REQUIRED)
 find_package(Eigen3 REQUIRED)
+find_package(OpenCV REQUIRED COMPONENTS core imgproc)
 find_package(geometry_msgs REQUIRED)
 find_package(racing_interfaces REQUIRED)
 find_package(rclcpp REQUIRED)
 find_package(sensor_msgs REQUIRED)
 find_package(std_msgs REQUIRED)
 
+add_library(depth_frame_proposals STATIC src/depth_frame_proposals.cpp)
+target_include_directories(depth_frame_proposals PUBLIC
+  ${EIGEN3_INCLUDE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_include_directories(depth_frame_proposals PRIVATE ${OpenCV_INCLUDE_DIRS})
+target_link_libraries(depth_frame_proposals ${OpenCV_LIBS})
+
 add_executable(square_gate_detector src/square_gate_detector_node.cpp)
+target_link_libraries(square_gate_detector depth_frame_proposals)
 target_include_directories(square_gate_detector PUBLIC
   ${EIGEN3_INCLUDE_DIR}
   ${CMAKE_CURRENT_SOURCE_DIR}/include
@@ -38,6 +46,10 @@ install(DIRECTORY include/ DESTINATION include)
 
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
+  ament_add_gtest(test_depth_frame_proposals test/test_depth_frame_proposals.cpp)
+  target_link_libraries(test_depth_frame_proposals depth_frame_proposals)
+  target_compile_definitions(test_depth_frame_proposals PRIVATE
+    RACING_PERCEPTION_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/test/fixtures")
   ament_add_gtest(test_partial_passage_products test/test_partial_passage_products.cpp)
   target_include_directories(test_partial_passage_products PRIVATE ${EIGEN3_INCLUDE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/include)
   ament_target_dependencies(test_partial_passage_products geometry_msgs racing_interfaces std_msgs)
