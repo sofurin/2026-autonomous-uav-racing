@@ -38,6 +38,8 @@ install(DIRECTORY include/ DESTINATION include)
 
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
+  ament_add_gtest(test_processing_rate_limiter test/test_processing_rate_limiter.cpp)
+  target_include_directories(test_processing_rate_limiter PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
   ament_add_gtest(test_detector test/test_detector.cpp
     test/test_partial_continuation.cpp test/test_ring_continuation.cpp test/test_clipped_ring.cpp
     test/test_frame_components.cpp test/test_clipped_frame.cpp

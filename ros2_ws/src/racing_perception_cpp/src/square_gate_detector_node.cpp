@@ -5,6 +5,7 @@
 #include "racing_perception_cpp/obs_guidance.hpp"
 #include "racing_perception_cpp/obs_tracker.hpp"
 #include "racing_perception_cpp/timing_stats.hpp"
+#include "racing_perception_cpp/processing_rate_limiter.hpp"
 #include "racing_perception_cpp/types.hpp"
 
 #include <geometry_msgs/msg/pose_stamped.hpp>
@@ -334,10 +335,10 @@ private:
       return;
 
     const auto now =
-        std::chrono::steady_clock::now().time_since_epoch().count();
-    if (last_processed_ns_ && (now - *last_processed_ns_ < period_ns_))
+        std::chrono::duration_cast<std::chrono::nanoseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count();
+    if (!processing_limiter_.admit(now,period_ns_))
       return;
-    last_processed_ns_ = now;
 
     const double stamp_s =
         msg->header.stamp.sec + msg->header.stamp.nanosec * 1e-9;
@@ -893,7 +894,7 @@ private:
   uint32_t target_epoch_ = 0;
   std::string mission_state_;
   std::string frame_id_;
-  std::optional<int64_t> last_processed_ns_;
+  ProcessingRateLimiter processing_limiter_;
   int errors_ = 0;
   int batch_publication_errors_ = 0;
   uint32_t source_frame_index_ = 0;
