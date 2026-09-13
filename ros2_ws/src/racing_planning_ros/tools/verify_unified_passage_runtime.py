@@ -94,7 +94,13 @@ try:
     assert reference.source_frame_index==4 and len(reference.opening_region)==4
     assert reference.normal_error_rad>0 and reference.in_plane_error_rad<0
     partial=send(10_500_000_000,5,True,0);assert partial.status==M.STATUS_CANDIDATE_BUILT and partial.target_id==identity
-    assert partial.planned_gates[0].full_source.version==0, 'old complete source relabeled current'
+    remembered=partial.planned_gates[0].full_source
+    assert remembered.version==2 and remembered.header==full.header
+    assert remembered.header!=partial.header and remembered.source_frame_index==4
+    assert remembered.opening_region==reference.opening_region
+    assert remembered.normal_error_rad==reference.normal_error_rad
+    assert not partial.planned_gates[0].complete_frame
+    assert partial.planned_gates[0].opening_region_version==0
     for i in (6,7,8):two=send(10_000_000_000+i*100_000_000,i,False,2)
     assert len(two.planned_gates)==2 and len(two.trajectory_samples)==97
     for i in (9,10,11):three=send(10_000_000_000+i*100_000_000,i,False,3)
@@ -203,6 +209,7 @@ try:
     report=dict(full_partial_share_identity_and_support=True,same_image_counted_once=True,
       current_full_source_preserved_without_replacing_partial_constraints=True,
       past_full_source_not_retimestamped_as_current=True,
+      partial_update_retains_bounded_full_source_reference=True,
       one_two_three_gate_prefix=True,one_minco_entry=True,duplicate_clears_then_recovers=True,
       missing_region_clears=True,delayed_vio_preserves_support_without_old_plan=True,
       epoch_resets_identity=True,expiry_and_late_subscriber_clear=True,disabled_has_no_sensor_inputs=True,

@@ -6,6 +6,10 @@
 #include <optional>
 
 namespace racing_planning_ros {
+namespace {
+constexpr int64_t kFullMemoryMaximumAgeNs=500000000;
+constexpr double kFullMemoryMaximumAgeS=.5;
+}
 bool valid_passage_opening(const PassageEvidence& e) {
   if(e.opening_region_version==0)return e.opening_region.empty();
   if(e.opening_region_version!=1 || !e.region.complete_frame || e.source_mask!=1)return false;
@@ -30,8 +34,13 @@ bool valid_full_passage_source(const PassageEvidence& e) {
   using Source=racing_interfaces::msg::FullPassageSource;
   const auto& s=e.full_source;
   if(s.version==0)return s==Source{};
-  if(s.version!=1 || !(e.source_mask&1) || !e.region.complete_frame ||
-      s.header!=e.region.header || !ros_event_time_token(s.header.stamp) ||
+  const bool remembered=s.version==2;
+  const int64_t age_ns=(int64_t(e.region.header.stamp.sec)-int64_t(s.header.stamp.sec))*1000000000LL+
+    int64_t(e.region.header.stamp.nanosec)-int64_t(s.header.stamp.nanosec);
+  if((s.version!=1 && !remembered) || !ros_event_time_token(s.header.stamp) ||
+      !ros_event_time_token(e.region.header.stamp) || s.header.frame_id!=e.region.header.frame_id ||
+      (remembered?(e.source_mask!=2 || e.region.complete_frame || age_ns<=0 || age_ns>kFullMemoryMaximumAgeNs):
+        (!(e.source_mask&1) || !e.region.complete_frame || s.header!=e.region.header)) ||
       s.shape!=e.shape || s.model_key!=e.model_key || s.nominal_budget!=e.nominal_budget ||
       (s.shape!=1 && s.shape!=2) || s.model_key.empty() || s.model_key.size()>2048 ||
       s.nominal_budget.version!=1 || !valid_nominal_aperture_budget(s.nominal_budget) ||
@@ -78,8 +87,16 @@ bool valid_full_passage_source(const PassageEvidence& e) {
   const Eigen::Vector3d full_normal=full.region.orientation*Eigen::Vector3d::UnitZ();
   if(std::abs((full.region.target-full.region.center).dot(full_normal))>1e-7 ||
       !contains(full.region.target,full_normal))return false;
-  const Eigen::Vector3d normal=e.region.orientation*Eigen::Vector3d::UnitZ();
-  for(const auto& p:e.region.polygon)if(!contains(p,normal))return false;
+  if(remembered) {
+    // Conditional association only: a new partial region may extend beyond an
+    // old nominal region. Retaining both does not certify their intersection.
+    const Eigen::Quaterniond reverse(0.,0.,0.,1.);
+    if(e.shape==1 && std::min(e.region.orientation.angularDistance(full.region.orientation),
+        e.region.orientation.angularDistance(full.region.orientation*reverse))>.2)return false;
+  } else {
+    const Eigen::Vector3d normal=e.region.orientation*Eigen::Vector3d::UnitZ();
+    for(const auto& p:e.region.polygon)if(!contains(p,normal))return false;
+  }
   return true;
 }
 namespace {
@@ -112,6 +129,8 @@ struct UnifiedPassageStore::Impl {
     unsigned count=0;
     double first=0.,last=0.,steady=0.,last_seen=0.;
     bool current=false,confirmed=false,seen=false;
+    racing_interfaces::msg::FullPassageSource full_memory{};
+    double full_memory_steady=0.;
   };
   std::vector<Track> tracks;
   std::optional<uint32_t> epoch;
@@ -121,8 +140,24 @@ struct UnifiedPassageStore::Impl {
   std::string frame;
   PassageStoreResult result;
   PassageStoreResult withdraw(PassageStoreStatus status,bool clear_support=false) {
-    for(auto & t:tracks) {t.current=false;t.seen=false;if(clear_support){t.count=0;t.confirmed=false;}}
+    for(auto & t:tracks) {
+      t.current=false;t.seen=false;
+      if(clear_support){t.count=0;t.confirmed=false;}
+      if(clear_support || status==PassageStoreStatus::Ambiguous || status==PassageStoreStatus::Missing)
+        t.full_memory=racing_interfaces::msg::FullPassageSource{};
+    }
     result={status,target,tracks.size(),{}};return result;
+  }
+  void expire_full_memory(double now,double steady) {
+    for(auto& t:tracks) {
+      if(t.full_memory.version && (now-seconds(t.full_memory.header)>kFullMemoryMaximumAgeS+1e-9 ||
+          steady-t.full_memory_steady>kFullMemoryMaximumAgeS+1e-9))t.full_memory=racing_interfaces::msg::FullPassageSource{};
+      if(!t.full_memory.version && t.latest.full_source.version==2)t.latest.full_source=racing_interfaces::msg::FullPassageSource{};
+    }
+    for(auto& view:result.prefix)if(view.evidence.full_source.version==2) {
+      const auto t=std::find_if(tracks.begin(),tracks.end(),[&](const auto& t){return t.id==view.id;});
+      if(t==tracks.end() || !t->full_memory.version)view.evidence.full_source=racing_interfaces::msg::FullPassageSource{};
+    }
   }
 };
 UnifiedPassageStore::UnifiedPassageStore():impl_(std::make_unique<Impl>()) {}
@@ -144,8 +179,10 @@ PassageStoreResult UnifiedPassageStore::observe(const std_msgs::msg::Header & he
       observations.size()>8 || expected_shape>2)
     return s.withdraw(PassageStoreStatus::InvalidInput,true);
   s.token=token;s.index=index;s.last_source=source;s.last_steady=steady;s.frame=header.frame_id;
+  s.expire_full_memory(now,steady);
   for(auto & t:s.tracks){t.current=false;t.seen=false;}
-  for(const auto & e:observations)if(!valid(e,header))
+  // Memory can only be attached after this store resolves the current identity.
+  for(const auto & e:observations)if(e.full_source.version==2 || !valid(e,header))
     return s.withdraw(PassageStoreStatus::InvalidInput,true);
   // Retain the active identity until explicit mission reset. Expired
   // background hypotheses must not permanently consume the eight slots.
@@ -180,15 +217,23 @@ PassageStoreResult UnifiedPassageStore::observe(const std_msgs::msg::Header & he
     }
     auto & t=s.tracks[assignments[i]];
     t.latest=e;t.seen=true;t.last_seen=source;
-    if(e.quality<.5)continue;
+    if(e.quality<.5) {t.full_memory=racing_interfaces::msg::FullPassageSource{};continue;}
     if(source-t.last>.3+1e-9 || steady-t.steady>.5 || now-t.last>.5) {
       t.count=0;t.confirmed=false;
+      t.full_memory=racing_interfaces::msg::FullPassageSource{};
     }
+    if(e.full_source.version==1) {t.full_memory=e.full_source;t.full_memory_steady=steady;}
+    else if(e.source_mask!=2)t.full_memory=racing_interfaces::msg::FullPassageSource{};
     if(e.shape==2 && !e.region.complete_frame && !t.confirmed)continue;
     if(t.count==0)t.first=source;
     t.latest=e;t.last=source;t.steady=steady;t.current=true;
     t.count=std::min(64U,t.count+1);
     t.confirmed=t.count>=3 && source-t.first>=.15;
+    if(t.confirmed && e.source_mask==2 && t.full_memory.version==1) {
+      auto remembered=e;remembered.full_source=t.full_memory;remembered.full_source.version=2;
+      if(valid_full_passage_source(remembered))t.latest=std::move(remembered);
+      else t.full_memory=racing_interfaces::msg::FullPassageSource{};
+    }
   }
   std::vector<size_t> current;
   for(size_t i=0;i<s.tracks.size();++i)if(s.tracks[i].current && s.tracks[i].confirmed)
@@ -243,6 +288,7 @@ PassageStoreResult UnifiedPassageStore::poll(double now,double steady) {
   if(!s.token || !std::isfinite(now) || !std::isfinite(steady) || now<s.last_source ||
       steady<s.last_steady || now-s.last_source>.5 || steady-s.last_steady>.5)
     return s.withdraw(PassageStoreStatus::Stale,true);
+  s.expire_full_memory(now,steady);
   return s.result;
 }
 } // namespace racing_planning_ros

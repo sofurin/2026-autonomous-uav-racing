@@ -16,9 +16,113 @@ PassageEvidence gate(double z,bool complete=false) {
 PassageStoreResult observe(UnifiedPassageStore & s,uint32_t i,std::vector<PassageEvidence> v,
     uint32_t epoch=1,double steady=-1.) {
   std_msgs::msg::Header h;h.frame_id="global";h.stamp.sec=10+i/10;h.stamp.nanosec=(i%10)*100000000U;
-  for(auto & o:v)o.region.header=h;
+  for(auto & o:v) {
+    o.region.header=h;
+    if(o.full_source.version==1) {o.full_source.header=h;o.full_source.source_frame_index=1000+i;}
+  }
   return s.observe(h,i,epoch,v,Eigen::Vector3d::Zero(),10.+i*.1,
     steady<0?i*.1:steady);
+}
+PassageEvidence source_gate(double z) {
+  auto e=gate(z,true);e.center_error_m=.05;e.normal_error_rad=.03;
+  e.error_region_checked=e.error_region_nonempty=true;e.opening_region_version=1;
+  auto& b=e.nominal_budget;b.version=1;b.body_width_m=.4;b.body_height_m=.2;
+  b.tracking_error_m=.02;b.safety_margin_m=.05;
+  auto& s=e.full_source;s.version=1;s.shape=e.shape;s.model_key=e.model_key;
+  s.nominal_budget=b;s.quality=e.quality;s.center_error_m=e.center_error_m;
+  s.normal_error_rad=e.normal_error_rad;s.in_plane_error_rad=-1.;
+  s.error_region_checked=s.error_region_nonempty=true;
+  s.plane_pose.position.z=z;s.plane_pose.orientation.x=1.;s.plane_pose.orientation.w=0.;
+  s.crossing_target.z=z;
+  for(const auto& p:e.region.polygon) {
+    geometry_msgs::msg::Point v;v.x=p.x();v.y=p.y();v.z=p.z();s.nominal_region.push_back(v);
+    const Eigen::Vector3d raw=e.region.center+3.*(p-e.region.center);e.opening_region.push_back(raw);
+    v.x=raw.x();v.y=raw.y();v.z=raw.z();s.opening_region.push_back(v);
+  }
+  return e;
+}
+PassageEvidence partial_from_source(double z) {
+  auto e=source_gate(z);e.region.complete_frame=false;e.source_mask=2;
+  e.full_source=racing_interfaces::msg::FullPassageSource{};e.opening_region_version=0;e.opening_region.clear();
+  e.center_error_m=.09;e.normal_error_rad=e.in_plane_error_rad=-1.;
+  return e;
+}
+TEST(UnifiedPassageStore,PartialUpdatesKeepOriginalFullSourceTimeAndExpireWithoutRefresh) {
+  UnifiedPassageStore store;store.reset(1);
+  for(uint32_t i=1;i<=3;++i)observe(store,i,{source_gate(1.)});
+  auto partial=partial_from_source(1.);
+  partial.region.center.x()+=.02;partial.region.target.x()+=.02;
+  for(auto& p:partial.region.polygon)p.x()+=.02;
+  uint64_t id=0;
+  for(uint32_t i=4;i<=9;++i) {
+    auto r=observe(store,i,{partial});ASSERT_EQ(r.prefix.size(),1U);
+    const auto& g=r.prefix.front();if(!id)id=g.id;EXPECT_EQ(g.id,id);
+    EXPECT_DOUBLE_EQ(g.evidence.region.center.x(),.02);
+    EXPECT_LT(g.evidence.normal_error_rad,0.);
+    EXPECT_FALSE(g.evidence.region.complete_frame);
+    EXPECT_EQ(g.evidence.opening_region_version,0);
+    if(i<=8) {
+      EXPECT_EQ(g.evidence.full_source.version,2);
+      EXPECT_EQ(g.evidence.full_source.header.stamp.nanosec,300000000U);
+      EXPECT_EQ(g.evidence.full_source.source_frame_index,1003U);
+      EXPECT_DOUBLE_EQ(g.evidence.full_source.plane_pose.position.x,0.);
+    } else EXPECT_EQ(g.evidence.full_source.version,0);
+  }
+}
+TEST(UnifiedPassageStore,MemoryStaysWithItsGateAndCannotBeInjectedAsNewEvidence) {
+  UnifiedPassageStore store;store.reset(1);
+  for(uint32_t i=1;i<=3;++i)observe(store,i,{source_gate(1.),source_gate(3.)});
+  auto r=observe(store,4,{partial_from_source(1.),partial_from_source(3.)});
+  ASSERT_EQ(r.prefix.size(),2U);
+  for(size_t i=0;i<2;++i) {
+    EXPECT_EQ(r.prefix[i].evidence.full_source.version,2);
+    EXPECT_DOUBLE_EQ(r.prefix[i].evidence.full_source.plane_pose.position.z,1.+2.*i);
+  }
+  auto injected=r.prefix.front().evidence;
+  EXPECT_EQ(observe(store,5,{injected}).status,PassageStoreStatus::InvalidInput);
+}
+TEST(UnifiedPassageStore,FaultResetAndWallTimeExpiryClearFullMemory) {
+  for(int mode=0;mode<4;++mode) {
+    UnifiedPassageStore store;store.reset(1);
+    for(uint32_t i=1;i<=3;++i)observe(store,i,{source_gate(1.)});
+    uint32_t epoch=1;
+    if(mode==0)store.invalidate();
+    if(mode==1) {store.reset(2);epoch=2;}
+    if(mode==2)EXPECT_EQ(observe(store,4,{gate(1.),gate(1.1)}).status,PassageStoreStatus::Ambiguous);
+    PassageStoreResult r;
+    for(uint32_t i=5;i<=7;++i)
+      r=observe(store,i,{partial_from_source(1.)},epoch,mode==3?1.+i*.1:i*.1);
+    ASSERT_EQ(r.prefix.size(),1U)<<mode;
+    EXPECT_EQ(r.prefix.front().evidence.full_source.version,0)<<mode;
+  }
+}
+TEST(UnifiedPassageStore,PollExpiresReferenceWhilePartialCandidateRemainsFresh) {
+  for(bool wall_only:{false,true}) {
+    UnifiedPassageStore store;store.reset(1);
+    for(uint32_t i=1;i<=3;++i)observe(store,i,{source_gate(1.)});
+    for(uint32_t i=4;i<=7;++i)observe(store,i,{partial_from_source(1.)});
+    auto r=store.poll(10.8,.8);ASSERT_EQ(r.prefix.size(),1U);
+    EXPECT_EQ(r.prefix.front().evidence.full_source.version,2);
+    r=store.poll(wall_only?10.8:10.800001,wall_only?.800001:.8);
+    ASSERT_EQ(r.status,PassageStoreStatus::Ready);ASSERT_EQ(r.prefix.size(),1U);
+    EXPECT_EQ(r.prefix.front().evidence.full_source.version,0);
+  }
+}
+TEST(UnifiedPassageStore,RememberedSourceRejectsFutureExpiredAndChangedIdentity) {
+  UnifiedPassageStore store;store.reset(1);
+  for(uint32_t i=1;i<=3;++i)observe(store,i,{source_gate(1.)});
+  const auto r=observe(store,4,{partial_from_source(1.)});ASSERT_EQ(r.prefix.size(),1U);
+  const auto valid=r.prefix.front().evidence;ASSERT_TRUE(valid_full_passage_source(valid));
+  for(int fault=0;fault<6;++fault) {
+    auto e=valid;
+    if(fault==0)e.full_source.header=e.region.header;
+    if(fault==1)e.full_source.header.stamp.nanosec=500000000U;
+    if(fault==2) {e.full_source.header.stamp.sec=9;e.full_source.header.stamp.nanosec=899999999U;}
+    if(fault==3)e.full_source.model_key="different-opening";
+    if(fault==4)e.full_source.nominal_budget.tracking_error_m+=.01;
+    if(fault==5)e.region.complete_frame=true;
+    EXPECT_FALSE(valid_full_passage_source(e))<<fault;
+  }
 }
 TEST(UnifiedPassageStore, PartialFullPartialShareOneIdentityAndConfirmationHistory) {
   UnifiedPassageStore s;s.reset(1);
