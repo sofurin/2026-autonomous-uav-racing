@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <iomanip>
+#include <limits>
 #include <sstream>
 
 namespace racing_planning_ros {
@@ -38,6 +39,25 @@ void evaluate_position_budget(PassageEvidence & e,double extra) {
 void choose_target(WorldPassageRegion & r) {
   r.target.setZero();for(const auto & p:r.polygon)r.target+=p;
   r.target/=static_cast<double>(r.polygon.size()); // Convex combination, inside.
+}
+void constrain_existing_target(WorldPassageRegion & r) {
+  // The ingress already validated this target in the partial plane. A full
+  // merge can narrow the polygon: retain the target if still inside, otherwise
+  // use its nearest point on the new convex boundary. Never enlarge geometry.
+  const Eigen::Vector3d normal=r.orientation*Eigen::Vector3d::UnitZ();
+  const Eigen::Vector3d target=r.target-normal*normal.dot(r.target-r.center);
+  Eigen::Vector3d nearest=target;
+  double best=std::numeric_limits<double>::infinity();bool inside=true;
+  for(size_t i=0;i<r.polygon.size();++i) {
+    const auto& a=r.polygon[i];
+    const Eigen::Vector3d edge=r.polygon[(i+1)%r.polygon.size()]-a;
+    inside=inside && edge.cross(target-a).dot(normal)>=0.;
+    const double t=std::clamp(edge.dot(target-a)/edge.squaredNorm(),0.,1.);
+    const Eigen::Vector3d point=a+t*edge;
+    const double distance=(point-target).squaredNorm();
+    if(distance<best) {best=distance;nearest=point;}
+  }
+  r.target=inside?target:nearest;
 }
 racing_interfaces::msg::FullPassageSource full_source(
     const PassageEvidence& e,uint32_t index) {
@@ -87,7 +107,7 @@ PassageObservationResult merge_passage_observations(const A & a,
     const auto & t=state.global_from_camera();
     const double extra=t.translation_uncertainty_m+range*t.rotation_uncertainty_rad;
     e.center_error_m=a.assumed_pose_error_m+extra;
-    evaluate_position_budget(e,extra);choose_target(e.region);partial=std::move(e);
+    evaluate_position_budget(e,extra);partial=std::move(e);
   } else if(!valid_partial_passage_absence(a))return {};
   PassageObservationResult result;result.status=PassageObservationStatus::Accepted;
   if(full.accepted()) {
@@ -178,7 +198,8 @@ PassageObservationResult merge_passage_observations(const A & a,
         // this narrower partial-frame intersection and its unknown angles.
         partial->full_source=e.full_source;
         // A full observation cannot supply the missing partial angular bound.
-        evaluate_position_budget(*partial,partial->center_error_m);choose_target(partial->region);
+        evaluate_position_budget(*partial,partial->center_error_m);
+        constrain_existing_target(partial->region);
       }
       result.observations.erase(result.observations.begin()+match);
     }

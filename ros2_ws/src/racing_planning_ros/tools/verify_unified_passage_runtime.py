@@ -87,6 +87,14 @@ try:
     for i in (1,2):cleared(send(10_000_000_000+i*100_000_000,i,True,0))
     first=send(10_300_000_000,3,True,0);assert first.status==M.STATUS_CANDIDATE_BUILT
     identity=first.target_id;assert first.planned_gates[0].support_samples==3
+    target=first.planned_gates[0].crossing_target
+    # Identity synthetic VIO/extrinsic: the original optical target is also
+    # the world target. The first spline knot must use it, not the centroid.
+    for k in 'xyz':
+        assert abs(getattr(target,k)-original['target_point'][k])<1e-8
+        assert abs(getattr(first.trajectory_samples[32],k)-getattr(target,k))<1e-8
+    centroid={k:sum(getattr(p,k) for p in first.planned_gates[0].nominal_region)/len(first.planned_gates[0].nominal_region) for k in 'xyz'}
+    assert sum((getattr(target,k)-centroid[k])**2 for k in 'xyz')>1e-6
     full=send(10_400_000_000,4,False,1);assert full.status==M.STATUS_CANDIDATE_BUILT
     assert full.target_id==identity and full.planned_gates[0].support_samples==4
     reference=full.planned_gates[0].full_source
@@ -210,6 +218,7 @@ try:
       current_full_source_preserved_without_replacing_partial_constraints=True,
       past_full_source_not_retimestamped_as_current=True,
       partial_update_retains_bounded_full_source_reference=True,
+      noncentral_partial_target_reaches_minco_knot=True,
       one_two_three_gate_prefix=True,one_minco_entry=True,duplicate_clears_then_recovers=True,
       missing_region_clears=True,delayed_vio_preserves_support_without_old_plan=True,
       epoch_resets_identity=True,expiry_and_late_subscriber_clear=True,disabled_has_no_sensor_inputs=True,

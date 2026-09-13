@@ -58,6 +58,66 @@ TEST(UnifiedPassageObservation, OneImageWithFullAndPartialIsOneEvidenceItem) {
   EXPECT_EQ(r.observations[0].opening_region_version,0);
   EXPECT_TRUE(r.observations[0].opening_region.empty());
 }
+TEST(UnifiedPassageObservation,PartialTargetSurvivesInsteadOfReturningToPolygonCenter) {
+  auto a=assessment();a.target_point.x=.20;a.target_point.y=.02;
+  auto s=state_for(a);auto b=batch(a);b.detections.clear();
+  const auto r=merge_passage_observations(a,converted(b,s),s);
+  ASSERT_EQ(r.observations.size(),1U);
+  EXPECT_NEAR(r.observations[0].region.target.x(),.20,1e-12);
+  EXPECT_NEAR(r.observations[0].region.target.y(),.02,1e-12);
+  EXPECT_EQ(r.observations[0].source_mask,2);
+  EXPECT_LT(r.observations[0].in_plane_error_rad,0.);
+}
+TEST(UnifiedPassageObservation,FullMergeKeepsAnInteriorPartialTarget) {
+  auto a=assessment();a.target_point.x=.20;a.target_point.y=.02;
+  auto s=state_for(a);
+  const auto r=merge_passage_observations(a,converted(batch(a),s),s);
+  ASSERT_EQ(r.observations.size(),1U);
+  const auto& e=r.observations[0];
+  EXPECT_NEAR(e.region.target.x(),.20,1e-12);
+  EXPECT_NEAR(e.region.target.y(),.02,1e-12);
+  EXPECT_EQ(e.source_mask,3);
+  EXPECT_DOUBLE_EQ(e.full_source.crossing_target.x,0.);
+  EXPECT_TRUE(valid_full_passage_source(e));
+}
+TEST(UnifiedPassageObservation,NarrowingMergeClipsTargetToCommonRegionWithoutRecentering) {
+  auto a=assessment();a.target_point.x=.25;a.target_point.y=.02;
+  auto s=state_for(a);auto b=batch(a);b.detections[0].pose.position.x=-.2;
+  const auto r=merge_passage_observations(a,converted(b,s),s);
+  ASSERT_EQ(r.observations.size(),1U);const auto& e=r.observations[0];
+  // Full nominal right edge: -.2 + (1.2-.4)/2 - .02 - .05 = .13.
+  EXPECT_NEAR(e.region.target.x(),.13,1e-10);
+  EXPECT_NEAR(e.region.target.y(),.02,1e-10);
+  EXPECT_TRUE(valid_full_passage_source(e));
+  const Eigen::Vector3d n=e.region.orientation*Eigen::Vector3d::UnitZ();
+  for(size_t i=0;i<e.region.polygon.size();++i) {
+    const auto& p=e.region.polygon[i];
+    const Eigen::Vector3d edge=e.region.polygon[(i+1)%e.region.polygon.size()]-p;
+    EXPECT_GE(edge.cross(e.region.target-p).dot(n),-1e-10);
+  }
+}
+TEST(UnifiedPassageObservation,NarrowedTargetFollowsRotatedGatePlane) {
+  auto a=assessment();a.target_point.x=.25;a.target_point.y=.02;
+  auto b=batch(a);b.detections[0].pose.position.x=-.2;
+  const Eigen::Quaterniond rotation=Eigen::AngleAxisd(.2,Eigen::Vector3d::UnitY())*
+    Eigen::AngleAxisd(.35,Eigen::Vector3d::UnitZ());
+  const auto rotate_point=[&](geometry_msgs::msg::Point& p) {
+    const Eigen::Vector3d v=rotation*Eigen::Vector3d(p.x,p.y,p.z);p.x=v.x();p.y=v.y();p.z=v.z();
+  };
+  const auto rotate_pose=[&](geometry_msgs::msg::Pose& p) {
+    rotate_point(p.position);auto& q=p.orientation;
+    const Eigen::Quaterniond out=rotation*Eigen::Quaterniond(q.w,q.x,q.y,q.z);
+    q.w=out.w();q.x=out.x();q.y=out.y();q.z=out.z();
+  };
+  rotate_pose(a.plane_pose);rotate_pose(b.detections[0].pose);
+  rotate_point(a.target_point);rotate_point(a.preferred_point);
+  for(auto& p:a.feasible_polygon)rotate_point(p);
+  auto s=state_for(a);const auto r=merge_passage_observations(a,converted(b,s),s);
+  ASSERT_EQ(r.observations.size(),1U);
+  const Eigen::Vector3d expected=rotation*Eigen::Vector3d(.13,.02,2.);
+  EXPECT_LT((r.observations[0].region.target-expected).norm(),1e-10);
+  EXPECT_TRUE(valid_full_passage_source(r.observations[0]));
+}
 TEST(UnifiedPassageObservation, FullOnlyAndPartialOnlyUseTheSameModelKey) {
   auto a=assessment();auto s=state_for(a);auto b=batch(a);auto c=converted(b,s);
   b.detections.clear();auto empty=converted(b,s);auto partial=merge_passage_observations(a,empty,s);

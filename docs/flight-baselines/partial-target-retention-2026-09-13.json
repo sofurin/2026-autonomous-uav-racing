@@ -1,0 +1,70 @@
+{
+  "recorded_geometry_audit": {
+    "input_sha256": "ceb15fb9fa296206db8ffb5c55b517a76d1568aa67e444582616beef0113eadf",
+    "publications": 348,
+    "polygon_mapping_and_target_containment_checked": true,
+    "target_change_m": {
+      "minimum": 0.012725594597372677,
+      "median": 0.08743437980521705,
+      "maximum": 0.1713011463003161
+    },
+    "incoming_distance_change_m": {
+      "minimum": -0.020610028494593813,
+      "median": -0.010040074965088852,
+      "maximum": 0.0028261749058591246
+    },
+    "shorter": 242,
+    "longer": 106,
+    "equal": 0,
+    "scope": "Partial-only rectangles; source/world plane reconstruction, no MINCO regeneration or flight replay.",
+    "path_clearance_checked": false,
+    "flight_speed_improvement_validated": false
+  },
+  "cpp_suites": [
+    {
+      "suite": "test_unified_passage_minco.gtest.xml",
+      "tests": 7,
+      "failures": 0
+    },
+    {
+      "suite": "test_unified_passage_store.gtest.xml",
+      "tests": 15,
+      "failures": 0
+    },
+    {
+      "suite": "test_unified_passage_observation.gtest.xml",
+      "tests": 13,
+      "failures": 0
+    }
+  ],
+  "ros_integration": {
+    "full_partial_share_identity_and_support": true,
+    "same_image_counted_once": true,
+    "current_full_source_preserved_without_replacing_partial_constraints": true,
+    "past_full_source_not_retimestamped_as_current": true,
+    "partial_update_retains_bounded_full_source_reference": true,
+    "noncentral_partial_target_reaches_minco_knot": true,
+    "one_two_three_gate_prefix": true,
+    "one_minco_entry": true,
+    "duplicate_clears_then_recovers": true,
+    "missing_region_clears": true,
+    "delayed_vio_preserves_support_without_old_plan": true,
+    "epoch_resets_identity": true,
+    "expiry_and_late_subscriber_clear": true,
+    "disabled_has_no_sensor_inputs": true,
+    "newest_absence_supersedes_queued_geometry": true,
+    "shape_change_clears": true,
+    "wrong_stamp_join_rejected": true,
+    "next_gate_cannot_replace_target": true,
+    "nearby_hypotheses_rejected": true,
+    "unmatched_input_expires": true,
+    "queue_overflow_rejected": true,
+    "clock_rollback_latches_fault": true,
+    "invalid_shape_blocks_until_valid_shape": true,
+    "newer_unpaired_input_does_not_starve_completed_event": true,
+    "narrowing_and_negative_configuration_rejected": true,
+    "no_flight_output": true,
+    "path_clearance_checked": false
+  },
+  "deployed": false
+}
