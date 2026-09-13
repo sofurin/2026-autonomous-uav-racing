@@ -1,0 +1,8 @@
+# Load alongside calibrated partial/full/VIO profiles on both nodes.
+# Additive shadow ingress; no executor or flight launcher is enabled here.
+partial_passage_assessment:
+  ros__parameters:
+    publish_partial_batch: true
+unified_passage_shadow:
+  ros__parameters:
+    use_partial_batch: true

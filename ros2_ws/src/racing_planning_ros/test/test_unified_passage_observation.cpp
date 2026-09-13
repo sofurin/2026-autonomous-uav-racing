@@ -226,4 +226,100 @@ TEST(UnifiedPassageObservation, BindsTransformByExactEventWithoutChangingEitherP
   b.header=a.header;auto moved=std::move(s);EXPECT_FALSE(full_passage_event_transform(b,s));
   EXPECT_TRUE(full_passage_event_transform(b,moved));
 }
+
+using P=racing_interfaces::msg::PartialPassageAssessmentBatch;
+A absence(A a) {
+  a.status=A::STATUS_NO_REGION;a.region_candidate_count=0;a.feasible_polygon.clear();
+  a.plane_pose=geometry_msgs::msg::Pose();a.plane_pose.orientation.w=0.;
+  a.target_point=geometry_msgs::msg::Point();a.preferred_point=geometry_msgs::msg::Point();return a;
+}
+A shifted(A a,double dz) {
+  a.plane_pose.position.z+=dz;a.target_point.z+=dz;a.preferred_point.z+=dz;
+  for(auto& p:a.feasible_polygon)p.z+=dz;return a;
+}
+P partial_batch(std::vector<A> regions) {
+  P p;p.context=absence(regions.empty()?assessment():regions.front());
+  p.region_candidate_count=regions.size();p.regions.assign(regions.begin(),regions.end());return p;
+}
+TEST(UnifiedPassageObservation,TwoPartialRectanglesSurviveBatchIngressWithTheirOwnTargets) {
+  auto a=assessment(),b=shifted(a,2.);a.target_point.x=.2;b.target_point.x=-.2;
+  auto p=partial_batch({a,b});auto s=state_for(a);auto detections=batch(a);detections.detections.clear();
+  auto r=merge_passage_observations(p,converted(detections,s),s);
+  ASSERT_EQ(r.status,PassageObservationStatus::Accepted);ASSERT_EQ(r.observations.size(),2U);
+  EXPECT_DOUBLE_EQ(r.observations[0].region.target.x(),.2);
+  EXPECT_DOUBLE_EQ(r.observations[1].region.target.x(),-.2);
+  for(const auto& e:r.observations) {EXPECT_EQ(e.source_mask,2);EXPECT_FALSE(e.region.complete_frame);}
+}
+TEST(UnifiedPassageObservation,EachPartialMergesWithOnlyItsMatchingCompleteGate) {
+  auto a=assessment(),b=shifted(a,2.);auto p=partial_batch({a,b});auto s=state_for(a);
+  auto detections=batch(a);detections.detections.push_back(batch(b).detections.front());
+  auto r=merge_passage_observations(p,converted(detections,s),s);
+  ASSERT_EQ(r.status,PassageObservationStatus::Accepted);ASSERT_EQ(r.observations.size(),2U);
+  for(size_t i=0;i<2;++i) {
+    EXPECT_EQ(r.observations[i].source_mask,3);
+    EXPECT_EQ(r.observations[i].full_source.version,1);
+    EXPECT_DOUBLE_EQ(r.observations[i].full_source.plane_pose.position.z,2.+2.*i);
+    EXPECT_TRUE(valid_full_passage_source(r.observations[i]));
+  }
+}
+TEST(UnifiedPassageObservation,PartialBatchRejectsMixedEventsProfilesCountsAndDuplicateRegions) {
+  auto a=assessment(),b=shifted(a,2.);auto s=state_for(a);
+  auto detections=batch(a);detections.detections.clear();auto c=converted(detections,s);
+  for(int fault=0;fault<7;++fault) {
+    auto p=partial_batch({a,b});
+    if(fault==0)p.regions[1].header.stamp.nanosec++;
+    if(fault==1)p.regions[1].source_frame_index++;
+    if(fault==2)p.regions[1].target_epoch++;
+    if(fault==3)p.regions[1].assumed_pose_error_m+=.001;
+    if(fault==4)p.region_candidate_count++;
+    if(fault==5)p.context.status=A::STATUS_STALE;
+    if(fault==6)p.regions[1]=p.regions[0];
+    const auto r=merge_passage_observations(p,c,s);
+    EXPECT_NE(r.status,PassageObservationStatus::Accepted)<<fault;EXPECT_TRUE(r.observations.empty());
+  }
+}
+TEST(UnifiedPassageObservation,EmptyPartialBatchStillAdmitsFullObservations) {
+  auto p=partial_batch({});auto s=state_for(p.context);
+  const auto r=merge_passage_observations(p,converted(batch(assessment()),s),s);
+  ASSERT_EQ(r.status,PassageObservationStatus::Accepted);ASSERT_EQ(r.observations.size(),1U);
+  EXPECT_EQ(r.observations[0].source_mask,1);
+}
+
+TEST(UnifiedPassageObservation,TwoCurrentPartialUpdatesRetainTheirOwnHistoricalFullSource) {
+  UnifiedPassageStore store;store.reset(1);PassageStoreResult records;
+  for(uint32_t i=1;i<=4;++i) {
+    auto a=assessment();a.source_frame_index=i;a.header.stamp.nanosec=i*100000000;
+    auto b=shifted(a,2.);auto state=state_for(a);auto full=batch(a);
+    full.detections.push_back(batch(b).detections.front());
+    auto partial=partial_batch({});partial.context=absence(a);
+    if(i==4) {
+      full.detections.clear();a.target_point.x=.2;b.target_point.x=-.2;
+      partial=partial_batch({a,b});
+    }
+    auto merged=merge_passage_observations(partial,converted(full,state),state);
+    ASSERT_EQ(merged.status,PassageObservationStatus::Accepted);
+    records=store.observe(state.world_header(),i,1,merged.observations,Eigen::Vector3d::Zero(),
+      10.+i*.1,i*.1,1,{1,1});
+  }
+  ASSERT_EQ(records.prefix.size(),2U);
+  for(size_t i=0;i<2;++i) {
+    const auto& g=records.prefix[i];EXPECT_EQ(g.support_samples,4U);
+    EXPECT_EQ(g.evidence.source_mask,2);EXPECT_EQ(g.evidence.full_source.version,2);
+    EXPECT_EQ(g.evidence.full_source.header.stamp.nanosec,300000000U);
+    EXPECT_EQ(g.evidence.region.header.stamp.nanosec,400000000U);
+    EXPECT_DOUBLE_EQ(g.evidence.full_source.plane_pose.position.z,2.+2.*i);
+    EXPECT_DOUBLE_EQ(g.evidence.region.target.x(),i?-.2:.2);
+    EXPECT_TRUE(valid_full_passage_source(g.evidence));
+  }
+}
+TEST(UnifiedPassageObservation,TwoSeparatedPartialRegionsCannotShareOneFullObservation) {
+  auto a=assessment(),b=a;
+  const auto dx=[](A& x,double offset) {
+    x.plane_pose.position.x+=offset;x.target_point.x+=offset;x.preferred_point.x+=offset;
+    for(auto& v:x.feasible_polygon)v.x+=offset;
+  };
+  dx(a,-.2);dx(b,.2);auto s=state_for(a);
+  auto r=merge_passage_observations(partial_batch({a,b}),converted(batch(assessment()),s),s);
+  EXPECT_EQ(r.status,PassageObservationStatus::Ambiguous);EXPECT_TRUE(r.observations.empty());
+}
 } // namespace

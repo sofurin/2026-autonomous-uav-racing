@@ -1,4 +1,5 @@
 #pragma once
+#include <racing_interfaces/msg/partial_passage_assessment_batch.hpp>
 #include "racing_planning_ros/unified_passage_store.hpp"
 #include "racing_planning_ros/partial_passage_continuity.hpp"
 namespace racing_planning_ros {
@@ -18,6 +19,10 @@ std::optional<VerifiedRigidTransformAtBatch> full_passage_event_transform(
 // matches the partial state by exact camera event time and coordinate frame.
 PassageObservationResult merge_passage_observations(
     const racing_interfaces::msg::PartialPassageAssessment & assessment,
+    const GateObservationBatchConversionResult & full,
+    const SealedOpenVinsEventState & state);
+PassageObservationResult merge_passage_observations(
+    const racing_interfaces::msg::PartialPassageAssessmentBatch & assessment,
     const GateObservationBatchConversionResult & full,
     const SealedOpenVinsEventState & state);
 } // namespace racing_planning_ros

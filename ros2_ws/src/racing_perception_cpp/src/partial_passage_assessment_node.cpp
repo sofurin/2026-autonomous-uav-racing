@@ -1,5 +1,5 @@
 #include "racing_perception_cpp/gate_contract.hpp"
-#include "racing_perception_cpp/partial_passage_geometry.hpp"
+#include "racing_perception_cpp/partial_passage_products.hpp"
 #include "racing_perception_cpp/passage_freshness.hpp"
 
 #include <racing_interfaces/msg/partial_passage_assessment.hpp>
@@ -19,6 +19,7 @@ class PartialPassageAssessmentNode : public rclcpp::Node {
 public:
   PartialPassageAssessmentNode() : Node("partial_passage_assessment") {
     enabled_ = declare_parameter("assessment_enabled", false);
+    batch_enabled_ = declare_parameter("publish_partial_batch", false);
     timeout_s_ = declare_parameter("validity_timeout_s", 0.5);
     guard_ = PassageFreshnessGuard(timeout_s_);
     profile_.name = declare_parameter<std::string>("model_profile", "");
@@ -52,6 +53,9 @@ public:
     const auto output = declare_parameter<std::string>(
         "assessment_topic", "perception/gates/partial_passage_assessment");
     publisher_ = create_publisher<Assessment>(output, rclcpp::QoS(1).reliable().transient_local());
+    if(batch_enabled_)batch_publisher_=create_publisher<racing_interfaces::msg::PartialPassageAssessmentBatch>(
+      declare_parameter<std::string>("batch_topic", "perception/gates/partial_passage_assessment_batch"),
+      rclcpp::QoS(1).reliable().transient_local());
     // Match the deployed RealSense/legacy detector contract and retain only
     // the newest image while reliable DDS completes fragmented depth frames.
     const auto camera_qos = rclcpp::SensorDataQoS().keep_last(1).reliable();
@@ -114,7 +118,7 @@ public:
         camera_qos,
         [this](sensor_msgs::msg::Image::ConstSharedPtr message) { on_depth(*message); });
     watchdog_ = create_wall_timer(std::chrono::milliseconds(50), [this] {
-      if (last_status_ != Assessment::STATUS_CONDITIONAL_REGION) return;
+      if (last_status_ != Assessment::STATUS_CONDITIONAL_REGION && !last_batch_nonempty_) return;
       const double source_age = now().seconds() - last_region_source_s_;
       if (guard_.expired(steady_seconds()) || source_age > timeout_s_ || source_age < 0.0)
         invalidate(Assessment::STATUS_STALE);
@@ -160,17 +164,20 @@ private:
   }
   void invalidate(uint8_t status) {
     guard_.invalidate();
-    publish(base_message(enabled_ ? status : Assessment::STATUS_DISABLED, event_header()));
+    auto message=base_message(enabled_ ? status : Assessment::STATUS_DISABLED, event_header());
+    publish_batch(make_partial_passage_products(message,{},false).batch);
+    publish(std::move(message));
   }
-  static geometry_msgs::msg::Point point_message(const Eigen::Vector3d &point) {
-    geometry_msgs::msg::Point result;
-    result.x = point.x(); result.y = point.y(); result.z = point.z();
-    return result;
+  void publish_batch(racing_interfaces::msg::PartialPassageAssessmentBatch message) {
+    last_batch_nonempty_=batch_enabled_ && !message.regions.empty();
+    if(batch_publisher_)batch_publisher_->publish(message);
   }
   void on_depth(const sensor_msgs::msg::Image &image) {
     ++source_frame_index_;
     if (!enabled_) {
-      publish(base_message(Assessment::STATUS_DISABLED, image.header));
+      auto message=base_message(Assessment::STATUS_DISABLED,image.header);
+      publish_batch(make_partial_passage_products(message,{},false).batch);
+      publish(std::move(message));
       return;
     }
     try {
@@ -188,7 +195,7 @@ private:
         invalidate(Assessment::STATUS_INVALID_INPUT);
         return;
       }
-      if (expected_shape_ == ObstacleKind::CircularRing) {
+      if (expected_shape_ == ObstacleKind::CircularRing && !batch_enabled_) {
         guard_.invalidate();
         publish(base_message(Assessment::STATUS_NO_REGION, image.header));
         return;
@@ -218,38 +225,20 @@ private:
         invalidate(Assessment::STATUS_STALE);
         return;
       }
-      const uint8_t status = candidates.empty() ? Assessment::STATUS_NO_REGION :
-          candidates.size() == 1 ? Assessment::STATUS_CONDITIONAL_REGION : Assessment::STATUS_AMBIGUOUS;
-      auto message = base_message(status, image.header);
-      message.region_candidate_count = static_cast<uint32_t>(candidates.size());
-      if (candidates.size() == 1) {
-        const auto &region = candidates.front();
-        message.plane_pose.position = point_message(region.reference.center);
-        Eigen::Matrix3d rotation;
-        rotation.col(0) = region.reference.axis_x.normalized();
-        rotation.col(2) = region.reference.normal.normalized();
-        rotation.col(1) = rotation.col(2).cross(rotation.col(0)).normalized();
-        const Eigen::Quaterniond quaternion(rotation);
-        message.plane_pose.orientation.x = quaternion.x();
-        message.plane_pose.orientation.y = quaternion.y();
-        message.plane_pose.orientation.z = quaternion.z();
-        message.plane_pose.orientation.w = quaternion.w();
-        for (const auto &vertex : region.polygon)
-          message.feasible_polygon.push_back(point_message(vertex));
-        message.preferred_point = point_message(region.preferred);
-        message.target_point = point_message(region.target);
-        last_region_source_s_ = stamp;
-      } else {
-        guard_.invalidate();
-      }
-      publish(std::move(message));
+      auto products=make_partial_passage_products(base_message(Assessment::STATUS_NO_REGION,image.header),
+        candidates,expected_shape_!=ObstacleKind::CircularRing);
+      if(products.scalar.status==Assessment::STATUS_CONDITIONAL_REGION ||
+          (batch_enabled_ && !products.batch.regions.empty()))last_region_source_s_=stamp;
+      else guard_.invalidate();
+      publish_batch(std::move(products.batch));
+      publish(std::move(products.scalar));
     } catch (const std::exception &error) {
       RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 5000, "Passage assessment rejected input: %s", error.what());
       invalidate(Assessment::STATUS_INVALID_INPUT);
     }
   }
 
-  bool enabled_ = false, shape_input_valid_ = true;
+  bool enabled_ = false, shape_input_valid_ = true, batch_enabled_=false, last_batch_nonempty_=false;
   double timeout_s_ = 0.5, source_not_before_s_ = 0.0, last_region_source_s_ = 0.0;
   uint32_t epoch_ = 0, source_frame_index_ = 0, image_width_ = 0, image_height_ = 0;
   uint8_t last_status_ = Assessment::STATUS_DISABLED;
@@ -260,6 +249,7 @@ private:
   DetectorConfig config_;
   PassageFreshnessGuard guard_{0.5};
   rclcpp::Publisher<Assessment>::SharedPtr publisher_;
+  rclcpp::Publisher<racing_interfaces::msg::PartialPassageAssessmentBatch>::SharedPtr batch_publisher_;
   rclcpp::Subscription<sensor_msgs::msg::Image>::SharedPtr depth_sub_;
   rclcpp::Subscription<sensor_msgs::msg::CameraInfo>::SharedPtr info_sub_;
   rclcpp::Subscription<std_msgs::msg::UInt32>::SharedPtr epoch_sub_;

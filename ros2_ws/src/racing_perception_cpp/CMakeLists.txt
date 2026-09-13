@@ -38,6 +38,9 @@ install(DIRECTORY include/ DESTINATION include)
 
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
+  ament_add_gtest(test_partial_passage_products test/test_partial_passage_products.cpp)
+  target_include_directories(test_partial_passage_products PRIVATE ${EIGEN3_INCLUDE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/include)
+  ament_target_dependencies(test_partial_passage_products geometry_msgs racing_interfaces std_msgs)
   ament_add_gtest(test_processing_rate_limiter test/test_processing_rate_limiter.cpp)
   target_include_directories(test_processing_rate_limiter PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
   ament_add_gtest(test_detector test/test_detector.cpp

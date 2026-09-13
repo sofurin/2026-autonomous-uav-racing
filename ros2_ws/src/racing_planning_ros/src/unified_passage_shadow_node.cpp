@@ -13,18 +13,25 @@
 namespace racing_planning_ros {
 class UnifiedPassageShadowNode : public rclcpp::Node {
   using A=racing_interfaces::msg::PartialPassageAssessment;
+  using P=racing_interfaces::msg::PartialPassageAssessmentBatch;
   using B=racing_interfaces::msg::GateDetectionArray;
   using M=racing_interfaces::msg::UnifiedPassageShadow;
 public:
   UnifiedPassageShadowNode():Node("unified_passage_shadow") {
     enabled_=declare_parameter("enabled",false);
+    const bool use_partial_batch=declare_parameter("use_partial_batch",false);
     output_=create_publisher<M>("/planning/shadow/unified_passage_result",rclcpp::QoS(1).reliable().transient_local());
     if(enabled_)load_configuration();
     guard_=add_on_set_parameters_callback([](const auto &) {
       rcl_interfaces::msg::SetParametersResult r;r.successful=false;r.reason="restart the shadow session to change configuration";return r;
     });
     if(!enabled_) {publish_empty(M::STATUS_DISABLED);return;}
-    partial_=create_subscription<A>("/perception/gates/partial_passage_assessment",
+    if(use_partial_batch)
+      partial_batch_=create_subscription<P>("/perception/gates/partial_passage_assessment_batch",
+        rclcpp::QoS(64).reliable().transient_local(),[this](P::ConstSharedPtr p) {
+          auto context=std::make_shared<A>(p->context);receive_partial(std::move(context),std::move(p));
+        });
+    else partial_=create_subscription<A>("/perception/gates/partial_passage_assessment",
       rclcpp::QoS(64).reliable().transient_local(),[this](A::ConstSharedPtr a){receive_partial(std::move(a));});
     full_=create_subscription<B>("/perception/gates/detections",rclcpp::QoS(64).reliable(),
       [this](B::ConstSharedPtr b){receive_full(std::move(b));});
@@ -79,7 +86,7 @@ public:
     publish_empty(M::STATUS_WAITING);
   }
 private:
-  struct Entry {A::ConstSharedPtr partial;B::ConstSharedPtr full;double received=0.;uint64_t token=0;};
+  struct Entry {A::ConstSharedPtr partial;B::ConstSharedPtr full;double received=0.;uint64_t token=0;P::ConstSharedPtr batch;};
   // Image identity is its exact camera timestamp. Callback counters belong
   // to separate producers and can diverge after a dropped callback.
   std::map<uint64_t,Entry> pending_;
@@ -99,6 +106,7 @@ private:
   std::vector<uint8_t> course_shapes_;
   rclcpp::Publisher<M>::SharedPtr output_;
   rclcpp::Subscription<A>::SharedPtr partial_;
+  rclcpp::Subscription<P>::SharedPtr partial_batch_;
   rclcpp::Subscription<B>::SharedPtr full_;
   rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr odometry_;
   rclcpp::Subscription<std_msgs::msg::UInt32>::SharedPtr epoch_input_;
@@ -140,7 +148,7 @@ private:
     if(it->second.token!=token) {clear(M::STATUS_INVALID_INPUT);return false;}
     publish_empty(M::STATUS_AWAITING_INPUTS);return true;
   }
-  void receive_partial(A::ConstSharedPtr a) {
+  void receive_partial(A::ConstSharedPtr a,P::ConstSharedPtr batch=nullptr) {
     if(epoch_ && a->target_epoch<*epoch_)return;
     if(a->status!=A::STATUS_CONDITIONAL_REGION && a->status!=A::STATUS_NO_REGION && a->status!=A::STATUS_AMBIGUOUS) {
       clear(a->status==A::STATUS_STALE?M::STATUS_STALE:M::STATUS_INVALID_INPUT);return;
@@ -148,7 +156,7 @@ private:
     if(!epoch_ || a->target_epoch!=*epoch_) {clear(M::STATUS_INVALID_INPUT);return;}
     if(!admit(a->header,a->source_frame_index,true))return;
     const auto token=ros_event_time_token(a->header.stamp);
-    pending_.at(token).partial=std::move(a);consume();
+    pending_.at(token).partial=std::move(a);pending_.at(token).batch=std::move(batch);consume();
   }
   void receive_full(B::ConstSharedPtr b) {
     if(!admit(b->header,b->source_frame_index,false))return;
@@ -184,7 +192,8 @@ private:
       auto transform=full_passage_event_transform(b,*state.event_state);
       if(!transform) {clear(M::STATUS_INVALID_INPUT);return;}
       auto full=try_make_gate_observation_batch(b,*transform,provenance_,adapter_);
-      auto observations=merge_passage_observations(a,full,*state.event_state);
+      auto observations=entry.batch?merge_passage_observations(*entry.batch,full,*state.event_state):
+        merge_passage_observations(a,full,*state.event_state);
       if(observations.status!=PassageObservationStatus::Accepted) {
         clear(observations.status==PassageObservationStatus::Ambiguous?M::STATUS_AMBIGUOUS:M::STATUS_INVALID_INPUT);return;
       }

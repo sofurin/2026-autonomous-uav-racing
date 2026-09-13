@@ -12,6 +12,7 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/GateDetection.msg"
   "msg/GateDetectionArray.msg"
   "msg/PartialPassageAssessment.msg"
+  "msg/PartialPassageAssessmentBatch.msg"
   "msg/FrameBoundaryDiagnostic.msg"
   "msg/PartialPassageShadow.msg"
   "msg/PartialPassageMincoShadow.msg"
