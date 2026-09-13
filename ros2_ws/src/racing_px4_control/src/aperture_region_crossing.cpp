@@ -15,6 +15,9 @@ struct Region {double slab_half_depth;V center,normal;std::vector<V> vertices;st
 std::optional<Region> region(const PlannerObservation& input,const PlannerCrossingPolicy& p,
     double yaw=std::numeric_limits<double>::quiet_NaN(),double reference_angle=0.,double plane_reach=0.) {
   auto o=input;
+  if(o.geometry_valid_until_s && (!std::isfinite(o.source_time_s) ||
+      !std::isfinite(*o.geometry_valid_until_s) ||
+      o.source_time_s+p.maximum_age_s>*o.geometry_valid_until_s))return {};
   if(p.aperture_body_envelope) {
     if(o.opening_region_version!=1 || o.opening_polygon.empty())return {};
     o.polygon=o.opening_polygon;
@@ -71,6 +74,27 @@ std::optional<Region> region(const PlannerObservation& input,const PlannerCrossi
       if((dx<0. && dy>0.) || (dx>0. && dy<0.))clipped.push_back(x+(y-x)*(dx/(dx-dy)));
     }
     r.vertices=std::move(clipped);if(r.vertices.size()<3)return {};
+  }
+  if(!o.selection_polygon.empty()) {
+    auto mask=o;mask.polygon=o.selection_polygon;
+    if(!inside_nominal_gate_region(mask,mask.polygon.front()))return {};
+    double area=0.;
+    for(std::size_t i=0;i<mask.polygon.size();++i)
+      area+=(vec(mask.polygon[i])-r.center).cross(vec(mask.polygon[(i+1)%mask.polygon.size()])-r.center).dot(r.normal);
+    for(std::size_t i=0;i<mask.polygon.size();++i) {
+      const V a=vec(mask.polygon[i]),b=vec(mask.polygon[(i+1)%mask.polygon.size()]);
+      const V out=(area>0.?1.:-1.)*(b-a).cross(r.normal).normalized();
+      const double limit=out.dot(a);
+      r.edges.push_back({array(out),limit});
+      std::vector<V> clipped;
+      for(std::size_t j=0;j<r.vertices.size();++j) {
+        const V x=r.vertices[j],y=r.vertices[(j+1)%r.vertices.size()];
+        const double dx=out.dot(x)-limit,dy=out.dot(y)-limit;
+        if(dx<=0.)clipped.push_back(x);
+        if((dx<0. && dy>0.) || (dx>0. && dy<0.))clipped.push_back(x+(y-x)*(dx/(dx-dy)));
+      }
+      r.vertices=std::move(clipped);if(r.vertices.size()<3)return {};
+    }
   }
   return r;
 }
@@ -189,6 +213,9 @@ PlannerCrossingResult build_aperture_region_crossing(const PlannerObservation& o
     const double base=std::max(1.,(entry+exit)/vmax);
     for(int timing=0;timing<12;++timing) {
       const double total=base*std::pow(1.15,timing);if(total>=best_time || total>p.maximum_duration_s)break;
+      // A derived aperture's additional drift bounds must cover the WHOLE
+      // planned execution, not just the instant at which it was admitted.
+      if(o.geometry_valid_until_s && o.source_time_s+p.maximum_age_s+total>*o.geometry_valid_until_s)break;
       racing_planning::MinimumJerkCandidateRequest request;
       request.start.translation=start;request.start.yaw.unwrapped_yaw_rad=yaw;
       request.terminal.translation.position=array(terminal);request.terminal.yaw.unwrapped_yaw_rad=yaw;

@@ -1,4 +1,5 @@
 #include "racing_px4_control/aperture_region_crossing.hpp"
+#include "racing_px4_control/remembered_aperture.hpp"
 #include <gtest/gtest.h>
 #include <cmath>
 #include <Eigen/Geometry>
@@ -19,6 +20,62 @@ PlannerCrossingPolicy policy() {
   p.maximum_speed_m_s=1.;p.maximum_acceleration_m_s2=1.5;p.post_distance_m=.8;p.tracking_allowance_m=.08;
   return p;
 }
+}
+TEST(RememberedAperture,PartialSelectionUsesBoundedFullGeometryAndOriginalTime) {
+  auto full=gate();auto partial=full;partial.source_time_s=10.1;partial.complete_frame=false;
+  partial.measured_center.reset();partial.normal_error_rad=partial.in_plane_error_rad=-1.;
+  partial.polygon={{2.,.2,-1.3},{2.,.45,-1.3},{2.,.45,-.7},{2.,.2,-.7}};
+  RelativeApertureErrorBounds error{.01,.005,.005,30.};
+  auto p=policy();const auto prepared=prepare_remembered_aperture(full,partial,error,10.11,p);
+  ASSERT_TRUE(prepared.geometry)<<prepared.reason;
+  EXPECT_DOUBLE_EQ(prepared.geometry->source_time_s,10.);
+  EXPECT_DOUBLE_EQ(prepared.full_source_time_s,10.);
+  EXPECT_DOUBLE_EQ(prepared.partial_source_time_s,10.1);
+  EXPECT_DOUBLE_EQ(prepared.geometry->center_error_m,.02);
+  EXPECT_LT(partial.normal_error_rad,0.);
+  racing_planning::TrajectoryState start;start.position={0.,.35,-1.};
+  const auto result=build_planner_crossing(*prepared.geometry,start,0.,0,10.11,p);
+  ASSERT_TRUE(result.witness)<<result.reason;ASSERT_TRUE(result.crossing);
+  EXPECT_GT(result.crossing->point[1],.2);EXPECT_LT(result.crossing->point[1],.45);
+  EXPECT_TRUE(aperture_path_admitted(*prepared.geometry,p,result.witness->trajectory()));
+  auto expired=*prepared.geometry;expired.geometry_valid_until_s=10.2;
+  EXPECT_FALSE(build_planner_crossing(expired,start,0.,0,10.11,p).witness);
+  EXPECT_FALSE(build_planner_crossing(*prepared.geometry,start,0.,0,10.21,p).witness);
+}
+TEST(RememberedAperture,SelectionDoesNotReplaceBodyClearanceOrDoubleErodePartialRegion) {
+  auto full=gate();auto p=policy();p.aperture_body_envelope=true;
+  p.body_attitude_error_rad=.02;p.gate_half_thickness_m=.03;
+  full.opening_region_version=1;
+  full.opening_polygon={{2.,-.6,-1.35},{2.,.6,-1.35},{2.,.6,-.65},{2.,-.6,-.65}};
+  auto partial=full;partial.complete_frame=false;partial.source_time_s=10.1;
+  partial.normal_error_rad=partial.in_plane_error_rad=-1.;
+  partial.polygon={{2.,-.1,-1.04},{2.,.1,-1.04},{2.,.1,-.96},{2.,-.1,-.96}};
+  RelativeApertureErrorBounds error{.01,.001,.001,30.};
+  const auto prepared=prepare_remembered_aperture(full,partial,error,10.11,p);
+  ASSERT_TRUE(prepared.geometry)<<prepared.reason;
+  racing_planning::TrajectoryState start;start.position={0.,0.,-1.};
+  const auto result=build_planner_crossing(*prepared.geometry,start,0.,0,10.11,p);
+  ASSERT_TRUE(result.witness)<<result.reason;
+  auto larger=p;larger.body_dimensions_m[2]=1.;
+  EXPECT_FALSE(aperture_path_admitted(*prepared.geometry,larger,result.witness->trajectory()));
+  for(auto& v:partial.polygon)v[1]+=2.;
+  EXPECT_FALSE(prepare_remembered_aperture(full,partial,error,10.11,p).geometry);
+}
+TEST(RememberedAperture,UnknownExpiredChangedOrNonoverlappingEvidenceCannotCreateRegion) {
+  for(int fault=0;fault<9;++fault) {
+    auto full=gate();auto partial=full;partial.complete_frame=false;partial.source_time_s=10.1;
+    auto p=policy();RelativeApertureErrorBounds error{.01,.005,.005,10.2};
+    if(fault==0)full.in_plane_error_rad=-1.;
+    if(fault==1)error.normal_rad=-1.;
+    if(fault==2)error.valid_until_s=10.10;
+    if(fault==3)full.source_time_s=9.8;
+    if(fault==4)partial.track_id++;
+    if(fault==5)partial.epoch++;
+    if(fault==6)partial.nominal_budget.safety_margin_m+=.01;
+    if(fault==7)for(auto& v:partial.polygon)v[1]+=2.;
+    if(fault==8)partial.source_time_s=10.;
+    EXPECT_FALSE(prepare_remembered_aperture(full,partial,error,10.11,p).geometry)<<fault;
+  }
 }
 TEST(ApertureRegionCrossing,ChoosesOffCenterRouteWithoutAnyControllerReference) {
   racing_planning::TrajectoryState start;start.position={0.,.35,-1.};

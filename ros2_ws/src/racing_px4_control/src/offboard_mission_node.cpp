@@ -1,4 +1,5 @@
 #include "racing_px4_control/trial_gate_geometry.hpp"
+#include "racing_px4_control/remembered_aperture.hpp"
 #include <sensor_msgs/msg/camera_info.hpp>
 #include "racing_px4_control/first_gate_approach.hpp"
 #include <geometry_msgs/msg/vector3_stamped.hpp>
@@ -96,6 +97,20 @@ public:
     independent_aperture_=config.planner_policy.independent_aperture;
     const bool admitted_aperture_model=declare_parameter("planner_aperture_geometry_verified",false);
     config.planner_policy.geometry_verified=config.planner_policy.independent_aperture && admitted_aperture_model;
+    remembered_aperture_enabled_=declare_parameter("planner_remembered_aperture_enabled",false);
+    remembered_aperture_errors_.center_m=declare_parameter("planner_remembered_center_error_m",-1.);
+    remembered_aperture_errors_.normal_rad=declare_parameter("planner_remembered_normal_error_rad",-1.);
+    remembered_aperture_errors_.in_plane_rad=declare_parameter("planner_remembered_in_plane_error_rad",-1.);
+    remembered_aperture_horizon_s_=declare_parameter("planner_remembered_error_horizon_s",-1.);
+    if(remembered_aperture_enabled_) {
+      if(!config.planner_policy.geometry_verified || !std::isfinite(remembered_aperture_horizon_s_) ||
+          remembered_aperture_horizon_s_<=0. || remembered_aperture_horizon_s_>30.)
+        throw std::invalid_argument("remembered aperture requires verified independent geometry and explicit error horizon");
+      for(double bound:{remembered_aperture_errors_.center_m,remembered_aperture_errors_.normal_rad,
+          remembered_aperture_errors_.in_plane_rad})
+        if(!std::isfinite(bound) || bound<0. || bound>.3)
+          throw std::invalid_argument("remembered aperture requires explicit bounded temporal pose errors");
+    }
     config.planner_policy.aperture_slab_half_depth_m=declare_parameter("planner_aperture_slab_half_depth_m",.25);
     config.planner_policy.allow_controller_aligned_trial =
       declare_parameter("planner_controller_aligned_trial",false);
@@ -569,7 +584,7 @@ public:
     if (config.enable_planner_three_gate) {
       planner_sub_=create_subscription<racing_interfaces::msg::UnifiedPassageShadow>(
         "/planning/shadow/unified_passage_result",rclcpp::QoS(1).reliable(),
-        [this,planner_camera_offset,first_gate_shape_check=config.planner_first_gate_handoff,independent_aperture=config.planner_policy.independent_aperture](racing_interfaces::msg::UnifiedPassageShadow::ConstSharedPtr m) {
+        [this,planner_camera_offset,planner_policy=config.planner_policy,first_gate_shape_check=config.planner_first_gate_handoff,independent_aperture=config.planner_policy.independent_aperture](racing_interfaces::msg::UnifiedPassageShadow::ConstSharedPtr m) {
           // Waiting publications do not erase a previous image: its source
           // age is checked at adoption. An invalid/new epoch cannot refresh it.
           if (m->status!=m->STATUS_CANDIDATE_BUILT) return;
@@ -617,10 +632,19 @@ public:
           const Eigen::Vector3d n=frame->rotation*(Eigen::Quaterniond(q.w,q.x,q.y,q.z)*Eigen::Vector3d::UnitZ());
           o.normal={n.x(),n.y(),n.z()};
           for(const auto & p:g.nominal_region) o.polygon.push_back(local(p));
+          auto geometry_stamp=m->header.stamp;
+          if(remembered_aperture_enabled_ && independent_aperture && !o.complete_frame) {
+            if(auto joint=remembered_aperture_observation(*m,o,planner_camera_offset,planner_policy)) {
+              // This is still the ORIGINAL full-source observation/time,
+              // with additional error and a current selection restriction.
+              // Repeated partial frames cannot refresh full confirmation.
+              o=std::move(*joint);geometry_stamp=g.full_source.header.stamp;
+            }
+          }
           if(o.measured_center && m->target_epoch==0 && g.shape==1) {
-            attach_first_gate_view(o,m->header.stamp);
+            attach_first_gate_view(o,geometry_stamp);
             if(!o.minimum_view_standoff_m)
-              first_gate_pending_view_=PendingFirstGateView{o,m->header.stamp,planner_frame_->generation()};
+              first_gate_pending_view_=PendingFirstGateView{o,geometry_stamp,planner_frame_->generation()};
           }
           const auto& assessment=m->source_assessment;
           if(!o.complete_frame && g.shape==1 && (g.source_mask&2U) &&
@@ -1182,6 +1206,48 @@ private:
     const auto frame=planner_optical_at(source);if(!frame)return {};
     return frame->point({p.x,p.y,p.z});
   }
+  std::optional<PlannerObservation> remembered_aperture_observation(
+      const racing_interfaces::msg::UnifiedPassageShadow& message,const PlannerObservation& partial,
+      double camera_offset,const PlannerCrossingPolicy& policy) {
+    const auto& g=message.planned_gates.front();const auto& source=g.full_source;
+    const auto& assessment=message.source_assessment;
+    if(!assessment.assessment_only || assessment.header.stamp!=message.header.stamp ||
+        assessment.source_frame_index!=message.source_frame_index || assessment.target_epoch!=message.target_epoch ||
+        (g.shape==1 && (assessment.status!=assessment.STATUS_CONDITIONAL_REGION || assessment.region_candidate_count!=1)) ||
+        (g.shape==2 && assessment.status!=assessment.STATUS_NO_REGION && assessment.status!=assessment.STATUS_CONDITIONAL_REGION))
+      return {};
+    if(g.source_mask!=2 || source.version!=2 || source.header.frame_id!=message.header.frame_id ||
+        source.header.stamp.sec<0 || source.header.stamp.nanosec>=1000000000U ||
+        source.shape!=g.shape || source.model_key.empty() || source.model_key!=g.model_key || source.nominal_budget!=g.nominal_budget ||
+        !std::isfinite(source.quality) || source.quality<.5 || source.quality>1.)return {};
+    const auto& q=source.plane_pose.orientation;
+    const Eigen::Quaterniond rotation(q.w,q.x,q.y,q.z);
+    if(!rotation.coeffs().allFinite() || std::abs(rotation.norm()-1.)>1e-6)return {};
+    PlannerObservation full;full.epoch=partial.epoch;full.track_id=partial.track_id;
+    full.source_time_s=rclcpp::Time(source.header.stamp,get_clock()->get_clock_type()).seconds()+camera_offset;
+    const auto frame=planner_frame_->physical_at(full.source_time_s);if(!frame)return {};
+    const auto local=[&](const auto& p) {
+      const auto v=frame->point(Eigen::Vector3d(p.x,p.y,p.z));
+      return std::array<double,3>{v.x(),v.y(),v.z()};
+    };
+    full.complete_frame=true;full.measured_center=local(source.plane_pose.position);
+    full.target=local(source.crossing_target);
+    const Eigen::Vector3d n=frame->rotation*(rotation*Eigen::Vector3d::UnitZ());
+    full.normal={n.x(),n.y(),n.z()};full.nominal_budget=partial.nominal_budget;
+    full.center_error_m=source.center_error_m;full.normal_error_rad=source.normal_error_rad;
+    full.in_plane_error_rad=source.in_plane_error_rad;
+    full.error_region_checked=source.error_region_checked;full.error_region_nonempty=source.error_region_nonempty;
+    for(const auto& p:source.nominal_region)full.polygon.push_back(local(p));
+    full.opening_region_version=1;
+    for(const auto& p:source.opening_region)full.opening_polygon.push_back(local(p));
+    if(!inside_nominal_gate_region(full,full.target))return {};
+    auto error=remembered_aperture_errors_;
+    error.valid_until_s=full.source_time_s+remembered_aperture_horizon_s_;
+    auto result=prepare_remembered_aperture(full,partial,error,seconds_now(),policy);
+    if(!result.geometry)
+      RCLCPP_DEBUG_THROTTLE(get_logger(),*get_clock(),1000,"Remembered aperture rejected: %s",result.reason.c_str());
+    return std::move(result.geometry);
+  }
   std::optional<GateViewIntrinsics> gate_view_info_;
   double first_gate_view_tracking_allowance_{.16};
   rclcpp::Subscription<sensor_msgs::msg::CameraInfo>::SharedPtr gate_view_info_sub_;
@@ -1191,6 +1257,9 @@ private:
   rclcpp::Publisher<std_msgs::msg::UInt32MultiArray>::SharedPtr forward_frame_queue_pub_;
   std::unique_ptr<PlannerFrameAdapter> planner_frame_;
   bool independent_aperture_{false};
+  bool remembered_aperture_enabled_{false};
+  RelativeApertureErrorBounds remembered_aperture_errors_;
+  double remembered_aperture_horizon_s_{-1.};
   std::optional<std::uint8_t> planner_attitude_reset_;
   rclcpp::Subscription<px4_msgs::msg::VehicleAttitude>::SharedPtr planner_attitude_sub_;
   rclcpp::Subscription<racing_interfaces::msg::GateDetectionArray>::SharedPtr forward_gates_sub_,supplemental_gates_sub_;

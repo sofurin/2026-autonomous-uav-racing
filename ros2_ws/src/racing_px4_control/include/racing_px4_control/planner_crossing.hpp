@@ -36,6 +36,12 @@ struct PlannerObservation {
   NominalApertureBudget nominal_budget;
   std::uint8_t opening_region_version{0};
   std::vector<std::array<double,3>> opening_polygon;
+  // Optional center-point selection restriction in the aperture plane. This
+  // can only narrow the independently checked physical/body clearance region.
+  std::vector<std::array<double,3>> selection_polygon;
+  // Explicit temporal error coverage for a derived aperture. The original
+  // complete source timestamp remains source_time_s; partials cannot refresh it.
+  std::optional<double> geometry_valid_until_s;
 };
 bool valid_partial_approach_observation(const PlannerObservation& observation, double now_s);
 struct PlannerCrossingPolicy {

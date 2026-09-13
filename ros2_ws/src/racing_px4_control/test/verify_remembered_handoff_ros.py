@@ -17,6 +17,11 @@ root=Path(os.environ.get("RACING_HANDOFF_TEST_OUTPUT", "/tmp/racing-remembered-h
 root.mkdir(parents=True,exist_ok=True)
 independent_mode=os.environ.get('RACING_HANDOFF_INDEPENDENT_APERTURE')=='1'
 body_envelope=os.environ.get('RACING_HANDOFF_BODY_ENVELOPE')=='1'
+remembered_aperture=os.environ.get('RACING_HANDOFF_REMEMBERED_APERTURE')=='1'
+remembered_unknown=os.environ.get('RACING_HANDOFF_REMEMBERED_UNKNOWN')=='1'
+if remembered_unknown:assert remembered_aperture
+remembered_source_cache={}
+remembered_candidate_count=0
 missing_opening=os.environ.get('RACING_HANDOFF_MISSING_OPENING')=='1'
 physical_pitch=math.radians(10.) if independent_mode else 0.
 unknown_aperture=os.environ.get('RACING_HANDOFF_APERTURE_UNKNOWN')=='1'
@@ -25,7 +30,7 @@ wrong_shape=os.environ.get('RACING_HANDOFF_WRONG_SHAPE')=='1'
 invalid_attitude=os.environ.get('RACING_HANDOFF_INVALID_ATTITUDE')=='1'
 unknown_budget=os.environ.get('RACING_HANDOFF_UNKNOWN_BUDGET')=='1'
 invalid_budget=os.environ.get('RACING_HANDOFF_INVALID_BUDGET')=='1'
-negative_mode=unknown_aperture or missing_attitude or wrong_shape or invalid_attitude or unknown_budget or invalid_budget or missing_opening
+negative_mode=unknown_aperture or missing_attitude or wrong_shape or invalid_attitude or unknown_budget or invalid_budget or missing_opening or remembered_unknown
 if negative_mode:assert independent_mode
 ir_supplement_mode=os.environ.get('RACING_HANDOFF_IR_SUPPLEMENT')=='1'
 ir_bypass_mode=os.environ.get('RACING_HANDOFF_IR_RECTANGLE_BYPASS')=='1'
@@ -60,6 +65,11 @@ if body_envelope:
     assert independent_mode
     params.update(planner_aperture_body_envelope=True,planner_body_attitude_error_rad=.05,
         planner_gate_half_thickness_m=.03,planner_body_dimensions_m='[0.4,0.4,0.2]')
+if remembered_aperture:
+    assert independent_mode and body_envelope
+    params.update(planner_remembered_aperture_enabled=True,planner_remembered_center_error_m=.005,
+        planner_remembered_normal_error_rad=.001,planner_remembered_in_plane_error_rad=.001,
+        planner_remembered_error_horizon_s=20.)
 if ir_supplement_mode or ir_bypass_mode:
     params.update(planner_supplemental_detections_topic='/perception/gates/preview_detections')
 if ir_supplement_mode:params.update(task_sequence='rectangle,circle,circle')
@@ -221,6 +231,33 @@ try:
                         gate.opening_region=[Point(x=c.x,y=c.y-math.cos(k*2.*math.pi/32.),z=c.z-math.sin(k*2.*math.pi/32.)) for k in range(32)]
                     gate.error_region_nonempty=False
                 gate.crossing_target.y+=.26 if index%2 else 0.  # Identity must not follow this proposal.
+                if remembered_aperture:
+                    # Every control candidate is partial-only. The cached full
+                    # source is older, and its stamp is held across partials.
+                    # Refreshes represent separate synthetic full camera events.
+                    gate.model_key='synthetic-remembered-opening-v1'
+                    shadow.source_frame_index=index
+                    assessment=shadow.source_assessment;assessment.header=copy.deepcopy(shadow.header)
+                    assessment.header.frame_id='camera_depth_optical_frame'
+                    assessment.source_frame_index=index;assessment.target_epoch=epoch;assessment.assessment_only=True
+                    assessment.status=assessment.STATUS_CONDITIONAL_REGION if gate.shape==1 else assessment.STATUS_NO_REGION
+                    assessment.region_candidate_count=1 if gate.shape==1 else 0
+                    source=gate.full_source
+                    if epoch not in remembered_source_cache or index%4==0:
+                        remembered_source_cache[epoch]=(t-.06,index)
+                    source_time,source_index=remembered_source_cache[epoch]
+                    source.version=2;source.header.frame_id='global';source.header.stamp=stamp(source_time)
+                    source.source_frame_index=source_index;source.shape=gate.shape;source.model_key=gate.model_key
+                    source.plane_pose=copy.deepcopy(gate.plane_pose);source.crossing_target=copy.deepcopy(gate.plane_pose.position)
+                    source.nominal_region=copy.deepcopy(gate.nominal_region);source.opening_region=copy.deepcopy(gate.opening_region)
+                    source.nominal_budget=copy.deepcopy(gate.nominal_budget);source.quality=.9
+                    source.center_error_m=.02;source.normal_error_rad=0.
+                    source.in_plane_error_rad=-1. if remembered_unknown else 0.
+                    source.error_region_checked=True;source.error_region_nonempty=False
+                    gate.complete_frame=False;gate.source_mask=2
+                    gate.normal_error_rad=gate.in_plane_error_rad=-1.
+                    gate.opening_region_version=0;gate.opening_region=[]
+                    remembered_candidate_count+=1
 
             if strict_height and epoch==1:
                 gate.plane_pose.orientation.y=0.;gate.plane_pose.orientation.x=math.cos(.085);gate.plane_pose.orientation.w=-math.sin(.085)
@@ -311,6 +348,7 @@ try:
         assert handoff_metrics['maximum_velocity_step_m_s']<.08, handoff_metrics
         assert not any(e.get('state') in ('gate_search_hold','gate_align') for e in events if clear<e['t']<seam)
     result=dict(adopted=adopted,candidate_approached=approached,completed_gates=epoch,state=state,planner_status=status,
+                remembered_aperture=remembered_aperture,remembered_candidate_count=remembered_candidate_count,
                 handoff_metrics=handoff_metrics,
                 brief_view_sources=brief_sources,partial_source_count=len(partial_sources),
                 source_frame_queue=queue_status[-1] if queue_status else [],
@@ -319,7 +357,10 @@ try:
     (root/'ros_setpoints.json').write_text(json.dumps(setpoints))
     (root/'ros_input_history.json').write_text(json.dumps(history))
     print(json.dumps(result))
-    if missing_attitude or wrong_shape or invalid_attitude:
+    if remembered_unknown:
+        assert remembered_candidate_count>0 and not adopted and epoch==0, result
+        assert not any(e.get('state')=='gate_cross' for e in events), result
+    elif missing_attitude or wrong_shape or invalid_attitude:
         assert not adopted and epoch==0, result
         assert max(abs(s["p"][0]) for s in setpoints)<.1, result
     elif unknown_aperture or unknown_budget or invalid_budget or missing_opening:
