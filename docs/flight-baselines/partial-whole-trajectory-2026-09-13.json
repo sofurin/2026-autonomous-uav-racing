@@ -1,0 +1,149 @@
+{
+  "input_sha256": "ceb15fb9fa296206db8ffb5c55b517a76d1568aa67e444582616beef0113eadf",
+  "candidate_publications": 501,
+  "changed_publications": 348,
+  "reproduced_curve_max_error_m": 3.2603528486734585e-14,
+  "multi_gate_publications": 0,
+  "same_target_publication_seams": 489,
+  "summary": {
+    "old": {
+      "length_m": {
+        "min": 1.3165795261167212,
+        "median": 3.3115547458001036,
+        "p95": 3.412923900209813,
+        "max": 3.460577207722639
+      },
+      "sampled_max_speed_m_s": {
+        "min": 1.8340955630528926,
+        "median": 2.4013649678539144,
+        "p95": 2.416174477587099,
+        "max": 2.4214895081873604
+      },
+      "peak_acceleration_m_s2": {
+        "min": 5.6638558634033895,
+        "median": 5.66608150744516,
+        "p95": 5.697818572239211,
+        "max": 5.749010925311047
+      },
+      "integrated_squared_jerk": {
+        "min": 298.09648139843114,
+        "median": 307.4645161966349,
+        "p95": 410.8195746801582,
+        "max": 430.59208087952413
+      },
+      "crossing_speed_m_s": {
+        "min": 1.8335593879168903,
+        "median": 2.1130439097754934,
+        "p95": 2.117393629426894,
+        "max": 2.119350233187891
+      },
+      "peak_acceleration_in_stopping_piece_count": 348,
+      "publication_seams": {
+        "position_gap_m": {
+          "min": 1.0350465426820691e-05,
+          "median": 0.0005704119544391578,
+          "p95": 0.004229544650829098,
+          "max": 0.009113183173430222
+        },
+        "velocity_gap_m_s": {
+          "min": 0.0013260409574051683,
+          "median": 0.014326480429456105,
+          "p95": 0.059884872332103906,
+          "max": 0.11299060116827533
+        }
+      }
+    },
+    "restored": {
+      "length_m": {
+        "min": 1.3177431534914543,
+        "median": 3.2875708909138077,
+        "p95": 3.384010392561428,
+        "max": 3.432253360155375
+      },
+      "sampled_max_speed_m_s": {
+        "min": 1.8338837771861092,
+        "median": 2.3981822815249596,
+        "p95": 2.4130761820410362,
+        "max": 2.4194553857227676
+      },
+      "peak_acceleration_m_s2": {
+        "min": 5.663489411449269,
+        "median": 5.665822079453933,
+        "p95": 5.697891653494808,
+        "max": 5.749332373414071
+      },
+      "integrated_squared_jerk": {
+        "min": 298.0393479367503,
+        "median": 307.57123146497815,
+        "p95": 410.65353179540404,
+        "max": 428.7994913961744
+      },
+      "crossing_speed_m_s": {
+        "min": 1.8333463355649655,
+        "median": 2.1121972725182205,
+        "p95": 2.116717138747846,
+        "max": 2.118834564037481
+      },
+      "peak_acceleration_in_stopping_piece_count": 348,
+      "publication_seams": {
+        "position_gap_m": {
+          "min": 1.0699863767480227e-05,
+          "median": 0.0005615291474508015,
+          "p95": 0.00422746892857266,
+          "max": 0.009113183173430222
+        },
+        "velocity_gap_m_s": {
+          "min": 0.0011229976400239175,
+          "median": 0.0142886852253625,
+          "p95": 0.059884872332103906,
+          "max": 0.11299060116827533
+        }
+      }
+    }
+  },
+  "jerk_decreased": 40,
+  "paired_jerk_change_percent": {
+    "min": -0.7696281966616314,
+    "median": 0.037339949644421555,
+    "p95": 0.34820210574728283,
+    "max": 0.5649572561763794
+  },
+  "scope": "Same-source whole MINCO re-solves; geometric/dynamic comparison only. Publication seams are not executed flight handoffs.",
+  "flight_validated": false,
+  "crossing_authorized": false,
+  "synthetic_unified_runtime": {
+    "full_partial_share_identity_and_support": true,
+    "same_image_counted_once": true,
+    "current_full_source_preserved_without_replacing_partial_constraints": true,
+    "past_full_source_not_retimestamped_as_current": true,
+    "partial_update_retains_bounded_full_source_reference": true,
+    "noncentral_partial_target_reaches_minco_knot": true,
+    "synthetic_three_gate_pva_continuity": true,
+    "synthetic_three_gate_crossing_speeds_m_s": [
+      1.5645580310498817,
+      0.37249152308317846,
+      1.8887929866392026
+    ],
+    "one_two_three_gate_prefix": true,
+    "one_minco_entry": true,
+    "duplicate_clears_then_recovers": true,
+    "missing_region_clears": true,
+    "delayed_vio_preserves_support_without_old_plan": true,
+    "epoch_resets_identity": true,
+    "expiry_and_late_subscriber_clear": true,
+    "disabled_has_no_sensor_inputs": true,
+    "newest_absence_supersedes_queued_geometry": true,
+    "shape_change_clears": true,
+    "wrong_stamp_join_rejected": true,
+    "next_gate_cannot_replace_target": true,
+    "nearby_hypotheses_rejected": true,
+    "unmatched_input_expires": true,
+    "queue_overflow_rejected": true,
+    "clock_rollback_latches_fault": true,
+    "invalid_shape_blocks_until_valid_shape": true,
+    "newer_unpaired_input_does_not_starve_completed_event": true,
+    "narrowing_and_negative_configuration_rejected": true,
+    "no_flight_output": true,
+    "path_clearance_checked": false
+  }
+}

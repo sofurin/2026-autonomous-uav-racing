@@ -113,6 +113,20 @@ try:
     assert len(two.planned_gates)==2 and len(two.trajectory_samples)==97
     for i in (9,10,11):three=send(10_000_000_000+i*100_000_000,i,False,3)
     assert len(three.planned_gates)==3 and len(three.trajectory_samples)==129
+    import numpy as np
+    from numpy.polynomial import polynomial as poly
+    from audit_candidate_dynamics import reconstruct_pieces
+    durations=list(three.piece_durations_s)
+    pieces=reconstruct_pieces([[getattr(p,k) for k in 'xyz'] for p in three.trajectory_samples],durations)
+    gate_speeds=[]
+    for i in range(1,len(pieces)):
+        for derivative in (0,1,2):
+            left=poly.polyval(1,poly.polyder(pieces[i-1],derivative,axis=0))/durations[i-1]**derivative
+            right=poly.polyval(0,poly.polyder(pieces[i],derivative,axis=0))/durations[i]**derivative
+            assert np.linalg.norm(left-right)<1e-7, 'gate knot PVA discontinuity'
+        speed=float(np.linalg.norm(poly.polyval(0,poly.polyder(pieces[i],1,axis=0))/durations[i]))
+        assert speed>.05, 'unnecessary stop at an internal gate knot'
+        gate_speeds.append(speed)
     both=send(11_200_000_000,12,True,3)
     assert both.target_id==identity and both.planned_gates[0].source_mask==3
     assert both.planned_gates[0].support_samples==12,'same image counted twice'
@@ -219,6 +233,8 @@ try:
       past_full_source_not_retimestamped_as_current=True,
       partial_update_retains_bounded_full_source_reference=True,
       noncentral_partial_target_reaches_minco_knot=True,
+      synthetic_three_gate_pva_continuity=True,
+      synthetic_three_gate_crossing_speeds_m_s=gate_speeds,
       one_two_three_gate_prefix=True,one_minco_entry=True,duplicate_clears_then_recovers=True,
       missing_region_clears=True,delayed_vio_preserves_support_without_old_plan=True,
       epoch_resets_identity=True,expiry_and_late_subscriber_clear=True,disabled_has_no_sensor_inputs=True,
