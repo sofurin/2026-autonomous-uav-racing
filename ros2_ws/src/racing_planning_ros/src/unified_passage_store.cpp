@@ -199,6 +199,11 @@ PassageStoreResult UnifiedPassageStore::observe(const std_msgs::msg::Header & he
   auto & s=*impl_;
   if(expected_prefix.size()>12 || std::any_of(expected_prefix.begin(),expected_prefix.end(),[](auto shape){return shape!=1 && shape!=2;}))
     return s.withdraw(PassageStoreStatus::InvalidInput,true);
+  if(!expected_prefix.empty()) {
+    if(expected_shape && expected_shape!=expected_prefix.front())
+      return s.withdraw(PassageStoreStatus::InvalidInput,true);
+    expected_shape=expected_prefix.front();
+  }
   const auto token=ros_event_time_token(header.stamp);const double source=seconds(header);
   if(!s.epoch || epoch!=*s.epoch || !token || token<=s.token || index<=s.index ||
       header.frame_id.empty() || (!s.frame.empty() && s.frame!=header.frame_id) ||

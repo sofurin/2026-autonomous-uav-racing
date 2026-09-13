@@ -290,4 +290,13 @@ TEST(UnifiedPassageStore,BriefMissingCurrentDoesNotEraseFreshFutureSource) {
   EXPECT_EQ(r.prefix[1].evidence.region.header.stamp.nanosec,300000000U);
 }
 
+TEST(UnifiedPassageStore,ConfiguredCourseConstrainsCurrentGateWhenLiveShapeIsUnknown) {
+  UnifiedPassageStore s;s.reset(1);auto circle=gate(1.,true);circle.shape=2;
+  for(uint32_t i=1;i<=3;++i)EXPECT_TRUE(observe(s,i,{circle},1,-1.,{1,1,2}).prefix.empty());
+  s.reset(2);
+  PassageStoreResult r;
+  for(uint32_t i=4;i<=6;++i)r=observe(s,i,{gate(1.)},2,-1.,{1,1,2});
+  ASSERT_EQ(r.prefix.size(),1U);EXPECT_EQ(r.prefix[0].evidence.shape,1U);
+}
+
 } // namespace

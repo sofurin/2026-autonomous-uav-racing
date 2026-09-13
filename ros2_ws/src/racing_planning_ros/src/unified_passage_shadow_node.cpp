@@ -191,11 +191,14 @@ private:
       const auto & head=state.event_state->shadow_head().translation.position;
       std::vector<uint8_t> remaining;
       if(*epoch_<course_shapes_.size())remaining.assign(course_shapes_.begin()+*epoch_,course_shapes_.end());
-      if(remaining.empty() || (expected_shape_ && remaining.front()!=expected_shape_)) {
+      if(!course_shapes_.empty() && (remaining.empty() || (expected_shape_ && remaining.front()!=expected_shape_))) {
         pending_.erase(it);publish_empty(M::STATUS_WAITING);continue;
       }
       last_records_=store_.observe(state.event_state->world_header(),index,*epoch_,observations.observations,
         Eigen::Vector3d(head.data()),now().seconds(),entry.received,expected_shape_,remaining);
+      // Without a configured course, preserve legacy single-gate behavior;
+      // geometry alone cannot establish the identity of an unseen next gate.
+      if(course_shapes_.empty() && last_records_.prefix.size()>1)last_records_.prefix.resize(1);
       // A newer message from only one producer cannot yet establish a newer
       // observation or absence. Publish the newest joined event after its
       // exact VIO transform is available, keeping its original source stamp.
@@ -217,8 +220,8 @@ private:
   }
   void load_configuration() {
     const auto shapes=declare_parameter<std::vector<std::string>>("course_shapes",
-      {"rectangle","rectangle","circle","rectangle","rectangle","circle"});
-    if(shapes.empty() || shapes.size()>12)throw std::invalid_argument("course_shapes requires 1 to 12 gates");
+      std::vector<std::string>{});
+    if(shapes.size()>12)throw std::invalid_argument("course_shapes supports at most 12 gates");
     for(const auto& shape:shapes) {
       if(shape!="rectangle" && shape!="circle")throw std::invalid_argument("invalid course shape");
       course_shapes_.push_back(shape=="rectangle"?1:2);
