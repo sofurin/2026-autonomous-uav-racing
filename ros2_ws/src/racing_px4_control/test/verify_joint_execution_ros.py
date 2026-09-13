@@ -26,7 +26,9 @@ binary = Path(os.environ.get("JOINT_BUILD", "/tmp/aperture-budget-build/control"
 fixtures = json.loads(subprocess.check_output([str(binary / "dump_joint_trajectory_fixture")]))
 bad_hash = os.environ.get("JOINT_TEST_BAD_HASH") == "1"
 unknown_direction = os.environ.get("JOINT_TEST_UNKNOWN_DIRECTION") == "1"
-negative = bad_hash or unknown_direction
+historical_future = os.environ.get("JOINT_TEST_HISTORICAL_FUTURE") == "1"
+future_time = os.environ.get("JOINT_TEST_FUTURE_TIME") == "1"
+negative = bad_hash or unknown_direction or future_time
 same_image = os.environ.get("JOINT_TEST_SAME_IMAGE") == "1"
 late = os.environ.get("JOINT_TEST_LATE_GATE") == "1"
 params = dict(allow_mission_start=True, auto_start=True, allow_arming_command=False,
@@ -218,6 +220,19 @@ try:
                     full.header.stamp=stamp(source)
                     g.source_mask=3
                     g.complete_frame=True
+                if historical_future and i > 0:
+                    full.version = 1
+                    g.source_mask = 1
+                    g.complete_frame = True
+                    g.observation_header = copy.deepcopy(full.header)
+                    g.opening_region_version = 1
+                    for field in ("plane_pose", "nominal_region", "opening_region", "nominal_budget",
+                                  "center_error_m", "normal_error_rad", "in_plane_error_rad",
+                                  "error_region_checked", "error_region_nonempty"):
+                        setattr(g, field, copy.deepcopy(getattr(full, field)))
+                if future_time:
+                    g.observation_header = copy.deepcopy(m.header)
+                    g.observation_header.stamp = stamp(source + 1.)
                 m.planned_gates.append(g)
             send(UnifiedPassageShadow, "/planning/shadow/unified_passage_result", m, 10)
             prefixes.append(count)
@@ -230,7 +245,7 @@ try:
     assert 400 not in commands
     if negative:
         assert epoch == 0 and flight_start is None
-        diagnostic="content_mismatch" if bad_hash else "without_bounded_full_source"
+        diagnostic="content_mismatch" if bad_hash else "joint_gate_observation_time_invalid" if future_time else "without_bounded_full_source"
         assert any(diagnostic in e.get("planner","") for e in events)
     else:
         assert epoch == 3, result

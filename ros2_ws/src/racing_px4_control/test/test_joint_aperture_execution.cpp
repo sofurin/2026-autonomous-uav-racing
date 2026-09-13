@@ -185,3 +185,16 @@ TEST(JointApertureMission,StartsWithOneVisibleGateAndExtendsTwiceWhileMoving) {
   EXPECT_EQ(extensions,2U);EXPECT_EQ(m.target_epoch(),3U);
   EXPECT_EQ(m.state(),MissionState::SoftDescent)<<m.planner_status();
 }
+
+TEST(JointApertureExecution,WholeCurveCanJoinGatesWithDifferentHeights) {
+  auto o=gates();const double dz[]={0.,-.6,-.3};
+  for(size_t i=0;i<o.size();++i) {
+    o[i].target[2]+=dz[i];(*o[i].measured_center)[2]+=dz[i];
+    for(auto& p:o[i].polygon)p[2]+=dz[i];
+  }
+  JointExtensionStart start;start.translation.position={0.,.2,-1.};
+  auto result=build_joint_aperture_extension(start,o,{1,1,2},0,10.05,policy());
+  ASSERT_TRUE(result.plan)<<result.reason;
+  for(double t:result.plan->crossing_times_s)
+    EXPECT_GT(result.plan->witness.trajectory().sample_at(t)->translation.velocity[0],.05);
+}

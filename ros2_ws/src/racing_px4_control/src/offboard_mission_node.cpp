@@ -824,25 +824,39 @@ private:
       if(!rotation.coeffs().allFinite() || std::abs(rotation.norm()-1.)>1e-6 ||
           g.support_samples<3 || (g.shape!=1 && g.shape!=2))
         return reject("joint_gate_evidence_invalid");
-      PlannerObservation o;o.track_id=g.track_id;o.epoch=m.target_epoch+i;o.source_time_s=source;
-      o.target=local(g.crossing_target);
-      const Eigen::Vector3d normal=frame->rotation*(rotation*Eigen::Vector3d::UnitZ());
+      const auto& observed=g.observation_header.frame_id.empty()?m.header:g.observation_header;
+      if(observed.frame_id!="global" || observed.stamp.sec<0 || observed.stamp.nanosec>=1000000000U)
+        return reject("joint_gate_observation_time_invalid");
+      const double gate_source=rclcpp::Time(observed.stamp,get_clock()->get_clock_type()).seconds()+offset;
+      if(gate_source>source+1e-9 || source-gate_source>.5+1e-9 || (i==0 && observed!=m.header) ||
+          (observed!=m.header && (!g.complete_frame || g.source_mask!=1 || g.full_source.version!=1)) ||
+          (g.source_mask==1 && g.full_source.version==1 && g.full_source.header!=observed))
+        return reject("joint_gate_observation_time_invalid");
+      const auto gate_frame=planner_frame_->physical_at(gate_source);
+      if(!gate_frame)return reject("joint_gate_source_frame_unavailable");
+      const auto gate_local=[&](const auto& p) {
+        const auto v=gate_frame->point(Eigen::Vector3d(p.x,p.y,p.z));
+        return std::array<double,3>{v.x(),v.y(),v.z()};
+      };
+      PlannerObservation o;o.track_id=g.track_id;o.epoch=m.target_epoch+i;o.source_time_s=gate_source;
+      o.target=gate_local(g.crossing_target);
+      const Eigen::Vector3d normal=gate_frame->rotation*(rotation*Eigen::Vector3d::UnitZ());
       o.normal={normal.x(),normal.y(),normal.z()};
       o.complete_frame=g.complete_frame;o.error_region_checked=g.error_region_checked;
       o.error_region_nonempty=g.error_region_nonempty;o.center_error_m=g.center_error_m;
       o.normal_error_rad=g.normal_error_rad;o.in_plane_error_rad=g.in_plane_error_rad;
       const auto& b=g.nominal_budget;
       o.nominal_budget={b.version,b.body_width_m,b.body_height_m,b.tracking_error_m,b.safety_margin_m};
-      for(const auto& p:g.nominal_region)o.polygon.push_back(local(p));
+      for(const auto& p:g.nominal_region)o.polygon.push_back(gate_local(p));
       if(g.complete_frame && g.source_mask==1) {
-        o.measured_center=local(g.plane_pose.position);o.opening_region_version=g.opening_region_version;
-        for(const auto& p:g.opening_region)o.opening_polygon.push_back(local(p));
+        o.measured_center=gate_local(g.plane_pose.position);o.opening_region_version=g.opening_region_version;
+        for(const auto& p:g.opening_region)o.opening_polygon.push_back(gate_local(p));
         // Explicit additional error covers this full observation throughout execution.
         o.center_error_m+=remembered_aperture_errors_.center_m;
         if(o.normal_error_rad<0. || o.in_plane_error_rad<0.)return reject("joint_unknown_full_direction");
         o.normal_error_rad+=remembered_aperture_errors_.normal_rad;
         o.in_plane_error_rad+=remembered_aperture_errors_.in_plane_rad;
-        o.geometry_valid_until_s=source+remembered_aperture_horizon_s_;
+        o.geometry_valid_until_s=gate_source+remembered_aperture_horizon_s_;
       } else {
         auto remembered=remembered_aperture_observation(m,o,offset,policy,i);
         if(!remembered)return reject("joint_partial_without_bounded_full_source");

@@ -29,3 +29,7 @@ geometry_msgs/Point[<=32] opening_region
 # Preserve complete evidence independently when a partial observation narrows
 # the current record. Never expand nominal_region by substituting this source.
 racing_interfaces/FullPassageSource full_source
+
+# Original observation time/frame for this gate. Empty means enclosing source
+# for older synthetic callers. A historical future gate never borrows current time.
+std_msgs/Header observation_header
