@@ -299,4 +299,60 @@ TEST(UnifiedPassageStore,ConfiguredCourseConstrainsCurrentGateWhenLiveShapeIsUnk
   ASSERT_EQ(r.prefix.size(),1U);EXPECT_EQ(r.prefix[0].evidence.shape,1U);
 }
 
+
+TEST(UnifiedPassageStore,ConfirmationToleratesMeasuredSourceGapButStillExpires) {
+  for(uint8_t shape:{1,2})for(int64_t gap_ns:{300182000LL,350000000LL,350001000LL}) {
+    UnifiedPassageStore s;s.reset(1);
+    const auto at=[&](uint32_t index,int64_t offset_ns) {
+      std_msgs::msg::Header h;h.frame_id="global";h.stamp.sec=10;
+      h.stamp.nanosec=static_cast<uint32_t>(offset_ns);
+      auto a=source_gate(1.),b=source_gate(3.);
+      for(auto* e:{&a,&b}) {
+        e->shape=shape;e->full_source.shape=shape;
+        e->region.header=h;e->full_source.header=h;
+        e->full_source.source_frame_index=index;
+      }
+      const double offset=offset_ns*1e-9;
+      return s.observe(h,index,1,{a,b},Eigen::Vector3d::Zero(),10.+offset,offset,shape,{shape,shape});
+    };
+    EXPECT_TRUE(at(1,100000000).prefix.empty());
+    EXPECT_TRUE(at(2,233415000).prefix.empty());
+    auto r=at(3,233415000+gap_ns);
+    if(gap_ns<=350000000) {
+      ASSERT_EQ(r.prefix.size(),2U)<<int(shape)<<":"<<gap_ns;
+      EXPECT_EQ(r.prefix[1].support_samples,3U);
+    } else EXPECT_TRUE(r.prefix.empty());
+  }
+}
+
+TEST(UnifiedPassageStore,BackgroundAmbiguityDoesNotEraseUnrelatedFullSources) {
+  UnifiedPassageStore s;s.reset(1);PassageStoreResult r;
+  for(uint32_t i=1;i<=3;++i)r=observe(s,i,{source_gate(1.),source_gate(3.),source_gate(5.)});
+  ASSERT_EQ(r.prefix.size(),3U);const auto active=r.target_id;
+  auto duplicate=source_gate(5.1);
+  r=observe(s,4,{source_gate(1.),source_gate(5.),duplicate});
+  EXPECT_EQ(r.status,PassageStoreStatus::Ambiguous);EXPECT_TRUE(r.prefix.empty());
+  r=observe(s,5,{partial_from_source(1.),partial_from_source(3.)});
+  ASSERT_EQ(r.prefix.size(),2U);EXPECT_EQ(r.target_id,active);
+  for(const auto& view:r.prefix) {
+    EXPECT_EQ(view.evidence.full_source.version,2);
+    EXPECT_EQ(view.evidence.full_source.header.stamp.nanosec,300000000U);
+  }
+  // Neither duplicate is allowed to contribute support to the conflicted gate.
+  r=observe(s,6,{source_gate(1.),source_gate(3.),source_gate(5.)});
+  ASSERT_EQ(r.prefix.size(),3U);
+  EXPECT_EQ(r.prefix[2].support_samples,4U);
+}
+
+TEST(UnifiedPassageStore,ActiveConflictClearsOnlyItsFullMemory) {
+  UnifiedPassageStore s;s.reset(1);
+  for(uint32_t i=1;i<=3;++i)observe(s,i,{source_gate(1.),source_gate(3.)});
+  auto changed=source_gate(1.);changed.shape=2;changed.full_source.shape=2;
+  EXPECT_EQ(observe(s,4,{changed}).status,PassageStoreStatus::Ambiguous);
+  auto r=observe(s,5,{partial_from_source(1.)});ASSERT_EQ(r.prefix.size(),2U);
+  EXPECT_EQ(r.prefix[0].support_samples,4U);
+  EXPECT_EQ(r.prefix[0].evidence.full_source.version,0);
+  EXPECT_EQ(r.prefix[1].evidence.full_source.header.stamp.nanosec,300000000U);
+}
+
 } // namespace

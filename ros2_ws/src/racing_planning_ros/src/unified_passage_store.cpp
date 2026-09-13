@@ -9,6 +9,9 @@ namespace racing_planning_ros {
 namespace {
 constexpr int64_t kFullMemoryMaximumAgeNs=500000000;
 constexpr double kFullMemoryMaximumAgeS=.5;
+// Camera cadence can put nine frame intervals just beyond 300 ms. This
+// confirmation gap remains shorter than the independent full-source expiry.
+constexpr double kConfirmationMaximumGapS=.35;
 }
 bool valid_passage_opening(const PassageEvidence& e) {
   if(e.opening_region_version==0)return e.opening_region.empty();
@@ -225,17 +228,35 @@ PassageStoreResult UnifiedPassageStore::observe(const std_msgs::msg::Header & he
   // Resolve every assignment before mutating records. Near duplicates/conflicts
   // cannot be turned into a nearest-match or a second same-image confirmation.
   std::vector<int> assignments(observations.size(),-1);
-  std::vector<bool> used(s.tracks.size(),false);
+  std::vector<std::vector<size_t>> matches(observations.size());
+  std::vector<unsigned> uses(s.tracks.size(),0);
+  std::vector<bool> conflict(observations.size(),false);
   for(size_t i=0;i<observations.size();++i) {
-    const auto & e=observations[i];
-    for(size_t j=0;j<i;++j)if(nearby(e,observations[j]))
-      return s.withdraw(PassageStoreStatus::Ambiguous);
+    const auto& e=observations[i];
+    for(size_t j=0;j<i;++j)if(nearby(e,observations[j]))conflict[i]=conflict[j]=true;
     for(size_t j=0;j<s.tracks.size();++j)if(nearby(e,s.tracks[j].anchor)) {
-      if(!compatible(e,s.tracks[j].anchor) || assignments[i]>=0 || used[j])
-        return s.withdraw(PassageStoreStatus::Ambiguous);
-      assignments[i]=static_cast<int>(j);used[j]=true;
+      matches[i].push_back(j);++uses[j];
+      if(!compatible(e,s.tracks[j].anchor))conflict[i]=true;
     }
-    if(assignments[i]<0 && e.shape==2 && !e.region.complete_frame)assignments[i]=-2;
+    if(matches[i].size()>1)conflict[i]=true;
+  }
+  for(size_t i=0;i<observations.size();++i)
+    for(size_t j:matches[i])if(uses[j]>1)conflict[i]=true;
+  if(std::any_of(conflict.begin(),conflict.end(),[](bool value){return value;})) {
+    // Reject the whole ambiguous image, but invalidate only implicated full-source memories.
+    // Unrelated gates retain their original evidence and timestamps; none of
+    // this image's observations may refresh memory or add confirmation support.
+    for(size_t i=0;i<observations.size();++i)if(conflict[i])for(size_t j:matches[i]) {
+      auto& t=s.tracks[j];
+      t.full_memory=racing_interfaces::msg::FullPassageSource{};
+      if(t.latest.full_source.version==2)t.latest.full_source=racing_interfaces::msg::FullPassageSource{};
+    }
+    s.result={PassageStoreStatus::Ambiguous,s.target,s.tracks.size(),{}};
+    return s.result;
+  }
+  for(size_t i=0;i<observations.size();++i) {
+    if(!matches[i].empty())assignments[i]=static_cast<int>(matches[i].front());
+    else if(observations[i].shape==2 && !observations[i].region.complete_frame)assignments[i]=-2;
   }
   size_t new_count=std::count(assignments.begin(),assignments.end(),-1);
   // At this small hard cap, reject overflow instead of silently evicting IDs.
@@ -251,7 +272,7 @@ PassageStoreResult UnifiedPassageStore::observe(const std_msgs::msg::Header & he
     auto & t=s.tracks[assignments[i]];
     t.latest=e;t.seen=true;t.last_seen=source;
     if(e.quality<.5) {t.full_memory=racing_interfaces::msg::FullPassageSource{};continue;}
-    if(source-t.last>.3+1e-9 || steady-t.steady>.5 || now-t.last>.5) {
+    if(source-t.last>kConfirmationMaximumGapS+1e-9 || steady-t.steady>.5 || now-t.last>.5) {
       t.count=0;t.confirmed=false;
       t.full_memory=racing_interfaces::msg::FullPassageSource{};
     }
