@@ -179,6 +179,12 @@ bool aperture_path_admitted(const PlannerObservation& o,const PlannerCrossingPol
     const racing_planning::GlobalQuinticBsplineTrajectory& path) {
   const auto r=path_region(o,p,path);return r && slab_admitted(*r,p,path);
 }
+std::optional<double> aperture_path_clearance(const PlannerObservation& o,const PlannerCrossingPolicy& p,
+    const racing_planning::GlobalQuinticBsplineTrajectory& path) {
+  const auto r=path_region(o,p,path);
+  if(!r || !slab_admitted(*r,p,path))return {};
+  return r->slab_half_depth;
+}
 PlannerCrossingResult build_aperture_region_crossing(const PlannerObservation& o,
     const racing_planning::TrajectoryState& start,double yaw,std::uint32_t epoch,double now,
     const PlannerCrossingPolicy& p,bool continuation) {

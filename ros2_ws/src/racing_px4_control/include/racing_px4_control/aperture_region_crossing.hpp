@@ -9,6 +9,8 @@ inline ControllerCrossingEnvelope aperture_execution_envelope(const ApertureCros
 bool aperture_region_admitted(const PlannerObservation&,const PlannerCrossingPolicy&);
 bool aperture_path_admitted(const PlannerObservation&,const PlannerCrossingPolicy&,
   const racing_planning::GlobalQuinticBsplineTrajectory&);
+std::optional<double> aperture_path_clearance(const PlannerObservation&,const PlannerCrossingPolicy&,
+  const racing_planning::GlobalQuinticBsplineTrajectory&);
 PlannerCrossingResult build_aperture_region_crossing(const PlannerObservation&,
   const racing_planning::TrajectoryState&,double yaw,std::uint32_t epoch,double now_s,
   const PlannerCrossingPolicy&,bool continuation);
