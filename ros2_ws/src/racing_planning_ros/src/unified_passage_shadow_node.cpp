@@ -41,7 +41,10 @@ public:
       });
     epoch_input_=create_subscription<std_msgs::msg::UInt32>("/offboard_mission/target_epoch",10,
       [this](std_msgs::msg::UInt32::ConstSharedPtr e) {
-        if(!epoch_ || *epoch_!=e->data) {epoch_=e->data;reset_scope();}
+        if(!epoch_ || *epoch_!=e->data) {
+          const bool crossing=mission_=="gate_cross" || mission_=="post_gate_acquire" || mission_=="row_brake";
+          epoch_=e->data;reset_scope(crossing);
+        }
       });
     mission_input_=create_subscription<std_msgs::msg::String>("/offboard_mission/state",10,
       [this](std_msgs::msg::String::ConstSharedPtr s) {
@@ -58,7 +61,10 @@ public:
         else if(shape=="circle" || shape=="obs2")next=2;
         else {shape_valid_=false;clear(M::STATUS_INVALID_INPUT);return;}
         if(!shape_valid_ || next!=expected_shape_) {
-          shape_valid_=true;expected_shape_=next;clear(M::STATUS_WAITING);
+          const bool was_valid=shape_valid_;
+          shape_valid_=true;expected_shape_=next;
+          if(!was_valid)clear(M::STATUS_WAITING);
+          else {pending_.clear();last_records_.prefix.clear();publish_empty(M::STATUS_WAITING);}
         }
       });
     timer_=create_wall_timer(std::chrono::milliseconds(25),[this] {
@@ -90,6 +96,7 @@ private:
   int64_t source_floor_=0,last_clock_=0;
   uint8_t expected_shape_=0,last_status_=M::STATUS_WAITING;
   std::string mission_;
+  std::vector<uint8_t> course_shapes_;
   rclcpp::Publisher<M>::SharedPtr output_;
   rclcpp::Subscription<A>::SharedPtr partial_;
   rclcpp::Subscription<B>::SharedPtr full_;
@@ -106,8 +113,9 @@ private:
     m.status=status;m.global_minco_status=255;last_status_=status;output_->publish(m);
   }
   void clear(uint8_t status) {pending_.clear();store_.invalidate();last_records_.prefix.clear();publish_empty(status);}
-  void reset_scope() {
-    source_floor_=std::max(source_floor_,now().nanoseconds());pending_.clear();store_.reset(*epoch_);
+  void reset_scope(bool crossing=false) {
+    source_floor_=std::max(source_floor_,now().nanoseconds());pending_.clear();
+    if(crossing)store_.advance_epoch(*epoch_);else store_.reset(*epoch_);
     last_records_={};publish_empty(M::STATUS_WAITING);
   }
   bool admit(const std_msgs::msg::Header & h,uint32_t index,bool partial) {
@@ -118,7 +126,8 @@ private:
     if(!epoch_ || !token || token<=last_token || index<=last_index ||
         h.frame_id!="camera_depth_optical_frame") {clear(M::STATUS_INVALID_INPUT);return false;}
     const auto source=rclcpp::Time(h.stamp).nanoseconds();const auto current=now().nanoseconds();
-    if(source<source_floor_ || current<source || current-source>500000000LL) {
+    if(source<source_floor_) {publish_empty(M::STATUS_STALE);return false;}
+    if(current<source || current-source>500000000LL) {
       clear(M::STATUS_STALE);return false;
     }
     last_token=token;last_index=index;
@@ -132,6 +141,7 @@ private:
     publish_empty(M::STATUS_AWAITING_INPUTS);return true;
   }
   void receive_partial(A::ConstSharedPtr a) {
+    if(epoch_ && a->target_epoch<*epoch_)return;
     if(a->status!=A::STATUS_CONDITIONAL_REGION && a->status!=A::STATUS_NO_REGION && a->status!=A::STATUS_AMBIGUOUS) {
       clear(a->status==A::STATUS_STALE?M::STATUS_STALE:M::STATUS_INVALID_INPUT);return;
     }
@@ -179,8 +189,13 @@ private:
         clear(observations.status==PassageObservationStatus::Ambiguous?M::STATUS_AMBIGUOUS:M::STATUS_INVALID_INPUT);return;
       }
       const auto & head=state.event_state->shadow_head().translation.position;
+      std::vector<uint8_t> remaining;
+      if(*epoch_<course_shapes_.size())remaining.assign(course_shapes_.begin()+*epoch_,course_shapes_.end());
+      if(remaining.empty() || (expected_shape_ && remaining.front()!=expected_shape_)) {
+        pending_.erase(it);publish_empty(M::STATUS_WAITING);continue;
+      }
       last_records_=store_.observe(state.event_state->world_header(),index,*epoch_,observations.observations,
-        Eigen::Vector3d(head.data()),now().seconds(),entry.received,expected_shape_);
+        Eigen::Vector3d(head.data()),now().seconds(),entry.received,expected_shape_,remaining);
       // A newer message from only one producer cannot yet establish a newer
       // observation or absence. Publish the newest joined event after its
       // exact VIO transform is available, keeping its original source stamp.
@@ -201,6 +216,13 @@ private:
     }
   }
   void load_configuration() {
+    const auto shapes=declare_parameter<std::vector<std::string>>("course_shapes",
+      {"rectangle","rectangle","circle","rectangle","rectangle","circle"});
+    if(shapes.empty() || shapes.size()>12)throw std::invalid_argument("course_shapes requires 1 to 12 gates");
+    for(const auto& shape:shapes) {
+      if(shape!="rectangle" && shape!="circle")throw std::invalid_argument("invalid course shape");
+      course_shapes_.push_back(shape=="rectangle"?1:2);
+    }
     auto number=[this](const std::string & key){return declare_parameter<double>(key,std::numeric_limits<double>::quiet_NaN());};
     auto integer=[this](const std::string & key,int64_t maximum=std::numeric_limits<int64_t>::max()) {
       const auto value=declare_parameter<int64_t>(key,0);

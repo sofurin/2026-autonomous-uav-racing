@@ -177,4 +177,29 @@ TEST(UnifiedPassageMinco,OpeningGeometryIsPerTrackAndPartialCannotClaimFullOpeni
   auto bad=build_unified_passage_minco(a,records,s,policy());
   EXPECT_NE(bad.status,bad.STATUS_CANDIDATE_BUILT);EXPECT_TRUE(bad.planned_gates.empty());
 }
+TEST(UnifiedPassageMinco,HistoricalFutureKeepsItsOwnSourceTime) {
+  auto a=assessment();auto state=state_for(a);auto r=prefix(state,1);
+  auto e=prefix_with_full_source(state).prefix[0].evidence;auto& f=e.full_source;
+  e.source_mask=1;e.region.complete_frame=true;e.opening_region_version=1;
+  e.normal_error_rad=f.normal_error_rad;e.in_plane_error_rad=f.in_plane_error_rad;
+  e.error_region_checked=f.error_region_checked;e.error_region_nonempty=f.error_region_nonempty;
+  e.region.polygon.clear();e.opening_region.clear();
+  for(auto& p:f.nominal_region) {p.z+=2.;e.region.polygon.push_back({p.x,p.y,p.z});}
+  for(auto& p:f.opening_region) {p.z+=2.;e.opening_region.push_back({p.x,p.y,p.z});}
+  e.region.center.z()=e.region.target.z()=3.;f.plane_pose.position.z=f.crossing_target.z=3.;
+  e.region.header.stamp.sec=9;e.region.header.stamp.nanosec=900000000U;f.header=e.region.header;
+  ASSERT_TRUE(valid_full_passage_source(e));r.prefix.push_back({2,3,e});
+  auto result=build_unified_passage_minco(a,r,state,policy());
+  ASSERT_EQ(result.status,result.STATUS_CANDIDATE_BUILT);
+  ASSERT_EQ(result.planned_gates.size(),2U);
+  EXPECT_EQ(result.planned_gates[1].observation_header,e.region.header);
+  EXPECT_EQ(result.planned_gates[1].full_source.header,e.region.header);
+  for(bool future:{false,true}) {
+    auto bad=r;auto& last=bad.prefix.back().evidence;
+    last.region.header.stamp.sec=future?11:9;last.region.header.stamp.nanosec=0;
+    last.full_source.header=last.region.header;
+    EXPECT_EQ(build_unified_passage_minco(a,bad,state,policy()).status,result.STATUS_INVALID_INPUT);
+  }
+}
+
 } // namespace

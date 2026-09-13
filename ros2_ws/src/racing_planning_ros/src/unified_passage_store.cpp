@@ -143,7 +143,8 @@ struct UnifiedPassageStore::Impl {
     for(auto & t:tracks) {
       t.current=false;t.seen=false;
       if(clear_support){t.count=0;t.confirmed=false;}
-      if(clear_support || status==PassageStoreStatus::Ambiguous || status==PassageStoreStatus::Missing)
+      if(clear_support || status==PassageStoreStatus::Ambiguous ||
+          (status==PassageStoreStatus::Missing && t.id==target))
         t.full_memory=racing_interfaces::msg::FullPassageSource{};
     }
     result={status,target,tracks.size(),{}};return result;
@@ -153,6 +154,15 @@ struct UnifiedPassageStore::Impl {
       if(t.full_memory.version && (now-seconds(t.full_memory.header)>kFullMemoryMaximumAgeS+1e-9 ||
           steady-t.full_memory_steady>kFullMemoryMaximumAgeS+1e-9))t.full_memory=racing_interfaces::msg::FullPassageSource{};
       if(!t.full_memory.version && t.latest.full_source.version==2)t.latest.full_source=racing_interfaces::msg::FullPassageSource{};
+    }
+    // A fresh current gate does not renew the validity of a retained future.
+    for(size_t i=1;i<result.prefix.size();++i) {
+      const auto& view=result.prefix[i];
+      const auto t=std::find_if(tracks.begin(),tracks.end(),[&](const auto& t){return t.id==view.id;});
+      if(t==tracks.end() || now-seconds(view.evidence.region.header)>kFullMemoryMaximumAgeS+1e-9 ||
+          steady-t->steady>kFullMemoryMaximumAgeS+1e-9) {
+        result.prefix.resize(i);break;
+      }
     }
     for(auto& view:result.prefix)if(view.evidence.full_source.version==2) {
       const auto t=std::find_if(tracks.begin(),tracks.end(),[&](const auto& t){return t.id==view.id;});
@@ -166,11 +176,29 @@ void UnifiedPassageStore::reset(uint32_t epoch) {
   auto & s=*impl_;s.epoch=epoch;s.tracks.clear();s.target=0;s.frame.clear();
   s.result={}; // Exact source ordering and ID allocation survive mission resets.
 }
+void UnifiedPassageStore::advance_epoch(uint32_t epoch) {
+  auto& s=*impl_;
+  const auto active=std::find_if(s.tracks.begin(),s.tracks.end(),[&](const auto& t){return t.id==s.target;});
+  if(!s.epoch || *s.epoch==std::numeric_limits<uint32_t>::max() || epoch!=*s.epoch+1 || active==s.tracks.end()) {
+    reset(epoch);return;
+  }
+  const auto origin=active->latest.region.center;
+  const Eigen::Vector3d forward=-normal(active->latest);
+  s.tracks.erase(std::remove_if(s.tracks.begin(),s.tracks.end(),[&](const auto& t){
+    const Eigen::Vector3d delta=t.latest.region.center-origin;
+    const double along=delta.dot(forward);
+    return t.id==s.target || along<.75 || along>8. ||
+      (delta-along*forward).norm()>along || -forward.dot(normal(t.latest))<std::cos(.2);
+  }),s.tracks.end());
+  s.epoch=epoch;s.target=0;s.result={};
+}
 void UnifiedPassageStore::invalidate() {impl_->withdraw(PassageStoreStatus::InvalidInput,true);}
 PassageStoreResult UnifiedPassageStore::observe(const std_msgs::msg::Header & header,
     uint32_t index,uint32_t epoch,const std::vector<PassageEvidence> & observations,
-    const Eigen::Vector3d & head,double now,double steady,uint8_t expected_shape) {
+    const Eigen::Vector3d & head,double now,double steady,uint8_t expected_shape,const std::vector<uint8_t>& expected_prefix) {
   auto & s=*impl_;
+  if(expected_prefix.size()>12 || std::any_of(expected_prefix.begin(),expected_prefix.end(),[](auto shape){return shape!=1 && shape!=2;}))
+    return s.withdraw(PassageStoreStatus::InvalidInput,true);
   const auto token=ros_event_time_token(header.stamp);const double source=seconds(header);
   if(!s.epoch || epoch!=*s.epoch || !token || token<=s.token || index<=s.index ||
       header.frame_id.empty() || (!s.frame.empty() && s.frame!=header.frame_id) ||
@@ -261,18 +289,28 @@ PassageStoreResult UnifiedPassageStore::observe(const std_msgs::msg::Header & he
   std::vector<size_t> prefix{*active};
   const Eigen::Vector3d forward=-normal(first);
   const Eigen::Vector3d origin=first.region.center;
+  // Historical future gates retain their original source time and geometry.
+  // Only independently complete evidence can survive an absent current image.
+  const auto recent_full=[&](const auto& t) {
+    return t.confirmed && t.latest.source_mask==1 && t.latest.full_source.version==1 &&
+      t.full_memory.version==1 && t.latest.quality>=.5 &&
+      source-t.last<=.5+1e-9 && now-t.last<=.5+1e-9 && steady-t.steady<=.5+1e-9;
+  };
   std::vector<std::pair<double,size_t>> following;
-  for(size_t i=0;i<s.tracks.size();++i)if(i!=*active && s.tracks[i].seen) {
+  for(size_t i=0;i<s.tracks.size();++i)if(i!=*active && (s.tracks[i].seen || recent_full(s.tracks[i]))) {
     const auto & e=s.tracks[i].latest;const Eigen::Vector3d delta=e.region.center-origin;
     const double along=delta.dot(forward);
-    if(along>=.75 && along<=8. && (delta-along*forward).norm()<=.3 &&
+    if(along>=.75 && along<=8. && (delta-along*forward).norm()<=along &&
         normal(first).dot(normal(e))>=std::cos(.2))following.push_back({along,i});
   }
   std::sort(following.begin(),following.end());
   double previous=0.;
   for(size_t i=0;i<following.size() && prefix.size()<3;++i) {
     const double along=following[i].first;
-    if(!s.tracks[following[i].second].confirmed || !s.tracks[following[i].second].current ||
+    if(!expected_prefix.empty() && (prefix.size()>=expected_prefix.size() ||
+        s.tracks[following[i].second].latest.shape!=expected_prefix[prefix.size()]))break;
+    if(!s.tracks[following[i].second].confirmed ||
+        (!s.tracks[following[i].second].current && !recent_full(s.tracks[following[i].second])) ||
         along-previous<.75 || along-previous>4. ||
         (i+1<following.size() && following[i+1].first-along<.75))break;
     prefix.push_back(following[i].second);previous=along;

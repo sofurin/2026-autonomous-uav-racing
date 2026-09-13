@@ -52,8 +52,14 @@ racing_interfaces::msg::UnifiedPassageShadow build_unified_passage_minco(
   };
   for(const auto & track:records.prefix) {
     const auto & e=track.evidence;const auto & g=e.region;
+    const auto observed=ros_event_time_token(g.header.stamp);
+    const auto current=ros_event_time_token(state.world_header().stamp);
+    const bool historical=observed!=current;
+    if(!observed || !current || observed>current || current-observed>500000000ULL ||
+        g.header.frame_id!=state.world_header().frame_id ||
+        (historical && (gates.empty() || e.source_mask!=1 || !g.complete_frame || e.full_source.version!=1)))return m;
     if(!valid_full_passage_source(e) || !valid_passage_opening(e) || !valid_nominal_aperture_budget(e.nominal_budget) || !track.id || !ids.insert(track.id).second || track.support_samples<3 ||
-        g.header!=state.world_header() || e.source_mask<1 || e.source_mask>3 ||
+        e.source_mask<1 || e.source_mask>3 ||
         (e.shape!=1 && e.shape!=2) || e.model_key.empty() || e.model_key.size()>2048 ||
         !std::isfinite(e.quality) || e.quality<.5 || e.quality>1. ||
         !std::isfinite(e.center_error_m) || !std::isfinite(e.normal_error_rad) ||
@@ -70,7 +76,7 @@ racing_interfaces::msg::UnifiedPassageShadow build_unified_passage_minco(
     request.interior_positions_m.push_back(array(g.target));
     request.interior_yaw_states.push_back(request.start.yaw);previous=g.target;
     racing_interfaces::msg::UnifiedPassageTrack out;
-    out.full_source=e.full_source;
+    out.observation_header=g.header;out.full_source=e.full_source;
     out.nominal_budget=e.nominal_budget;out.opening_region_version=e.opening_region_version;
     for(const auto& v:e.opening_region)out.opening_region.push_back(point(v));
     out.track_id=track.id;out.support_samples=track.support_samples;out.shape=e.shape;

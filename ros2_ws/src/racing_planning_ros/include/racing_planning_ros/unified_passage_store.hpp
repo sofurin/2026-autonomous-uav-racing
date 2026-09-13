@@ -41,10 +41,11 @@ public:
   UnifiedPassageStore();
   ~UnifiedPassageStore();
   void reset(uint32_t epoch);
+  void advance_epoch(uint32_t epoch); // Sequential crossing; localization resets still use reset.
   void invalidate(); // Withdraw current output/support; retain identity anchors.
   PassageStoreResult observe(const std_msgs::msg::Header & header,uint32_t index,uint32_t epoch,
       const std::vector<PassageEvidence> & observations,const Eigen::Vector3d & head,
-      double now_source,double now_steady,uint8_t expected_shape=0);
+      double now_source,double now_steady,uint8_t expected_shape=0,const std::vector<uint8_t>& expected_prefix={});
   PassageStoreResult poll(double now_source,double now_steady);
 private:
   struct Impl;

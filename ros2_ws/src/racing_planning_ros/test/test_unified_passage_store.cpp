@@ -14,14 +14,14 @@ PassageEvidence gate(double z,bool complete=false) {
   return e;
 }
 PassageStoreResult observe(UnifiedPassageStore & s,uint32_t i,std::vector<PassageEvidence> v,
-    uint32_t epoch=1,double steady=-1.) {
+    uint32_t epoch=1,double steady=-1.,const std::vector<uint8_t>& sequence={}) {
   std_msgs::msg::Header h;h.frame_id="global";h.stamp.sec=10+i/10;h.stamp.nanosec=(i%10)*100000000U;
   for(auto & o:v) {
     o.region.header=h;
     if(o.full_source.version==1) {o.full_source.header=h;o.full_source.source_frame_index=1000+i;}
   }
   return s.observe(h,i,epoch,v,Eigen::Vector3d::Zero(),10.+i*.1,
-    steady<0?i*.1:steady);
+    steady<0?i*.1:steady,0,sequence);
 }
 PassageEvidence source_gate(double z) {
   auto e=gate(z,true);e.center_error_m=.05;e.normal_error_rad=.03;
@@ -229,4 +229,65 @@ TEST(UnifiedPassageStore,MalformedDeclaredBudgetWithdrawsOutput) {
     EXPECT_EQ(observe(store,1,{e}).status,PassageStoreStatus::InvalidInput)<<fault;
   }
 }
+TEST(UnifiedPassageStore,RetainsFreshFullFutureWithoutInventingANewObservation) {
+  UnifiedPassageStore s;s.reset(1);
+  PassageStoreResult r;
+  for(uint32_t i=1;i<=3;++i)r=observe(s,i,{source_gate(1.),source_gate(3.)});
+  ASSERT_EQ(r.prefix.size(),2U);const auto id=r.prefix[1].id;
+  r=observe(s,4,{source_gate(1.)});ASSERT_EQ(r.prefix.size(),2U);
+  EXPECT_EQ(r.prefix[1].id,id);
+  EXPECT_EQ(r.prefix[1].support_samples,3U);
+  EXPECT_EQ(r.prefix[1].evidence.region.header.stamp.nanosec,300000000U);
+  for(uint32_t i=5;i<=9;++i)r=observe(s,i,{source_gate(1.)});
+  EXPECT_EQ(r.prefix.size(),1U);
+}
+TEST(UnifiedPassageStore,OffsetGatesAreNotRequiredToBeCollinear) {
+  UnifiedPassageStore s;s.reset(1);auto next=gate(3.,true);
+  next.region.center.y()=.6;next.region.target.y()=.6;
+  for(auto& p:next.region.polygon)p.y()+=.6;
+  PassageStoreResult r;
+  for(uint32_t i=1;i<=3;++i)r=observe(s,i,{gate(1.),next});
+  ASSERT_EQ(r.prefix.size(),2U);
+}
+
+TEST(UnifiedPassageStore,SequentialCrossingRetainsFutureIdentityButRestartDoesNot) {
+  UnifiedPassageStore s;s.reset(1);PassageStoreResult r;
+  for(uint32_t i=1;i<=3;++i)r=observe(s,i,{source_gate(1.),source_gate(3.)});
+  ASSERT_EQ(r.prefix.size(),2U);const auto future=r.prefix[1].id;
+  s.advance_epoch(2);
+  r=observe(s,4,{source_gate(3.)},2);ASSERT_EQ(r.prefix.size(),1U);
+  EXPECT_EQ(r.target_id,future);EXPECT_EQ(r.prefix[0].support_samples,4U);
+  s.advance_epoch(4); // Epoch jump is not evidence of one crossing.
+  EXPECT_TRUE(observe(s,5,{source_gate(3.)},4).prefix.empty());
+  s.reset(1);
+  EXPECT_TRUE(observe(s,6,{source_gate(3.)},1).prefix.empty());
+}
+
+TEST(UnifiedPassageStore,KnownCourseDoesNotSkipAnUnseenIntermediateShape) {
+  UnifiedPassageStore s;s.reset(1);auto circle=gate(3.,true);circle.shape=2;
+  PassageStoreResult r;
+  for(uint32_t i=1;i<=3;++i)r=observe(s,i,{gate(1.),circle},1,-1.,{1,1,2});
+  EXPECT_EQ(r.prefix.size(),1U);
+  s.reset(1);
+  for(uint32_t i=4;i<=6;++i)r=observe(s,i,{gate(1.),gate(2.,true),circle},1,-1.,{1,1,2});
+  EXPECT_EQ(r.prefix.size(),3U);
+}
+TEST(UnifiedPassageStore,PollDoesNotKeepAnExpiredFutureInAFreshCurrentPrefix) {
+  UnifiedPassageStore s;s.reset(1);
+  for(uint32_t i=1;i<=3;++i)observe(s,i,{source_gate(1.),source_gate(3.)});
+  for(uint32_t i=4;i<=7;++i)observe(s,i,{source_gate(1.)});
+  EXPECT_EQ(s.poll(10.71,.71).prefix.size(),2U);
+  EXPECT_EQ(s.poll(10.81,.81).prefix.size(),1U);
+}
+
+TEST(UnifiedPassageStore,BriefMissingCurrentDoesNotEraseFreshFutureSource) {
+  UnifiedPassageStore s;s.reset(1);
+  for(uint32_t i=1;i<=3;++i)observe(s,i,{source_gate(1.),source_gate(3.)});
+  EXPECT_EQ(observe(s,4,{}).status,PassageStoreStatus::Missing);
+  const auto r=observe(s,5,{source_gate(1.)});
+  ASSERT_EQ(r.prefix.size(),2U);
+  EXPECT_EQ(r.prefix[1].support_samples,3U);
+  EXPECT_EQ(r.prefix[1].evidence.region.header.stamp.nanosec,300000000U);
+}
+
 } // namespace
