@@ -1,6 +1,7 @@
 #include "racing_planning_ros/unified_passage_minco.hpp"
 #include <gtest/gtest.h>
 #include <limits>
+#include <racing_planning/canonical_content_id.hpp>
 namespace {
 using namespace racing_planning_ros;
 using A=racing_interfaces::msg::PartialPassageAssessment;
@@ -114,6 +115,23 @@ TEST(UnifiedPassageMinco, OneTwoThreeGatesUseOneBackendAndAllCrossingKnots) {
     EXPECT_EQ(r.piece_durations_s.size(),size_t(n+1));EXPECT_EQ(r.trajectory_samples.size(),size_t(32*(n+1)+1));
     EXPECT_TRUE(r.shadow_only);EXPECT_TRUE(r.candidate_only);EXPECT_FALSE(r.crossing_authorized);
     EXPECT_FALSE(r.path_clearance_checked);EXPECT_EQ(r.trajectory_content_id_sha256.size(),64U);
+    ASSERT_EQ(r.spline_version,1U);
+    std::vector<std::array<double,3>> controls;
+    for(const auto& p:r.spline_translation_controls)controls.push_back({p.x,p.y,p.z});
+    std::vector<double> breaks{0.};
+    for(double dt:r.piece_durations_s)breaks.push_back(breaks.back()+dt);
+    auto exact=racing_planning::GlobalQuinticBsplineTrajectory::create(
+      breaks,controls,std::vector<double>(r.spline_yaw_controls.begin(),r.spline_yaw_controls.end()));
+    ASSERT_TRUE(exact.trajectory);
+    const auto content=racing_planning::compute_global_trajectory_content_id(*exact.trajectory);
+    ASSERT_TRUE(content);EXPECT_EQ(content->hex(),r.trajectory_content_id_sha256);
+    for(int piece=0;piece<n+1;++piece)for(int k=0;k<=32;++k) {
+      const auto sample=exact.trajectory->sample_at(std::min(breaks.back(),breaks[piece]+r.piece_durations_s[piece]*k/32.));
+      ASSERT_TRUE(sample);const auto& old=r.trajectory_samples[piece*32+k];
+      EXPECT_NEAR(sample->translation.position[0],old.x,1e-10);
+      EXPECT_NEAR(sample->translation.position[1],old.y,1e-10);
+      EXPECT_NEAR(sample->translation.position[2],old.z,1e-10);
+    }
     for(int i=1;i<=n;++i) {
       EXPECT_NEAR(r.trajectory_samples[i*32].z,double(i),1e-8);
       EXPECT_EQ(r.planned_gates[i-1].track_id,uint64_t(i));

@@ -106,6 +106,10 @@ racing_interfaces::msg::UnifiedPassageShadow build_unified_passage_minco(
   m.piece_durations_s.assign(request.piece_durations_s.begin(),request.piece_durations_s.end());
   m.generator_profile_id=std::string(result.candidate->generator_profile_id());
   m.representation_profile_id=std::string(trajectory.representation_profile_id());m.trajectory_content_id_sha256=id->hex();
+  m.spline_version=1;
+  for(const auto& p:trajectory.translation_control_points_m())
+    m.spline_translation_controls.push_back(point(Eigen::Vector3d(p.data())));
+  m.spline_yaw_controls.assign(trajectory.yaw_control_points_rad().begin(),trajectory.yaw_control_points_rad().end());
   return m;
 }
 } // namespace racing_planning_ros
