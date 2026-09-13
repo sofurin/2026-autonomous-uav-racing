@@ -2,15 +2,16 @@
 #include "racing_px4_control/trial_gate_geometry.hpp"
 #include <tuple>
 namespace racing_px4_control {
-RememberedApertureResult prepare_remembered_aperture(
+static RememberedApertureResult prepare_aperture_update(
   const PlannerObservation& full,const PlannerObservation& partial,
-  const RelativeApertureErrorBounds& error,double now,const PlannerCrossingPolicy& policy) {
+  const RelativeApertureErrorBounds& error,double now,const PlannerCrossingPolicy& policy,bool same_image) {
   const auto reject=[](const char* why){return RememberedApertureResult{std::nullopt,why};};
   if(!policy.independent_aperture || !policy.geometry_verified || !valid_planner_policy(policy) ||
       policy.maximum_age_s>.5)return reject("invalid_remembered_policy");
   if(!std::isfinite(now) || !std::isfinite(full.source_time_s) ||
       !std::isfinite(partial.source_time_s) || full.source_time_s<0. ||
-      partial.source_time_s<=full.source_time_s || now<partial.source_time_s ||
+      (same_image ? partial.source_time_s!=full.source_time_s : partial.source_time_s<=full.source_time_s) ||
+      now<partial.source_time_s ||
       now-full.source_time_s>policy.maximum_age_s)
     return reject("original_full_source_expired_or_unordered");
   if(!full.complete_frame || partial.complete_frame || !full.measured_center ||
@@ -52,5 +53,15 @@ RememberedApertureResult prepare_remembered_aperture(
   }
   if(!aperture_region_admitted(combined,policy))return reject("joint_aperture_region_empty_or_unproven");
   return {std::move(combined),"bounded_aperture_ready",full.source_time_s,partial.source_time_s};
+}
+RememberedApertureResult prepare_remembered_aperture(
+    const PlannerObservation& full,const PlannerObservation& partial,
+    const RelativeApertureErrorBounds& error,double now,const PlannerCrossingPolicy& policy) {
+  return prepare_aperture_update(full,partial,error,now,policy,false);
+}
+RememberedApertureResult prepare_same_image_aperture(
+    const PlannerObservation& full,const PlannerObservation& partial,
+    const RelativeApertureErrorBounds& error,double now,const PlannerCrossingPolicy& policy) {
+  return prepare_aperture_update(full,partial,error,now,policy,true);
 }
 }

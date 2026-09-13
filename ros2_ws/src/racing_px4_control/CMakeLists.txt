@@ -16,6 +16,7 @@ find_package(std_srvs REQUIRED)
 add_library(mission_controller src/mission_controller.cpp src/first_gate_crossing.cpp src/first_gate_approach.cpp src/planner_crossing.cpp src/aperture_region_crossing.cpp src/remembered_aperture.cpp src/two_gate_preview.cpp src/stopping_tail_preview.cpp src/forward_gate_preview_tracker.cpp src/candidate_gate_approach.cpp)
 target_compile_features(mission_controller PUBLIC cxx_std_17)
 target_sources(mission_controller PRIVATE src/joint_aperture_execution.cpp)
+target_sources(mission_controller PRIVATE src/joint_aperture_mission.cpp)
 ament_target_dependencies(mission_controller racing_planning)
 target_link_libraries(mission_controller Eigen3::Eigen)
 target_include_directories(
@@ -47,6 +48,8 @@ ament_export_dependencies(geometry_msgs px4_msgs racing_planning rclcpp std_msgs
 
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
+  add_executable(dump_joint_trajectory_fixture test/dump_joint_trajectory_fixture.cpp)
+  target_link_libraries(dump_joint_trajectory_fixture mission_controller)
   ament_add_gtest(test_joint_aperture_execution test/test_joint_aperture_execution.cpp)
   target_link_libraries(test_joint_aperture_execution mission_controller)
   ament_add_gtest(test_physical_planner_frame test/test_physical_planner_frame.cpp)

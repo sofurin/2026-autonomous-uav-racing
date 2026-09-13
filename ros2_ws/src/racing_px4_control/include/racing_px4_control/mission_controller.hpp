@@ -16,6 +16,7 @@
 #include "racing_px4_control/compact_u_turn.hpp"
 #include "racing_px4_control/forward_gate_preview_tracker.hpp"
 #include "racing_px4_control/stopping_tail_preview.hpp"
+#include "racing_px4_control/joint_aperture_execution.hpp"
 
 namespace racing_px4_control
 {
@@ -140,6 +141,7 @@ struct MissionConfig
   bool enable_gate_crossing{false};
   bool enable_planner_three_gate{false};
   bool enable_planner_gate_sequence{false};
+  bool planner_joint_execution{false};
   bool planner_continuous_handoff{false};
   bool planner_remembered_handoff{false};
   bool planner_candidate_approach{false};
@@ -348,6 +350,8 @@ public:
   std::size_t target_epoch() const;
   GateTargetMemory target_memory() const;
   void set_planner_observation(std::optional<PlannerObservation> observation);
+  void submit_joint_plan(JointApertureResult result);
+  std::optional<JointExtensionStart> joint_extension_start(double lead_s=.08) const;
   std::optional<FirstGateCrossingRequest> take_first_gate_request(double now_s, const Telemetry& telemetry);
   void submit_first_gate_result(std::uint64_t id, PlannerCrossingResult result);
   void invalidate_first_gate_plan();
@@ -366,6 +370,14 @@ public:
   static const char * state_name(MissionState state);
 
 private:
+  std::optional<JointAperturePlan> joint_pending_,joint_active_;
+  std::size_t joint_gate_index_{0};
+  std::uint64_t joint_generation_{0};
+  std::optional<racing_planning::TrajectoryState> joint_splice_tracking_reference_;
+  bool joint_frame_invalid_{false};
+  bool try_joint_plan(double now_s,const Telemetry&);
+  void select_joint_gate();
+  bool joint_gate_cleared(const Telemetry&) const;
   std::optional<FirstGateCrossingRequest> first_gate_request_;
   std::optional<PlannerCrossingResult> first_gate_result_;
   std::uint64_t first_gate_request_id_{0};

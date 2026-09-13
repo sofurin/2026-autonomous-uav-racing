@@ -27,6 +27,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <racing_planning/canonical_content_id.hpp>
 #include <cmath>
 #include <cstdint>
 #include <limits>
@@ -98,6 +99,10 @@ public:
     const bool admitted_aperture_model=declare_parameter("planner_aperture_geometry_verified",false);
     config.planner_policy.geometry_verified=config.planner_policy.independent_aperture && admitted_aperture_model;
     remembered_aperture_enabled_=declare_parameter("planner_remembered_aperture_enabled",false);
+    config.planner_joint_execution=declare_parameter("planner_joint_execution",false);
+    joint_execution_enabled_=config.planner_joint_execution;
+    if(joint_execution_enabled_ && !remembered_aperture_enabled_)
+      throw std::invalid_argument("joint execution requires explicit aperture temporal coverage");
     remembered_aperture_errors_.center_m=declare_parameter("planner_remembered_center_error_m",-1.);
     remembered_aperture_errors_.normal_rad=declare_parameter("planner_remembered_normal_error_rad",-1.);
     remembered_aperture_errors_.in_plane_rad=declare_parameter("planner_remembered_in_plane_error_rad",-1.);
@@ -132,6 +137,8 @@ public:
       throw std::invalid_argument("gate_count must be at least one");
     }
     config.gate_count = static_cast<std::size_t>(gate_count);
+    if(config.enable_planner_gate_sequence && gate_count<=64)
+      config.planner_policy.maximum_gate_count=static_cast<std::uint32_t>(gate_count);
     config.task_sequence = parse_gate_task_sequence(
       declare_parameter("task_sequence", std::string{}));
     config.inter_gate_settle_s = declare_parameter("inter_gate_settle_s", 0.5);
@@ -588,6 +595,10 @@ public:
           // Waiting publications do not erase a previous image: its source
           // age is checked at adoption. An invalid/new epoch cannot refresh it.
           if (m->status!=m->STATUS_CANDIDATE_BUILT) return;
+          if(joint_execution_enabled_) {
+            receive_joint_candidate(*m,planner_camera_offset,planner_policy);
+            return;
+          }
           first_gate_pending_view_.reset();
           if (m->header.frame_id!="global" || m->planned_gates.size()!=1 ||
             m->target_id!=m->planned_gates[0].track_id ||
@@ -764,6 +775,103 @@ public:
   }
 
 private:
+  void receive_joint_candidate(const racing_interfaces::msg::UnifiedPassageShadow& m,
+      double offset,const PlannerCrossingPolicy& policy) {
+    if(joint_job_.valid())return;
+    const auto reject=[&](const std::string& why){mission_->submit_joint_plan({{},why});};
+    if(m.header.frame_id!="global" || m.header.stamp.sec<0 || m.header.stamp.nanosec>=1000000000U ||
+        m.target_epoch!=mission_->target_epoch() || m.planned_gates.empty() || m.planned_gates.size()>3 ||
+        m.target_id!=m.planned_gates.front().track_id || m.spline_version!=1 ||
+        m.piece_durations_s.size()!=m.planned_gates.size()+1 || !std::isfinite(offset))
+      return reject("joint_transport_invalid");
+    const double source=rclcpp::Time(m.header.stamp,get_clock()->get_clock_type()).seconds()+offset;
+    const auto frame=planner_frame_->physical_at(source);
+    if(!frame)return reject("joint_source_frame_unavailable");
+    std::vector<double> breaks{0.};
+    for(double dt:m.piece_durations_s) {
+      if(!std::isfinite(dt) || dt<=0.)return reject("joint_duration_invalid");
+      breaks.push_back(breaks.back()+dt);
+    }
+    std::vector<std::array<double,3>> world;
+    for(const auto& p:m.spline_translation_controls)world.push_back({p.x,p.y,p.z});
+    auto original=racing_planning::GlobalQuinticBsplineTrajectory::create(breaks,world,
+      std::vector<double>(m.spline_yaw_controls.begin(),m.spline_yaw_controls.end()));
+    if(!original.trajectory)return reject("joint_spline_invalid");
+    const auto id=racing_planning::compute_global_trajectory_content_id(*original.trajectory);
+    if(!id || id->hex()!=m.trajectory_content_id_sha256 ||
+        original.trajectory->representation_profile_id()!=m.representation_profile_id)
+      return reject("joint_spline_content_mismatch");
+    const auto local=[&](const auto& p) {
+      const auto v=frame->point(Eigen::Vector3d(p.x,p.y,p.z));
+      return std::array<double,3>{v.x(),v.y(),v.z()};
+    };
+    std::vector<std::array<double,3>> controls;
+    for(const auto& p:m.spline_translation_controls)controls.push_back(local(p));
+    // Current producer uses fixed heading. Reject unsupported yaw profiles
+    // instead of incorrectly rotating Euler angles through a tilted frame.
+    const double world_yaw=m.spline_yaw_controls.front();
+    for(double y:m.spline_yaw_controls)
+      if(std::abs(y-world_yaw)>1e-9)return reject("joint_varying_yaw_not_supported");
+    const Eigen::Vector3d heading=frame->rotation*Eigen::Vector3d(std::cos(world_yaw),std::sin(world_yaw),0.);
+    if(heading.head<2>().norm()<.5)return reject("joint_heading_transform_invalid");
+    auto curve=racing_planning::GlobalQuinticBsplineTrajectory::create(breaks,controls,
+      std::vector<double>(m.spline_yaw_controls.size(),std::atan2(heading.y(),heading.x())));
+    if(!curve.trajectory)return reject("joint_local_spline_invalid");
+    std::vector<PlannerObservation> observations;std::vector<std::uint8_t> shapes;
+    for(std::size_t i=0;i<m.planned_gates.size();++i) {
+      const auto& g=m.planned_gates[i];const auto& q=g.plane_pose.orientation;
+      Eigen::Quaterniond rotation(q.w,q.x,q.y,q.z);
+      if(!rotation.coeffs().allFinite() || std::abs(rotation.norm()-1.)>1e-6 ||
+          g.support_samples<3 || (g.shape!=1 && g.shape!=2))
+        return reject("joint_gate_evidence_invalid");
+      PlannerObservation o;o.track_id=g.track_id;o.epoch=m.target_epoch+i;o.source_time_s=source;
+      o.target=local(g.crossing_target);
+      const Eigen::Vector3d normal=frame->rotation*(rotation*Eigen::Vector3d::UnitZ());
+      o.normal={normal.x(),normal.y(),normal.z()};
+      o.complete_frame=g.complete_frame;o.error_region_checked=g.error_region_checked;
+      o.error_region_nonempty=g.error_region_nonempty;o.center_error_m=g.center_error_m;
+      o.normal_error_rad=g.normal_error_rad;o.in_plane_error_rad=g.in_plane_error_rad;
+      const auto& b=g.nominal_budget;
+      o.nominal_budget={b.version,b.body_width_m,b.body_height_m,b.tracking_error_m,b.safety_margin_m};
+      for(const auto& p:g.nominal_region)o.polygon.push_back(local(p));
+      if(g.complete_frame && g.source_mask==1) {
+        o.measured_center=local(g.plane_pose.position);o.opening_region_version=g.opening_region_version;
+        for(const auto& p:g.opening_region)o.opening_polygon.push_back(local(p));
+        // Explicit additional error covers this full observation throughout execution.
+        o.center_error_m+=remembered_aperture_errors_.center_m;
+        if(o.normal_error_rad<0. || o.in_plane_error_rad<0.)return reject("joint_unknown_full_direction");
+        o.normal_error_rad+=remembered_aperture_errors_.normal_rad;
+        o.in_plane_error_rad+=remembered_aperture_errors_.in_plane_rad;
+        o.geometry_valid_until_s=source+remembered_aperture_horizon_s_;
+      } else {
+        auto remembered=remembered_aperture_observation(m,o,offset,policy,i);
+        if(!remembered)return reject("joint_partial_without_bounded_full_source");
+        Eigen::Vector3d target(o.target.data());
+        o=std::move(*remembered);
+        const Eigen::Vector3d normal(o.normal.data()),center(o.measured_center->data());
+        target-=normal*(target-center).dot(normal);
+        o.target={target.x(),target.y(),target.z()};
+      }
+      observations.push_back(std::move(o));shapes.push_back(g.shape);
+    }
+    const auto seam=mission_->joint_extension_start();
+    const auto generation=planner_frame_->generation();const double now_s=seconds_now();
+    joint_job_=std::async(std::launch::async,[path=std::move(*curve.trajectory),
+        observations=std::move(observations),shapes=std::move(shapes),epoch=m.target_epoch,
+        now_s,policy,seam,generation]() {
+      auto result=seam?build_joint_aperture_extension(*seam,observations,shapes,epoch,now_s,policy):
+        check_joint_aperture_execution(path,observations,shapes,epoch,now_s,policy);
+      if(!seam && !result.plan) {
+        // Retain the producer's joint route, but adapt its timing/knots to
+        // admitted geometry and limits while preserving its complete start PVA.
+        const auto head=path.realized_start_knot();
+        result=build_joint_aperture_extension(
+          {head.translation,head.yaw.unwrapped_yaw_rad,0.,0},observations,shapes,epoch,now_s,policy);
+        if(result.plan)result.plan->extension.reset();
+      }
+      return std::make_pair(generation,std::move(result));
+    });
+  }
   std::optional<PlannerFrameAdapter::Transform> planner_optical_at(double source) const {
     return independent_aperture_ ? planner_frame_->physical_optical_at(source) : planner_frame_->optical_at(source);
   }
@@ -854,6 +962,14 @@ private:
         RCLCPP_WARN(get_logger(),"First gate planning failed: %s",e.what());
       }
     }
+    if(joint_job_.valid() && joint_job_.wait_for(std::chrono::seconds(0))==std::future_status::ready) {
+      try {
+        auto done=joint_job_.get();
+        if(done.first==planner_frame_->generation())mission_->submit_joint_plan(std::move(done.second));
+      } catch(const std::exception& e) {
+        mission_->submit_joint_plan({{},std::string("joint_worker_failed:")+e.what()});
+      }
+    }
     if(remembered_job_.valid() && remembered_job_.wait_for(std::chrono::seconds(0))==std::future_status::ready) {
       try {auto done=remembered_job_.get();mission_->submit_remembered_handoff(done.first,std::move(done.second));}
       catch(const std::exception& e) {
@@ -868,7 +984,7 @@ private:
       mission_->request_operator_land(seconds_now(), telemetry_) :
       mission_->update(seconds_now(), telemetry_);
     handle_output(output);
-    if(!first_gate_job_.valid()) {
+    if(!joint_execution_enabled_ && !first_gate_job_.valid()) {
       try {
         if(auto request=mission_->take_first_gate_request(seconds_now(),telemetry_)) {
           if(request->approach_only && request->observation.minimum_view_standoff_m)
@@ -885,7 +1001,7 @@ private:
         RCLCPP_WARN(get_logger(),"Cannot start first gate worker: %s",e.what());
       }
     }
-    if(!remembered_job_.valid()) {
+    if(!joint_execution_enabled_ && !remembered_job_.valid()) {
       try {
       if(auto request=mission_->take_remembered_handoff_request(seconds_now(),telemetry_))
         remembered_job_=std::async(std::launch::async,[r=std::move(*request)]() mutable {
@@ -1208,15 +1324,17 @@ private:
   }
   std::optional<PlannerObservation> remembered_aperture_observation(
       const racing_interfaces::msg::UnifiedPassageShadow& message,const PlannerObservation& partial,
-      double camera_offset,const PlannerCrossingPolicy& policy) {
-    const auto& g=message.planned_gates.front();const auto& source=g.full_source;
+      double camera_offset,const PlannerCrossingPolicy& policy,std::size_t index=0) {
+    const auto& g=message.planned_gates[index];const auto& source=g.full_source;
     const auto& assessment=message.source_assessment;
     if(!assessment.assessment_only || assessment.header.stamp!=message.header.stamp ||
         assessment.source_frame_index!=message.source_frame_index || assessment.target_epoch!=message.target_epoch ||
         (g.shape==1 && (assessment.status!=assessment.STATUS_CONDITIONAL_REGION || assessment.region_candidate_count!=1)) ||
         (g.shape==2 && assessment.status!=assessment.STATUS_NO_REGION && assessment.status!=assessment.STATUS_CONDITIONAL_REGION))
       return {};
-    if(g.source_mask!=2 || source.version!=2 || source.header.frame_id!=message.header.frame_id ||
+    const bool same_image=g.source_mask==3 && source.version==1 &&
+      source.header.stamp==message.header.stamp;
+    if((!same_image && (g.source_mask!=2 || source.version!=2)) || source.header.frame_id!=message.header.frame_id ||
         source.header.stamp.sec<0 || source.header.stamp.nanosec>=1000000000U ||
         source.shape!=g.shape || source.model_key.empty() || source.model_key!=g.model_key || source.nominal_budget!=g.nominal_budget ||
         !std::isfinite(source.quality) || source.quality<.5 || source.quality>1.)return {};
@@ -1243,7 +1361,9 @@ private:
     if(!inside_nominal_gate_region(full,full.target))return {};
     auto error=remembered_aperture_errors_;
     error.valid_until_s=full.source_time_s+remembered_aperture_horizon_s_;
-    auto result=prepare_remembered_aperture(full,partial,error,seconds_now(),policy);
+    auto restriction=partial;restriction.complete_frame=false;
+    auto result=same_image?prepare_same_image_aperture(full,restriction,error,seconds_now(),policy):
+      prepare_remembered_aperture(full,restriction,error,seconds_now(),policy);
     if(!result.geometry)
       RCLCPP_DEBUG_THROTTLE(get_logger(),*get_clock(),1000,"Remembered aperture rejected: %s",result.reason.c_str());
     return std::move(result.geometry);
@@ -1257,6 +1377,8 @@ private:
   rclcpp::Publisher<std_msgs::msg::UInt32MultiArray>::SharedPtr forward_frame_queue_pub_;
   std::unique_ptr<PlannerFrameAdapter> planner_frame_;
   bool independent_aperture_{false};
+  bool joint_execution_enabled_{false};
+  std::future<std::pair<std::uint64_t,JointApertureResult>> joint_job_;
   bool remembered_aperture_enabled_{false};
   RelativeApertureErrorBounds remembered_aperture_errors_;
   double remembered_aperture_horizon_s_{-1.};

@@ -34,3 +34,10 @@ string<=160 generator_profile_id
 string<=160 representation_profile_id
 string<=64 trajectory_content_id_sha256
 geometry_msgs/Point[<=129] trajectory_samples
+
+# Version 1 transports the exact global quintic B-spline. Breaks are cumulative
+# piece_durations_s. Samples remain visualization only; consumers validate the
+# content hash, geometry, dynamics, start seam and mission before execution.
+uint8 spline_version
+geometry_msgs/Point[<=9] spline_translation_controls
+float64[<=15] spline_yaw_controls

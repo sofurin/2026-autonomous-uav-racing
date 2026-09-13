@@ -237,6 +237,12 @@ std::vector<ArenaVertex> parse_arena_polygon(const std::string & coordinates)
 MissionController::MissionController(MissionConfig config)
 : config_(std::move(config))
 {
+  if(config_.planner_joint_execution &&
+      ((!config_.enable_planner_three_gate && !config_.enable_planner_gate_sequence) ||
+       !config_.planner_policy.independent_aperture ||
+       !config_.planner_policy.geometry_verified || !config_.gate_search_hold_mode ||
+       config_.planner_policy.cross_track_feedback))
+    throw std::invalid_argument("joint execution requires independent verified aperture, gate-search mission and no cross-track feedback");
   if(config_.enable_planner_gate_sequence) {
     if(config_.gate_count<2 || config_.gate_count>64 ||
       config_.task_sequence.size()!=config_.gate_count ||
@@ -609,6 +615,10 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
   // Check the old reference before a completion/handoff can replace it.
   // Otherwise a position jump could both count a gate and erase the fault.
   if (planner_witness_) {
+    if(joint_active_ && joint_frame_invalid_)
+      return fail(now_s,telemetry,"joint trajectory localization frame invalidated");
+    if(joint_active_ && now_s>joint_active_->valid_until_s)
+      return fail(now_s,telemetry,"joint aperture temporal coverage expired");
     const auto sample=planner_witness_->trajectory().sample_at(planner_elapsed_s_);
     if (!sample) return fail(now_s,telemetry,"planner sampling failed");
     const auto& p=sample->translation.position;
@@ -630,7 +640,8 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
   }
   if(state_==MissionState::FirstGateApproach && first_gate_approach_frame_invalid_)
     return fail(now_s,telemetry,"first gate approach localization frame reset");
-  if(config_.planner_first_gate_handoff) try_first_gate_handoff(now_s,telemetry);
+  if(config_.planner_joint_execution)try_joint_plan(now_s,telemetry);
+  else if(config_.planner_first_gate_handoff) try_first_gate_handoff(now_s,telemetry);
   switch (state_) {
     case MissionState::Warmup:
       if (now_s - phase_started_s_ >= config_.warmup_duration_s) {
@@ -664,7 +675,7 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
         const bool search_cap_reached =
           altitude >= search_altitude - cap_tolerance &&
           horizontal_error <= std::max(0.0, config_.target_tolerance_m);
-        if(config_.planner_first_gate_handoff) {
+        if(config_.planner_first_gate_handoff || config_.planner_joint_execution) {
           // Evidence and planning are concurrent with ordinary lift-off. No
           // candidate-height hold or capture polynomial can interrupt it.
           if(search_cap_reached) {
@@ -802,6 +813,11 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
       }
       break;
     case MissionState::PostGateAcquire:
+      if(joint_active_ && joint_gate_index_==joint_active_->gates.size()) {
+        if(planner_elapsed_s_>=planner_witness_->trajectory().duration_s())
+          transition(MissionState::GateSearchHold,now_s);
+        break;
+      }
       {
         if (planner_witness_ && config_.planner_continuous_handoff) {
           if(try_remembered_handoff(now_s,telemetry)) {
@@ -946,6 +962,11 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
       break;
     }
     case MissionState::GateSearchHold: {
+      if(config_.planner_joint_execution) {
+        if(now_s-phase_started_s_>config_.gate_search_timeout_s)
+          return fail(now_s,telemetry,"joint trajectory acquisition timed out");
+        break;
+      }
       // gate_acquisition_confirmed records whether the latest sample was
       // fresh.  Reset the scratch flag before calling it so a delayed
       // inter-gate observation cannot be mistaken for a current one.
@@ -1350,6 +1371,27 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
       }
       break;
     case MissionState::GateCross:
+      if(joint_active_) {
+        if(!joint_gate_cleared(telemetry))break;
+        if(joint_gate_index_+1<joint_active_->gates.size() ||
+            (completed_gate_count_+1<effective_gate_count() &&
+             !(config_.enable_three_plus_three && completed_gate_count_+1==3))) {
+          completed_gate_centers_.push_back(active_gate_center_);
+          ++completed_gate_count_;++joint_gate_index_;
+          target_memory_=GateTargetMemory{};target_memory_.epoch=completed_gate_count_;
+          phase_started_s_=now_s;
+          if(joint_gate_index_<joint_active_->gates.size())select_joint_gate();
+          else {
+            gate_search_hold_x_=gate_cross_target_x_;gate_search_hold_y_=gate_cross_target_y_;
+            gate_search_hold_z_=gate_cross_target_z_;
+            transition(MissionState::PostGateAcquire,now_s);
+          }
+          // Same trajectory, clock, P/V/A and flight state across interior gates.
+          break;
+        }
+        if(planner_elapsed_s_<planner_witness_->trajectory().duration_s())break;
+        joint_active_.reset(); // Existing terminal/row/landing state handles the final gate.
+      }
       {
         const double dx = telemetry.x - gate_cross_start_x_;
         const double dy = telemetry.y - gate_cross_start_y_;
@@ -1553,7 +1595,9 @@ MissionOutput MissionController::update(const double now_s, const Telemetry & te
     const auto & path=planner_witness_->trajectory();
     auto current=path.sample_at(planner_elapsed_s_);
     if (!current) return fail(now_s,telemetry,"planner sampling failed");
-    const auto & p=current->translation.position;
+    const auto p=joint_splice_tracking_reference_?
+      joint_splice_tracking_reference_->position:current->translation.position;
+    joint_splice_tracking_reference_.reset();
     const double error=std::sqrt(std::pow(p[0]-telemetry.x,2)+
       std::pow(p[1]-telemetry.y,2)+std::pow(p[2]-telemetry.z,2));
     if (!std::isfinite(error) || error>config_.planner_policy.tracking_allowance_m)
@@ -2122,6 +2166,10 @@ void MissionController::update_first_gate_evidence(double now,const Telemetry& t
 }
 void MissionController::set_planner_observation(std::optional<PlannerObservation> observation)
 {
+  if(config_.planner_joint_execution && !observation) {
+    joint_pending_.reset();++joint_generation_;
+    joint_frame_invalid_=joint_active_.has_value();
+  }
   if(config_.planner_policy.independent_aperture && observation && observation->complete_frame &&
      !anchor_first_gate_geometry(*observation))observation.reset();
   if(config_.planner_first_gate_handoff && completed_gate_count_==0) {
@@ -4102,13 +4150,15 @@ void MissionController::capture_home(const Telemetry & telemetry)
   search_center_heading_ = home_heading_;
   search_heading_ = home_heading_;
   home_captured_ = true;
+  joint_pending_.reset();joint_frame_invalid_=false;++joint_generation_;
 }
 
 void MissionController::transition(const MissionState next, const double now_s)
 {
   if (planner_witness_ && next!=MissionState::GateCross && next!=MissionState::FirstGateApproach &&
-    !(config_.planner_continuous_handoff && next==MissionState::PostGateAcquire)) {
+    !((config_.planner_continuous_handoff || joint_active_) && next==MissionState::PostGateAcquire)) {
     planner_witness_.reset();
+    joint_active_.reset();joint_pending_.reset();++joint_generation_;
     candidate_approach_active_=false;
     remembered_request_.reset();remembered_result_.reset();++remembered_request_id_;
     planner_feedback_velocity_={};planner_feedback_acceleration_={};

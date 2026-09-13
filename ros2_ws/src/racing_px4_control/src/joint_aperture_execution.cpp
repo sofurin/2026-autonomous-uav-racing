@@ -4,7 +4,40 @@
 #include <Eigen/Core>
 #include <set>
 #include <cmath>
+#include <racing_planning/global_spline_minimum_jerk_candidate.hpp>
 namespace racing_px4_control {
+JointApertureResult build_joint_aperture_extension(const JointExtensionStart& start,
+    const std::vector<PlannerObservation>& gates,const std::vector<std::uint8_t>& shapes,
+    std::uint32_t epoch,double now,const PlannerCrossingPolicy& p) {
+  if(gates.empty() || gates.size()>3 || !valid_planner_policy(p))
+    return {{},"joint_extension_invalid_input"};
+  racing_planning::MinimumJerkCandidateRequest request;
+  request.start.translation=start.translation;request.start.yaw.unwrapped_yaw_rad=start.yaw;
+  Eigen::Vector3d previous(start.translation.position.data());
+  std::vector<double> durations;
+  for(const auto& g:gates) {
+    const Eigen::Vector3d target(g.target.data());
+    durations.push_back(std::max(.4,(target-previous).norm()/(.7*p.maximum_speed_m_s)));
+    request.interior_positions_m.push_back(g.target);
+    request.interior_yaw_states.push_back(request.start.yaw);previous=target;
+  }
+  const auto& last=gates.back();
+  for(int k=0;k<3;++k)request.terminal.translation.position[k]=last.target[k]-p.post_distance_m*last.normal[k];
+  request.terminal.yaw=request.start.yaw;
+  durations.push_back(std::max(p.post_distance_m/(.5*p.maximum_speed_m_s),
+    std::sqrt(6.*p.post_distance_m/p.maximum_acceleration_m_s2)));
+  JointApertureResult result{{},"joint_extension_no_candidate"};
+  for(int trial=0;trial<12;++trial) {
+    request.piece_durations_s.clear();double total=0.;
+    for(double d:durations) {const double t=d*std::pow(1.15,trial);request.piece_durations_s.push_back(t);total+=t;}
+    if(total>p.maximum_duration_s)break;
+    auto built=racing_planning::build_uncertified_global_spline_minimum_jerk_candidate(request);
+    if(!built.candidate)continue;
+    result=check_joint_aperture_execution(built.candidate->trajectory(),gates,shapes,epoch,now,p);
+    if(result.plan) {result.plan->extension=start;return result;}
+  }
+  return result;
+}
 JointApertureResult check_joint_aperture_execution(
     const racing_planning::GlobalQuinticBsplineTrajectory& candidate,
     const std::vector<PlannerObservation>& gates,const std::vector<std::uint8_t>& shapes,

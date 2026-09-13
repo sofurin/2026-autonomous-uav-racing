@@ -18,4 +18,9 @@ struct RememberedApertureResult {
 RememberedApertureResult prepare_remembered_aperture(
   const PlannerObservation& full, const PlannerObservation& partial,
   const RelativeApertureErrorBounds&, double now_s, const PlannerCrossingPolicy&);
+// Separate same-image route: transport must bind preserved full evidence to
+// the exact current image. Never count the two sources as independent frames.
+RememberedApertureResult prepare_same_image_aperture(
+  const PlannerObservation& full, const PlannerObservation& partial,
+  const RelativeApertureErrorBounds&, double now_s, const PlannerCrossingPolicy&);
 }
