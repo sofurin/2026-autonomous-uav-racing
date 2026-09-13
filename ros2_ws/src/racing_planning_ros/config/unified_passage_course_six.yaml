@@ -1,0 +1,4 @@
+# Course order confirmed by the operator; load after the calibrated shadow profile.
+unified_passage_shadow:
+  ros__parameters:
+    course_shapes: [rectangle, rectangle, circle, circle, circle, rectangle]
