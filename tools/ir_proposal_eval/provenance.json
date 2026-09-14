@@ -1,0 +1,13 @@
+{
+  "teammate_head": "9fa35357706d1de863f850d210f577e4cdaf621c",
+  "includes_working_changes": true,
+  "snapshot_manifest": "/home/lenovo/uav/reference_repos/nuc-latest-9fa3535-20260911/manifest.json",
+  "direct_upstream_headers_sha256": {
+    "src/uav_perception/include/uav_perception/ir_gate_detector.hpp": "614d419abfee89f089baf11f7368607abeaf6ccdcec79e293b049092705c7e98",
+    "src/uav_perception/include/uav_perception/types.hpp": "f011ca3e0f75af96e9f5d031141abd581a7f45bd32cb1ae884728a0f869a4cb7"
+  },
+  "our_perception_baseline": "f52df6f",
+  "deployed_controller_unchanged": "4f708fa",
+  "recorded_sample_bag": "gate_alignment_20260910_203046_857612",
+  "registration_verified": false
+}

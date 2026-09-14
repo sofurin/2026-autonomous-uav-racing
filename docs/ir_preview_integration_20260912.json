@@ -1,0 +1,115 @@
+{
+  "scope": "Local integration; no NUC deployment or flight validation",
+  "controller_base": "28c8e38",
+  "ir_tools_base": "4256926",
+  "perception_headers": "f52df6f",
+  "runtime": {
+    "scope": "local 1x recorded-image ROS pipeline, not NUC flight load",
+    "input_frames": 300,
+    "baseline_frames": 300,
+    "joined_frames": 300,
+    "ir_completed_frames": 300,
+    "supplemented_frame_ids": [
+      227,
+      239,
+      258,
+      259
+    ],
+    "baseline_frames_without_output": 0,
+    "duplicate_outputs": 0,
+    "baseline_geometry_preserved": true,
+    "unchanged_frames_all_fields_equal": true,
+    "max_observed_delivery_age_s": 0.058030636
+  },
+  "conditional_tracker": {
+    "combined_candidate": {
+      "sample": 243,
+      "ready_s": 8.152803918
+    },
+    "baseline_candidate": {
+      "sample": 262,
+      "ready_s": 8.789450509
+    },
+    "combined_confirmed": {
+      "sample": 264,
+      "ready_s": 8.854967511
+    },
+    "baseline_confirmed": {
+      "sample": 267,
+      "ready_s": 8.953726445
+    }
+  },
+  "square_audit": {
+    "source": "replay_device_verified_300.json",
+    "counts": {
+      "square_fits": 559,
+      "partial": 527,
+      "complete": 32,
+      "complete_quality_ge_0.6": 32
+    },
+    "complete_strong_novel_frames": [],
+    "complete_strong_upgrade_frames": [],
+    "complete_strong_novel": [],
+    "complete_strong_upgrades": [],
+    "receipt_start": 1789043536848677889,
+    "receipt_end": 1789043546821222293
+  },
+  "controller_tests": 352,
+  "ir_cpp_tests": 36,
+  "python_tests": 51,
+  "mission_interface_tests": {
+    "mission_final": {
+      "adopted": true,
+      "completed_gates": 2,
+      "source_frame_queue": [
+        0,
+        66,
+        66,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "automatic_arm_command_seen": false,
+      "handoff_metrics": {
+        "clear_to_handoff_s": 0.05152273178100586,
+        "minimum_speed_m_s": 0.6167209794484552,
+        "maximum_position_step_m": 0.013473272323608398,
+        "maximum_velocity_step_m_s": 0.007142841815948486
+      }
+    },
+    "rectangle_bypass": {
+      "adopted": true,
+      "completed_gates": 2,
+      "source_frame_queue": [
+        0,
+        66,
+        66,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "automatic_arm_command_seen": false,
+      "handoff_metrics": {
+        "clear_to_handoff_s": 0.05169105529785156,
+        "minimum_speed_m_s": 0.6166827349237897,
+        "maximum_position_step_m": 0.013488054275512695,
+        "maximum_velocity_step_m_s": 0.007115006446838379
+      }
+    }
+  },
+  "artifacts_sha256": {
+    "runtime/ros_join_rows.json": "28f14c161d425e09eccebc3ca6235e87b0598ce1c233fe94456419a5b1d2333c",
+    "runtime/tracker_observed_age_input.txt": "727c1709d31e766e0f8b851a91e8ba9959732578cc3467b291558c1ef5dd72a3",
+    "runtime/tracker_observed_age_output.txt": "fea95e807904d4ca8a400b69316539ba30128acc711a994581aa759b65e7c605",
+    "deadline-red.log": "2aa9ad09c9c22dcfc4cbd00b292463a11b8838249d348d5d381e9c302634ed9a",
+    "near-stale-red.log": "2b6c8ec4cdd566ca98a3728291d6842e2e0bdba469ce1d9870a6a4adf4cc52c1",
+    "control-final-tests.log": "7cfbb9b6b2b4ba25aebcefd9d420bc60ab86759eb3e15574711a4998bcb674a3",
+    "python-tests.log": "7ffa2f85bf583e260bafbf8b938e7b6ee31e564ce2bae028870d0464663aa27f",
+    "dsh_review.md": "b664a159290218f0643b9f4397f132a5c932e5b4f845b86d10f6104ed7379846",
+    "dsh_disposition.md": "235af1ef32631d018559223cede9cef8b2d9519f635b1a4cd30f156583d92a27"
+  }
+}

@@ -1,0 +1,66 @@
+{
+  "joint-execution-ros": {
+    "completed_gates": 3,
+    "state": "soft_descent",
+    "status": "planner_crossing_completed",
+    "visible_prefixes": [
+      1,
+      2,
+      3
+    ],
+    "internal_gate_speeds": [
+      1.3759623765945435,
+      1.4538432359695435
+    ],
+    "auto_arm_command_seen": false
+  },
+  "joint-execution-late-ros": {
+    "completed_gates": 3,
+    "state": "soft_descent",
+    "status": "planner_crossing_completed",
+    "visible_prefixes": [
+      1,
+      2
+    ],
+    "internal_gate_speeds": [
+      1.017135500907898,
+      1.0110267400741577
+    ],
+    "auto_arm_command_seen": false
+  },
+  "joint-execution-fused-ros": {
+    "completed_gates": 3,
+    "state": "soft_descent",
+    "status": "planner_crossing_completed",
+    "visible_prefixes": [
+      1,
+      2,
+      3
+    ],
+    "internal_gate_speeds": [
+      1.3811863660812378,
+      1.4515304565429688
+    ],
+    "auto_arm_command_seen": false
+  },
+  "joint-execution-invalid-ros": {
+    "completed_gates": 0,
+    "state": "gate_search_hold",
+    "status": "joint_spline_content_mismatch",
+    "visible_prefixes": [
+      1
+    ],
+    "internal_gate_speeds": [],
+    "auto_arm_command_seen": false
+  },
+  "joint-execution-unknown-ros": {
+    "completed_gates": 0,
+    "state": "gate_search_hold",
+    "status": "joint_partial_without_bounded_full_source",
+    "visible_prefixes": [
+      1
+    ],
+    "internal_gate_speeds": [],
+    "auto_arm_command_seen": false
+  }
+}

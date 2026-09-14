@@ -1,0 +1,467 @@
+{
+  "base_commit": "e45ad07",
+  "scope": "Deterministic MissionController reference follower; no physical simulation or flight-time measurement",
+  "worker_delays_s": [
+    0.04,
+    0.08,
+    0.12,
+    0.2
+  ],
+  "visual_delays_after_clearance_s": [
+    0.0,
+    0.1,
+    0.3,
+    0.6
+  ],
+  "before": [
+    {
+      "delay": 0.04,
+      "guidance_delay": 0.0,
+      "clear": 3.38,
+      "approach": -1.0,
+      "cross": 3.46,
+      "finish": 7.0,
+      "requests": 1.0
+    },
+    {
+      "delay": 0.04,
+      "guidance_delay": 0.1,
+      "clear": 3.38,
+      "approach": -1.0,
+      "cross": 3.48,
+      "finish": 6.78,
+      "requests": 1.0
+    },
+    {
+      "delay": 0.04,
+      "guidance_delay": 0.3,
+      "clear": 3.38,
+      "approach": -1.0,
+      "cross": 3.48,
+      "finish": 6.78,
+      "requests": 1.0
+    },
+    {
+      "delay": 0.04,
+      "guidance_delay": 0.6,
+      "clear": 3.38,
+      "approach": -1.0,
+      "cross": 3.48,
+      "finish": 6.78,
+      "requests": 1.0
+    },
+    {
+      "delay": 0.08,
+      "guidance_delay": 0.0,
+      "clear": 3.38,
+      "approach": -1.0,
+      "cross": 3.46,
+      "finish": 7.0,
+      "requests": 1.0
+    },
+    {
+      "delay": 0.08,
+      "guidance_delay": 0.1,
+      "clear": 3.38,
+      "approach": -1.0,
+      "cross": 3.48,
+      "finish": 6.78,
+      "requests": 1.0
+    },
+    {
+      "delay": 0.08,
+      "guidance_delay": 0.3,
+      "clear": 3.38,
+      "approach": -1.0,
+      "cross": 3.48,
+      "finish": 6.78,
+      "requests": 1.0
+    },
+    {
+      "delay": 0.08,
+      "guidance_delay": 0.6,
+      "clear": 3.38,
+      "approach": -1.0,
+      "cross": 3.48,
+      "finish": 6.78,
+      "requests": 1.0
+    },
+    {
+      "delay": 0.12,
+      "guidance_delay": 0.0,
+      "clear": 3.38,
+      "approach": -1.0,
+      "cross": 3.46,
+      "finish": 7.0,
+      "requests": 1.0
+    },
+    {
+      "delay": 0.12,
+      "guidance_delay": 0.1,
+      "clear": 3.38,
+      "approach": -1.0,
+      "cross": 4.04,
+      "finish": 7.9,
+      "requests": 4.0
+    },
+    {
+      "delay": 0.12,
+      "guidance_delay": 0.3,
+      "clear": 3.38,
+      "approach": -1.0,
+      "cross": 4.04,
+      "finish": 7.9,
+      "requests": 4.0
+    },
+    {
+      "delay": 0.12,
+      "guidance_delay": 0.6,
+      "clear": 3.38,
+      "approach": -1.0,
+      "cross": 4.07,
+      "finish": 7.91,
+      "requests": 4.0
+    },
+    {
+      "delay": 0.2,
+      "guidance_delay": 0.0,
+      "clear": 3.38,
+      "approach": -1.0,
+      "cross": 3.46,
+      "finish": 7.0,
+      "requests": 1.0
+    },
+    {
+      "delay": 0.2,
+      "guidance_delay": 0.1,
+      "clear": 3.38,
+      "approach": -1.0,
+      "cross": 4.04,
+      "finish": 7.9,
+      "requests": 4.0
+    },
+    {
+      "delay": 0.2,
+      "guidance_delay": 0.3,
+      "clear": 3.38,
+      "approach": -1.0,
+      "cross": 4.04,
+      "finish": 7.9,
+      "requests": 4.0
+    },
+    {
+      "delay": 0.2,
+      "guidance_delay": 0.6,
+      "clear": 3.38,
+      "approach": -1.0,
+      "cross": 4.07,
+      "finish": 7.91,
+      "requests": 4.0
+    }
+  ],
+  "rejected_ready_approach_retention": [
+    {
+      "delay": 0.04,
+      "guidance_delay": 0.0,
+      "clear": 3.38,
+      "approach": 3.45,
+      "cross": 3.46,
+      "finish": 6.98,
+      "requests": 0.0
+    },
+    {
+      "delay": 0.04,
+      "guidance_delay": 0.1,
+      "clear": 3.38,
+      "approach": 3.45,
+      "cross": 3.57,
+      "finish": 6.93,
+      "requests": 0.0
+    },
+    {
+      "delay": 0.04,
+      "guidance_delay": 0.3,
+      "clear": 3.38,
+      "approach": 3.45,
+      "cross": 3.77,
+      "finish": 7.06,
+      "requests": 0.0
+    },
+    {
+      "delay": 0.04,
+      "guidance_delay": 0.6,
+      "clear": 3.38,
+      "approach": 3.45,
+      "cross": 4.07,
+      "finish": 7.62,
+      "requests": 0.0
+    },
+    {
+      "delay": 0.08,
+      "guidance_delay": 0.0,
+      "clear": 3.38,
+      "approach": 3.45,
+      "cross": 3.46,
+      "finish": 6.98,
+      "requests": 0.0
+    },
+    {
+      "delay": 0.08,
+      "guidance_delay": 0.1,
+      "clear": 3.38,
+      "approach": 3.45,
+      "cross": 3.57,
+      "finish": 6.93,
+      "requests": 0.0
+    },
+    {
+      "delay": 0.08,
+      "guidance_delay": 0.3,
+      "clear": 3.38,
+      "approach": 3.45,
+      "cross": 3.77,
+      "finish": 7.06,
+      "requests": 0.0
+    },
+    {
+      "delay": 0.08,
+      "guidance_delay": 0.6,
+      "clear": 3.38,
+      "approach": 3.45,
+      "cross": 4.07,
+      "finish": 7.62,
+      "requests": 0.0
+    },
+    {
+      "delay": 0.12,
+      "guidance_delay": 0.0,
+      "clear": 3.38,
+      "approach": 3.45,
+      "cross": 3.46,
+      "finish": 6.98,
+      "requests": 0.0
+    },
+    {
+      "delay": 0.12,
+      "guidance_delay": 0.1,
+      "clear": 3.38,
+      "approach": 3.45,
+      "cross": 3.57,
+      "finish": 6.93,
+      "requests": 0.0
+    },
+    {
+      "delay": 0.12,
+      "guidance_delay": 0.3,
+      "clear": 3.38,
+      "approach": 3.45,
+      "cross": 3.77,
+      "finish": 7.06,
+      "requests": 0.0
+    },
+    {
+      "delay": 0.12,
+      "guidance_delay": 0.6,
+      "clear": 3.38,
+      "approach": 3.45,
+      "cross": 4.07,
+      "finish": 7.62,
+      "requests": 0.0
+    },
+    {
+      "delay": 0.2,
+      "guidance_delay": 0.0,
+      "clear": 3.38,
+      "approach": 3.45,
+      "cross": 3.46,
+      "finish": 6.98,
+      "requests": 0.0
+    },
+    {
+      "delay": 0.2,
+      "guidance_delay": 0.1,
+      "clear": 3.38,
+      "approach": 3.45,
+      "cross": 3.57,
+      "finish": 6.93,
+      "requests": 0.0
+    },
+    {
+      "delay": 0.2,
+      "guidance_delay": 0.3,
+      "clear": 3.38,
+      "approach": 3.45,
+      "cross": 3.77,
+      "finish": 7.06,
+      "requests": 0.0
+    },
+    {
+      "delay": 0.2,
+      "guidance_delay": 0.6,
+      "clear": 3.38,
+      "approach": 3.45,
+      "cross": 4.07,
+      "finish": 7.62,
+      "requests": 0.0
+    }
+  ],
+  "retained_recovery_backoff": [
+    {
+      "delay": 0.04,
+      "guidance_delay": 0.0,
+      "clear": 3.38,
+      "approach": -1.0,
+      "cross": 3.46,
+      "finish": 7.0,
+      "requests": 1.0
+    },
+    {
+      "delay": 0.04,
+      "guidance_delay": 0.1,
+      "clear": 3.38,
+      "approach": -1.0,
+      "cross": 3.48,
+      "finish": 6.78,
+      "requests": 1.0
+    },
+    {
+      "delay": 0.04,
+      "guidance_delay": 0.3,
+      "clear": 3.38,
+      "approach": -1.0,
+      "cross": 3.48,
+      "finish": 6.78,
+      "requests": 1.0
+    },
+    {
+      "delay": 0.04,
+      "guidance_delay": 0.6,
+      "clear": 3.38,
+      "approach": -1.0,
+      "cross": 3.48,
+      "finish": 6.78,
+      "requests": 1.0
+    },
+    {
+      "delay": 0.08,
+      "guidance_delay": 0.0,
+      "clear": 3.38,
+      "approach": -1.0,
+      "cross": 3.46,
+      "finish": 7.0,
+      "requests": 1.0
+    },
+    {
+      "delay": 0.08,
+      "guidance_delay": 0.1,
+      "clear": 3.38,
+      "approach": -1.0,
+      "cross": 3.48,
+      "finish": 6.78,
+      "requests": 1.0
+    },
+    {
+      "delay": 0.08,
+      "guidance_delay": 0.3,
+      "clear": 3.38,
+      "approach": -1.0,
+      "cross": 3.48,
+      "finish": 6.78,
+      "requests": 1.0
+    },
+    {
+      "delay": 0.08,
+      "guidance_delay": 0.6,
+      "clear": 3.38,
+      "approach": -1.0,
+      "cross": 3.48,
+      "finish": 6.78,
+      "requests": 1.0
+    },
+    {
+      "delay": 0.12,
+      "guidance_delay": 0.0,
+      "clear": 3.38,
+      "approach": -1.0,
+      "cross": 3.46,
+      "finish": 7.0,
+      "requests": 1.0
+    },
+    {
+      "delay": 0.12,
+      "guidance_delay": 0.1,
+      "clear": 3.38,
+      "approach": -1.0,
+      "cross": 3.86,
+      "finish": 7.13,
+      "requests": 3.0
+    },
+    {
+      "delay": 0.12,
+      "guidance_delay": 0.3,
+      "clear": 3.38,
+      "approach": -1.0,
+      "cross": 3.86,
+      "finish": 7.13,
+      "requests": 3.0
+    },
+    {
+      "delay": 0.12,
+      "guidance_delay": 0.6,
+      "clear": 3.38,
+      "approach": -1.0,
+      "cross": 3.86,
+      "finish": 7.13,
+      "requests": 3.0
+    },
+    {
+      "delay": 0.2,
+      "guidance_delay": 0.0,
+      "clear": 3.38,
+      "approach": -1.0,
+      "cross": 3.46,
+      "finish": 7.0,
+      "requests": 1.0
+    },
+    {
+      "delay": 0.2,
+      "guidance_delay": 0.1,
+      "clear": 3.38,
+      "approach": -1.0,
+      "cross": 4.04,
+      "finish": 7.9,
+      "requests": 4.0
+    },
+    {
+      "delay": 0.2,
+      "guidance_delay": 0.3,
+      "clear": 3.38,
+      "approach": -1.0,
+      "cross": 4.04,
+      "finish": 7.9,
+      "requests": 4.0
+    },
+    {
+      "delay": 0.2,
+      "guidance_delay": 0.6,
+      "clear": 3.38,
+      "approach": -1.0,
+      "cross": 4.07,
+      "finish": 7.91,
+      "requests": 4.0
+    }
+  ],
+  "validation": {
+    "cpp_tests": 352,
+    "ctest_targets": 11,
+    "all_passed": true,
+    "offboard_mission_built": true
+  },
+  "file_hashes": {
+    "/tmp/ready-approach-0912/before-matrix.log": "e988f2c25cf6df8ad4fa4cee07f7f4418c92df60ecc53c8fdbda4f7a461c55f3",
+    "/tmp/ready-approach-0912/after-matrix.log": "aead200fea1fe65b7878bda542979f449cd8e3588086bef97fc9ab6b72afebf3",
+    "/tmp/ready-approach-0912/rejected-retention.patch": "0b2a424660ff7f2b67776618d389fea22df5bc8075d08bbf080fdff85571973a",
+    "/tmp/ready-approach-0912/final-build-tests.log": "bb43cbb32cd0f361b5dee919407f22df5b774316fe85105c092d5e4e5bcbecee",
+    "/tmp/preview-identity-build-0912/Testing/Temporary/LastTest.log": "31d1d4de536e275107c68692eadacbe85ba977d3ba7d0ea64e7b01e87f0cdaec"
+  }
+}

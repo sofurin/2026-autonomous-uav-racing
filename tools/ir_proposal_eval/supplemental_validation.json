@@ -1,0 +1,318 @@
+{
+  "offline_only": true,
+  "pixel_registration_verified": false,
+  "scope": "conditional geometry evidence; no accepted target or flight speed measurement",
+  "source_sha256": "afa29acfa9c7d561a58e7813cde806dcece949cbb108f5f2d4f68f2667e89dbc",
+  "source_frames": 300,
+  "matched_cpp_python_decisions": 1944,
+  "per_radius_summary": [
+    {
+      "radius_m": 0.15,
+      "summary": {
+        "roi_fits": {
+          "shape_conflict": {
+            "raw": 4,
+            "frames": 4,
+            "partial": {
+              "raw": 0,
+              "frames": 0
+            },
+            "nonpartial": {
+              "raw": 4,
+              "frames": 4
+            },
+            "by_kind": {
+              "square": {
+                "raw": 0,
+                "frames": 0
+              },
+              "circle": {
+                "raw": 4,
+                "frames": 4
+              }
+            }
+          },
+          "duplicate": {
+            "raw": 288,
+            "frames": 175,
+            "partial": {
+              "raw": 216,
+              "frames": 121
+            },
+            "nonpartial": {
+              "raw": 72,
+              "frames": 63
+            },
+            "by_kind": {
+              "square": {
+                "raw": 248,
+                "frames": 145
+              },
+              "circle": {
+                "raw": 40,
+                "frames": 34
+              }
+            }
+          },
+          "novel_unverified": {
+            "raw": 356,
+            "frames": 204,
+            "partial": {
+              "raw": 311,
+              "frames": 194
+            },
+            "nonpartial": {
+              "raw": 45,
+              "frames": 37
+            },
+            "by_kind": {
+              "square": {
+                "raw": 311,
+                "frames": 194
+              },
+              "circle": {
+                "raw": 45,
+                "frames": 37
+              }
+            }
+          }
+        },
+        "baseline": {
+          "raw": 616,
+          "frames": 295,
+          "partial": 523,
+          "by_kind": {
+            "square": {
+              "raw": 561,
+              "frames": 266
+            },
+            "circle": {
+              "raw": 55,
+              "frames": 54
+            }
+          }
+        }
+      }
+    },
+    {
+      "radius_m": 0.25,
+      "summary": {
+        "roi_fits": {
+          "shape_conflict": {
+            "raw": 5,
+            "frames": 5,
+            "partial": {
+              "raw": 0,
+              "frames": 0
+            },
+            "nonpartial": {
+              "raw": 5,
+              "frames": 5
+            },
+            "by_kind": {
+              "square": {
+                "raw": 0,
+                "frames": 0
+              },
+              "circle": {
+                "raw": 5,
+                "frames": 5
+              }
+            }
+          },
+          "duplicate": {
+            "raw": 345,
+            "frames": 194,
+            "partial": {
+              "raw": 267,
+              "frames": 138
+            },
+            "nonpartial": {
+              "raw": 78,
+              "frames": 66
+            },
+            "by_kind": {
+              "square": {
+                "raw": 299,
+                "frames": 161
+              },
+              "circle": {
+                "raw": 46,
+                "frames": 37
+              }
+            }
+          },
+          "novel_unverified": {
+            "raw": 298,
+            "frames": 177,
+            "partial": {
+              "raw": 260,
+              "frames": 168
+            },
+            "nonpartial": {
+              "raw": 38,
+              "frames": 30
+            },
+            "by_kind": {
+              "square": {
+                "raw": 260,
+                "frames": 168
+              },
+              "circle": {
+                "raw": 38,
+                "frames": 30
+              }
+            }
+          }
+        },
+        "baseline": {
+          "raw": 616,
+          "frames": 295,
+          "partial": 523,
+          "by_kind": {
+            "square": {
+              "raw": 561,
+              "frames": 266
+            },
+            "circle": {
+              "raw": 55,
+              "frames": 54
+            }
+          }
+        }
+      }
+    },
+    {
+      "radius_m": 0.35,
+      "summary": {
+        "roi_fits": {
+          "shape_conflict": {
+            "raw": 13,
+            "frames": 12,
+            "partial": {
+              "raw": 1,
+              "frames": 1
+            },
+            "nonpartial": {
+              "raw": 12,
+              "frames": 11
+            },
+            "by_kind": {
+              "square": {
+                "raw": 1,
+                "frames": 1
+              },
+              "circle": {
+                "raw": 12,
+                "frames": 11
+              }
+            }
+          },
+          "duplicate": {
+            "raw": 376,
+            "frames": 200,
+            "partial": {
+              "raw": 297,
+              "frames": 145
+            },
+            "nonpartial": {
+              "raw": 79,
+              "frames": 66
+            },
+            "by_kind": {
+              "square": {
+                "raw": 329,
+                "frames": 167
+              },
+              "circle": {
+                "raw": 47,
+                "frames": 37
+              }
+            }
+          },
+          "novel_unverified": {
+            "raw": 259,
+            "frames": 159,
+            "partial": {
+              "raw": 229,
+              "frames": 151
+            },
+            "nonpartial": {
+              "raw": 30,
+              "frames": 24
+            },
+            "by_kind": {
+              "square": {
+                "raw": 229,
+                "frames": 151
+              },
+              "circle": {
+                "raw": 30,
+                "frames": 24
+              }
+            }
+          }
+        },
+        "baseline": {
+          "raw": 616,
+          "frames": 295,
+          "partial": 523,
+          "by_kind": {
+            "square": {
+              "raw": 561,
+              "frames": 266
+            },
+            "circle": {
+              "raw": 55,
+              "frames": 54
+            }
+          }
+        }
+      }
+    }
+  ],
+  "novel_independent_circle_sample_ids": {
+    "0.15": [
+      227,
+      239,
+      242,
+      245,
+      258,
+      259,
+      260,
+      261
+    ],
+    "0.25": [
+      227,
+      239,
+      242,
+      245,
+      258,
+      259,
+      260,
+      261
+    ],
+    "0.35": [
+      227,
+      239,
+      242,
+      245,
+      258,
+      259,
+      260,
+      261
+    ]
+  },
+  "baseline_independent_circle_frames": 38,
+  "combined_independent_circle_frames": 46,
+  "first_baseline_circle_index": 262,
+  "first_roi_circle_index": 227,
+  "first_shape_evidence_lead_s": 1.167154052999999,
+  "terminal_baseline_run_start_index": 262,
+  "terminal_combined_run_start_index": 258,
+  "terminal_continuous_evidence_lead_s": 0.1333881839999993,
+  "cpp_test_cases_passed": 23,
+  "python_test_cases_passed": 16,
+  "default_registration_rejections": 300,
+  "source_pair_max_delta_ns": 0
+}

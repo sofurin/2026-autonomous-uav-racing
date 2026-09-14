@@ -1,0 +1,264 @@
+{
+  "summary": {
+    "count": 151,
+    "recorded_position_nonempty": 9,
+    "angular_bounds_known": 59,
+    "positional_nonempty_with_tracking_once": 0,
+    "inradius_m": {
+      "count": 151,
+      "minimum": 0.008635964098988369,
+      "median": 0.07999999999999997,
+      "maximum": 0.14644868496376828
+    },
+    "center_error_m": {
+      "count": 151,
+      "minimum": 0.1302599968935097,
+      "median": 0.1485846985650158,
+      "maximum": 0.21578647215138674
+    },
+    "frame_difference_m": {
+      "count": 151,
+      "minimum": 0.06737584047439267,
+      "median": 0.07945663638410534,
+      "maximum": 0.137843833046495
+    },
+    "frame_vertical_difference_m": {
+      "count": 151,
+      "minimum": -0.10012148587333969,
+      "median": 0.013228473619174341,
+      "maximum": 0.06899636352481475
+    }
+  },
+  "by_epoch": {
+    "0": {
+      "count": 88,
+      "recorded_position_nonempty": 0,
+      "angular_bounds_known": 0,
+      "positional_nonempty_with_tracking_once": 0,
+      "inradius_m": {
+        "count": 88,
+        "minimum": 0.008635964098988369,
+        "median": 0.05289140318484652,
+        "maximum": 0.08000000000000006
+      },
+      "center_error_m": {
+        "count": 88,
+        "minimum": 0.1417741055078827,
+        "median": 0.14548703693186818,
+        "maximum": 0.21578647215138674
+      },
+      "frame_difference_m": {
+        "count": 88,
+        "minimum": 0.06737584047439267,
+        "median": 0.0763714364577189,
+        "maximum": 0.0973736988941643
+      },
+      "frame_vertical_difference_m": {
+        "count": 88,
+        "minimum": -0.05250248668116608,
+        "median": 0.012493591420906336,
+        "maximum": 0.059437852427054017
+      }
+    },
+    "1": {
+      "count": 4,
+      "recorded_position_nonempty": 0,
+      "angular_bounds_known": 0,
+      "positional_nonempty_with_tracking_once": 0,
+      "inradius_m": {
+        "count": 4,
+        "minimum": 0.07999999999999996,
+        "median": 0.08000000000000002,
+        "maximum": 0.08000000000000006
+      },
+      "center_error_m": {
+        "count": 4,
+        "minimum": 0.1586136890242836,
+        "median": 0.16036052152086672,
+        "maximum": 0.18363622740305355
+      },
+      "frame_difference_m": {
+        "count": 4,
+        "minimum": 0.08227337716893889,
+        "median": 0.09348117479828127,
+        "maximum": 0.10821950187342019
+      },
+      "frame_vertical_difference_m": {
+        "count": 4,
+        "minimum": -0.09603006871046604,
+        "median": 0.03941638884986465,
+        "maximum": 0.05352937866208185
+      }
+    },
+    "2": {
+      "count": 59,
+      "recorded_position_nonempty": 9,
+      "angular_bounds_known": 59,
+      "positional_nonempty_with_tracking_once": 0,
+      "inradius_m": {
+        "count": 59,
+        "minimum": 0.14644868496376806,
+        "median": 0.1464486849637682,
+        "maximum": 0.14644868496376828
+      },
+      "center_error_m": {
+        "count": 59,
+        "minimum": 0.1302599968935097,
+        "median": 0.15504118084517765,
+        "maximum": 0.18497183054797212
+      },
+      "frame_difference_m": {
+        "count": 59,
+        "minimum": 0.07475217146193923,
+        "median": 0.09435081790155908,
+        "maximum": 0.137843833046495
+      },
+      "frame_vertical_difference_m": {
+        "count": 59,
+        "minimum": -0.10012148587333969,
+        "median": 0.0175374239237176,
+        "maximum": 0.06899636352481475
+      }
+    }
+  },
+  "by_source": {
+    "1_1": {
+      "count": 35,
+      "recorded_position_nonempty": 0,
+      "angular_bounds_known": 0,
+      "positional_nonempty_with_tracking_once": 0,
+      "inradius_m": {
+        "count": 35,
+        "minimum": 0.07999999999999988,
+        "median": 0.07999999999999997,
+        "maximum": 0.08000000000000006
+      },
+      "center_error_m": {
+        "count": 35,
+        "minimum": 0.14298041584887589,
+        "median": 0.16027459417089238,
+        "maximum": 0.21578647215138674
+      },
+      "frame_difference_m": {
+        "count": 35,
+        "minimum": 0.06737584047439267,
+        "median": 0.0799530905420999,
+        "maximum": 0.10821950187342019
+      },
+      "frame_vertical_difference_m": {
+        "count": 35,
+        "minimum": -0.09603006871046604,
+        "median": 0.012019826101935971,
+        "maximum": 0.059437852427054017
+      }
+    },
+    "1_3": {
+      "count": 57,
+      "recorded_position_nonempty": 0,
+      "angular_bounds_known": 0,
+      "positional_nonempty_with_tracking_once": 0,
+      "inradius_m": {
+        "count": 57,
+        "minimum": 0.008635964098988369,
+        "median": 0.046502814116734736,
+        "maximum": 0.05999999999995476
+      },
+      "center_error_m": {
+        "count": 57,
+        "minimum": 0.1417741055078827,
+        "median": 0.14483443222957879,
+        "maximum": 0.1472125403150591
+      },
+      "frame_difference_m": {
+        "count": 57,
+        "minimum": 0.07473270586220414,
+        "median": 0.07618873657752473,
+        "maximum": 0.0869813888336459
+      },
+      "frame_vertical_difference_m": {
+        "count": 57,
+        "minimum": -0.05250248668116608,
+        "median": 0.013012579484648956,
+        "maximum": 0.04306685560078183
+      }
+    },
+    "2_1": {
+      "count": 59,
+      "recorded_position_nonempty": 9,
+      "angular_bounds_known": 59,
+      "positional_nonempty_with_tracking_once": 0,
+      "inradius_m": {
+        "count": 59,
+        "minimum": 0.14644868496376806,
+        "median": 0.1464486849637682,
+        "maximum": 0.14644868496376828
+      },
+      "center_error_m": {
+        "count": 59,
+        "minimum": 0.1302599968935097,
+        "median": 0.15504118084517765,
+        "maximum": 0.18497183054797212
+      },
+      "frame_difference_m": {
+        "count": 59,
+        "minimum": 0.07475217146193923,
+        "median": 0.09435081790155908,
+        "maximum": 0.137843833046495
+      },
+      "frame_vertical_difference_m": {
+        "count": 59,
+        "minimum": -0.10012148587333969,
+        "median": 0.0175374239237176,
+        "maximum": 0.06899636352481475
+      }
+    }
+  },
+  "source_error_residual_m": {
+    "count": 94,
+    "minimum": 2.377507912765253e-13,
+    "median": 5.412094383761001e-13,
+    "maximum": 5.567490912739004e-13
+  },
+  "frame_skips": {},
+  "profile": "/home/lenovo/uav/worktrees/perception-gate-continuity/ros2_ws/src/racing_planning_ros/config/unified_passage_shadow_recorded_20260905.yaml",
+  "execution_tracking_scenario_m": 0.16,
+  "scope": "Recorded-input audit; full-attitude comparison assumes existing FLU/FRD convention and co-located IMU origins. No surveyed gate ground truth or flight authorization.",
+  "error_components": {
+    "1": {
+      "detector_base_m": {
+        "minimum": 0.08,
+        "maximum": 0.08
+      },
+      "plane_rms_m": {
+        "minimum": 0.013188671320676804,
+        "maximum": 0.04666514694690704
+      },
+      "transform_translation_m": {
+        "minimum": 0.02,
+        "maximum": 0.02
+      },
+      "range_rotation_m": {
+        "minimum": 0.02950098655148895,
+        "maximum": 0.06966606328096527
+      }
+    },
+    "2": {
+      "detector_base_m": {
+        "minimum": 0.06,
+        "maximum": 0.06
+      },
+      "plane_rms_m": {
+        "minimum": 0.017204122617840767,
+        "maximum": 0.050086814910173416
+      },
+      "transform_translation_m": {
+        "minimum": 0.02,
+        "maximum": 0.02
+      },
+      "range_rotation_m": {
+        "minimum": 0.033055874275134615,
+        "maximum": 0.06678052321132841
+      }
+    }
+  }
+}

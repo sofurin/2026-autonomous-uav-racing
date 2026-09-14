@@ -1,0 +1,345 @@
+{
+  "base_commit": "276e6f8fdd5a35e41721190c4b6d960a39476223",
+  "ctest_suites": 12,
+  "gtests": 363,
+  "recorded_view_estimate": {
+    "full_frames": 79,
+    "matched_valid_frames": 79,
+    "standoff_min_m": 1.4452622330172447,
+    "standoff_median_m": 1.5397613673437298,
+    "standoff_max_m": 1.706384279678148,
+    "first_approach_nearby": {
+      "receipt_s": 1789214204.6272974,
+      "flight_s": 4.515240907669067,
+      "raw_before_shadow": true,
+      "matches": 1,
+      "center_difference_m": 5.177643748670097e-09,
+      "width_m": 1.6208564043045044,
+      "height_m": 0.999025285243988,
+      "view_standoff_m": 1.5536939523051099
+    }
+  },
+  "ros_interface": {
+    "raw_first": {
+      "case": "raw_first",
+      "events": [
+        {
+          "time": 1789220058.3744676,
+          "state": "wait_for_arm"
+        },
+        {
+          "time": 1789220058.3745127,
+          "planner": "waiting_for_verified_observation"
+        },
+        {
+          "time": 1789220058.3914506,
+          "state": "warmup"
+        },
+        {
+          "time": 1789220058.4084404,
+          "state": "wait_for_offboard"
+        },
+        {
+          "time": 1789220058.4252782,
+          "state": "takeoff"
+        },
+        {
+          "time": 1789220058.4422886,
+          "state": "gate_search_hold"
+        },
+        {
+          "time": 1789220059.4855301,
+          "state": "gate_align"
+        },
+        {
+          "time": 1789220059.572633,
+          "planner": "first_gate_plan_waiting_for_activation"
+        },
+        {
+          "time": 1789220059.6778526,
+          "state": "first_gate_approach"
+        },
+        {
+          "time": 1789220059.677893,
+          "planner": "first_gate_candidate_approach_executing"
+        },
+        {
+          "time": 1789220061.826661,
+          "state": "gate_search_hold"
+        },
+        {
+          "time": 1789220061.8267019,
+          "planner": "first_gate_approach_stopped_awaiting_confirmation"
+        },
+        {
+          "time": 1789220061.8440144,
+          "state": "gate_align"
+        }
+      ],
+      "commands": [
+        176
+      ],
+      "final_position": [
+        0.4811052978038788,
+        0.0,
+        -1.0
+      ],
+      "setpoint_count": 355
+    },
+    "shadow_first": {
+      "case": "shadow_first",
+      "events": [
+        {
+          "time": 1789220066.4353096,
+          "state": "wait_for_arm"
+        },
+        {
+          "time": 1789220066.4353578,
+          "planner": "waiting_for_verified_observation"
+        },
+        {
+          "time": 1789220066.4700565,
+          "state": "warmup"
+        },
+        {
+          "time": 1789220066.4877932,
+          "state": "wait_for_offboard"
+        },
+        {
+          "time": 1789220066.5058842,
+          "state": "takeoff"
+        },
+        {
+          "time": 1789220066.5235887,
+          "state": "gate_search_hold"
+        },
+        {
+          "time": 1789220067.5686066,
+          "state": "gate_align"
+        },
+        {
+          "time": 1789220067.5686774,
+          "planner": "first_gate_approach_waiting_for_measured_view"
+        },
+        {
+          "time": 1789220067.6394243,
+          "planner": "first_gate_plan_waiting_for_activation"
+        },
+        {
+          "time": 1789220067.7438354,
+          "state": "first_gate_approach"
+        },
+        {
+          "time": 1789220067.743884,
+          "planner": "first_gate_candidate_approach_executing"
+        },
+        {
+          "time": 1789220069.8986933,
+          "state": "gate_search_hold"
+        },
+        {
+          "time": 1789220069.8987384,
+          "planner": "first_gate_approach_stopped_awaiting_confirmation"
+        },
+        {
+          "time": 1789220069.9160285,
+          "state": "gate_align"
+        }
+      ],
+      "commands": [
+        176
+      ],
+      "final_position": [
+        0.4811052978038788,
+        0.0,
+        -1.0
+      ],
+      "setpoint_count": 356
+    },
+    "mismatch": {
+      "case": "mismatch",
+      "events": [
+        {
+          "time": 1789220074.5761292,
+          "state": "wait_for_arm"
+        },
+        {
+          "time": 1789220074.576174,
+          "planner": "waiting_for_verified_observation"
+        },
+        {
+          "time": 1789220074.5930564,
+          "state": "warmup"
+        },
+        {
+          "time": 1789220074.6101415,
+          "state": "wait_for_offboard"
+        },
+        {
+          "time": 1789220074.6281378,
+          "state": "takeoff"
+        },
+        {
+          "time": 1789220074.6631901,
+          "state": "gate_search_hold"
+        },
+        {
+          "time": 1789220075.7109427,
+          "state": "gate_align"
+        },
+        {
+          "time": 1789220075.79949,
+          "planner": "first_gate_approach_waiting_for_measured_view"
+        }
+      ],
+      "commands": [
+        176
+      ],
+      "final_position": [
+        0.0,
+        0.0,
+        -1.0
+      ],
+      "setpoint_count": 357
+    },
+    "ambiguous": {
+      "case": "ambiguous",
+      "events": [
+        {
+          "time": 1789220082.6359532,
+          "state": "wait_for_arm"
+        },
+        {
+          "time": 1789220082.6359973,
+          "planner": "waiting_for_verified_observation"
+        },
+        {
+          "time": 1789220082.6527722,
+          "state": "warmup"
+        },
+        {
+          "time": 1789220082.6696153,
+          "state": "wait_for_offboard"
+        },
+        {
+          "time": 1789220082.6868618,
+          "state": "takeoff"
+        },
+        {
+          "time": 1789220082.7037504,
+          "state": "gate_search_hold"
+        },
+        {
+          "time": 1789220083.7471147,
+          "state": "gate_align"
+        },
+        {
+          "time": 1789220083.8205984,
+          "planner": "first_gate_approach_waiting_for_measured_view"
+        }
+      ],
+      "commands": [
+        176
+      ],
+      "final_position": [
+        0.0,
+        0.0,
+        -1.0
+      ],
+      "setpoint_count": 356
+    }
+  },
+  "later_gate_handoff": {
+    "adopted": true,
+    "candidate_approached": false,
+    "completed_gates": 2,
+    "state": "post_gate_acquire",
+    "planner_status": "acquiring_next_gate_on_stopping_tail",
+    "handoff_metrics": {
+      "clear_to_handoff_s": 0.03553199768066406,
+      "minimum_speed_m_s": 0.6230693773633276,
+      "maximum_position_step_m": 0.013528704643249512,
+      "maximum_velocity_step_m_s": 0.00709909200668335
+    },
+    "brief_view_sources": [],
+    "partial_source_count": 0,
+    "source_frame_queue": [
+      0,
+      67,
+      66,
+      1,
+      0,
+      0,
+      1,
+      0
+    ],
+    "automatic_arm_command_seen": false,
+    "events": [
+      {
+        "t": 1789220145.607363,
+        "state": "standby"
+      },
+      {
+        "t": 1789220145.6074097,
+        "planner": "waiting_for_verified_observation"
+      },
+      {
+        "t": 1789220145.6618922,
+        "state": "wait_for_arm"
+      },
+      {
+        "t": 1789220145.704289,
+        "state": "wait_for_offboard"
+      },
+      {
+        "t": 1789220145.721733,
+        "state": "takeoff"
+      },
+      {
+        "t": 1789220145.740251,
+        "state": "hover"
+      },
+      {
+        "t": 1789220145.7581193,
+        "state": "gate_align"
+      },
+      {
+        "t": 1789220145.8118515,
+        "state": "gate_cross"
+      },
+      {
+        "t": 1789220145.8118978,
+        "planner": "controller_aligned_trial_executing_gate_1"
+      },
+      {
+        "t": 1789220148.0745466,
+        "planner": "remembered_handoff_preparing"
+      },
+      {
+        "t": 1789220148.585213,
+        "state": "post_gate_acquire"
+      },
+      {
+        "t": 1789220148.5852735,
+        "planner": "acquiring_next_gate_on_stopping_tail"
+      },
+      {
+        "t": 1789220148.6206753,
+        "state": "gate_cross"
+      },
+      {
+        "t": 1789220148.620745,
+        "planner": "remembered_handoff_executing_gate_2"
+      },
+      {
+        "t": 1789220151.9437563,
+        "state": "post_gate_acquire"
+      },
+      {
+        "t": 1789220151.9438002,
+        "planner": "acquiring_next_gate_on_stopping_tail"
+      }
+    ],
+    "setpoint_count": 315
+  }
+}

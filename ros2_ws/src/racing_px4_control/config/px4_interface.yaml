@@ -58,6 +58,28 @@ offboard_mission:
     # Preserve the flight-proven straight single-gate behavior unless a course
     # profile explicitly opts into re-estimating the heading for every gate.
     enable_per_gate_heading: false
+    # Straight-flight trials may lock camera yaw while retaining normal-path
+    # geometry. This overrides visual yaw alignment and yaw search, not Z scan.
+    hold_takeoff_yaw: false
+    # Opt-in legacy 3+3 course. Gate types and heights still come from vision.
+    enable_three_plus_three: false
+    row_shift_right_m: 2.1
+    row_shift_speed_m_s: 0.40
+    # Faster second-row turn; tracking/VIO settling gates still bound motion.
+    row_turn_yaw_rate_rad_s: 0.50
+    # Opt-in layout-prior U-turn; default retains the separate turn/shift.
+    enable_compact_u_turn: false
+    row_u_turn_standoff_m: 1.2
+    row_u_turn_bulge_m: 0.45
+    row_u_turn_max_forward_m: 1.6
+    row_u_turn_speed_m_s: 0.65
+    row_u_turn_acceleration_m_s2: 0.60
+    row_gate_extra_clearance_m: 0.30
+    row_max_position_variance_m2: 0.04
+    row_max_tracking_error_m: 0.35
+    row_cross_max_speed_m_s: 0.90
+    row_cross_max_acceleration_m_s2: 0.60
+    row_vio_odometry_topic: /ov_msckf/odomimu
     max_gate_heading_step_rad: 0.35
     alignment_gain: 0.7
     # Detect and align from farther away, then stop about 1 m in front of the

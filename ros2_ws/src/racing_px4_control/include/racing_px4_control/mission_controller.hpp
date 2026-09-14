@@ -1,14 +1,22 @@
 #pragma once
+#include "racing_px4_control/first_gate_crossing.hpp"
 
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <limits>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "racing_planning/quintic_segment.hpp"
+#include "racing_px4_control/planner_crossing.hpp"
+#include "racing_px4_control/compact_u_turn.hpp"
+#include "racing_px4_control/forward_gate_preview_tracker.hpp"
+#include "racing_px4_control/stopping_tail_preview.hpp"
+#include "racing_px4_control/joint_aperture_execution.hpp"
 
 namespace racing_px4_control
 {
@@ -80,6 +88,10 @@ enum class MissionState
   Complete,
   AbortLanding,
   Aborted,
+  RowBrake,
+  RowShift,
+  RowTurn,
+  FirstGateApproach,
 };
 
 struct ArenaVertex
@@ -127,8 +139,21 @@ struct MissionConfig
   double max_horizontal_distance_m{3.0};
   std::vector<ArenaVertex> arena_polygon{};
   bool enable_gate_crossing{false};
+  bool enable_planner_three_gate{false};
+  bool enable_planner_gate_sequence{false};
+  bool planner_joint_execution{false};
+  bool planner_continuous_handoff{false};
+  bool planner_remembered_handoff{false};
+  bool planner_candidate_approach{false};
+  bool next_gate_search_hint{false};
+  double next_gate_hint_vertical_rate_m_s{.30};
+  double planner_handoff_clearance_m{.30};
+  PlannerCrossingPolicy planner_policy{};
   bool enable_gate_alignment{false};
   bool gate_search_hold_mode{false};
+  bool smooth_first_gate_capture{false};
+  bool planner_first_gate_handoff{false};
+  bool planner_first_gate_approach{false};
   std::size_t gate_count{1};
   std::vector<GateShape> task_sequence{};
   double inter_gate_settle_s{0.5};
@@ -142,6 +167,10 @@ struct MissionConfig
   double gate_search_yaw_rate_rad_s{0.35};
   double gate_search_vertical_min_altitude_m{0.0};
   double gate_search_vertical_rate_m_s{0.0};
+  // Opt-in gate 1 -> 2 lateral sweep in an operator-established open area.
+  double second_gate_lateral_search_half_span_m{0.0};
+  double second_gate_lateral_search_speed_m_s{0.1};
+  double second_gate_lateral_search_delay_s{3.0};
   // During acquisition, coarse vertical corrections move the vehicle into the
   // gate's height band before the anchored GateAlign controller takes over.
   double gate_search_align_vertical_band_m{0.35};
@@ -160,6 +189,25 @@ struct MissionConfig
   double completed_gate_exclusion_radius_m{0.0};
   double active_gate_lock_radius_m{0.8};
   bool enable_per_gate_heading{false};
+  // Keep the camera heading fixed without disabling gate-normal geometry.
+  bool hold_takeoff_yaw{false};
+  // Optional 3+3 course: right shift and reverse the locked heading after gate 3.
+  bool enable_three_plus_three{false};
+  double row_shift_right_m{2.1};
+  bool enable_compact_u_turn{false};
+  double row_u_turn_standoff_m{1.2};
+  double row_u_turn_bulge_m{0.45};
+  double row_u_turn_max_forward_m{1.6};
+  double row_u_turn_speed_m_s{0.65};
+  double row_u_turn_acceleration_m_s2{0.60};
+  double row_shift_speed_m_s{0.40};
+  double row_turn_yaw_rate_rad_s{0.50};
+  double row_gate_extra_clearance_m{0.30};
+  // Additional transfer-only limits; do not relax the VIO bridge's hard gate.
+  double row_max_position_variance_m2{0.04};
+  double row_max_tracking_error_m{0.35};
+  double row_cross_max_speed_m_s{0.90};
+  double row_cross_max_acceleration_m_s2{0.60};
   bool enable_gate_normal_path{true};
   double gate_normal_timeout_s{0.5};
   double max_gate_heading_step_rad{0.35};
@@ -217,6 +265,11 @@ struct Telemetry
   bool dead_reckoning{true};
   double vio_prediction_error_ratio{0.0};
   double vio_prediction_error_age_s{0.0};
+  // Max of the three strictly positive raw VIO position covariance diagonals.
+  // Age is measured from the source stamp, not merely the callback receipt.
+  // Missing/uninitialized data must not authorize a row transfer.
+  double vio_position_variance_m2{std::numeric_limits<double>::quiet_NaN()};
+  double vio_position_covariance_age_s{std::numeric_limits<double>::infinity()};
   double position_age_s{0.0};
   double x{0.0};
   double y{0.0};
@@ -244,6 +297,14 @@ struct Telemetry
   GateShape gate_shape{GateShape::Unknown};
 };
 
+struct NextGateSearchHint
+{
+  bool valid{false};
+  double source_time_s{-1.};
+  std::array<double,3> center{};
+  std::uint32_t observations{0};
+};
+
 struct MissionOutput
 {
   bool publish_setpoint{false};
@@ -252,13 +313,25 @@ struct MissionOutput
   bool request_arm{false};
   bool request_land{false};
   bool continuous_trajectory_active{false};
+  bool planner_trajectory_active{false};
   double continuous_trajectory_speed_scale{0.0};
+  // Signed along error, transverse norm, total norm, feedback Vxyz, feedback Axyz.
+  std::array<double,9> planner_tracking_diagnostics{};
   double target_x{0.0};
   double target_y{0.0};
   double target_z{0.0};
   double target_yaw{0.0};
   std::array<double, 3> target_velocity{};
   std::array<double, 3> target_acceleration{};
+};
+
+struct RememberedHandoffRequest {
+  std::uint64_t id;
+  racing_planning::GlobalSplineContinuousWitness active;
+  PlannerObservation current, next;
+  double elapsed_s, lead_s, now_s;
+  PlannerCrossingPolicy policy;
+  bool approach_only{false};
 };
 
 class MissionController
@@ -276,16 +349,88 @@ public:
   GateShape expected_gate_shape() const;
   std::size_t target_epoch() const;
   GateTargetMemory target_memory() const;
+  void set_planner_observation(std::optional<PlannerObservation> observation);
+  void submit_joint_plan(JointApertureResult result);
+  std::optional<JointExtensionStart> joint_extension_start(double lead_s=.08) const;
+  std::optional<FirstGateCrossingRequest> take_first_gate_request(double now_s, const Telemetry& telemetry);
+  void submit_first_gate_result(std::uint64_t id, PlannerCrossingResult result);
+  void invalidate_first_gate_plan();
+  GateShape next_gate_preview_shape() const;
+  void observe_next_gate_hint(double source_s, double now_s, const Telemetry & view);
+  void invalidate_next_gate_hint(double now_s);
+  void observe_partial_approach(double now_s, const PlannerObservation& observation, const Telemetry& telemetry);
+  void observe_forward_gates(double source_s, double now_s,
+    const std::vector<PreviewDetection>& batch, const Telemetry& telemetry);
+  std::optional<RememberedHandoffRequest> take_remembered_handoff_request(double now_s, const Telemetry& telemetry);
+  void submit_remembered_handoff(std::uint64_t id, StoppingTailPreview result);
+  NextGateSearchHint next_gate_hint() const { return next_gate_hint_; }
+  const std::string & planner_status() const { return planner_status_; }
+  const std::string & last_candidate_approach_evidence() const { return candidate_approach_evidence_; }
   bool within_flight_boundary(const Telemetry & telemetry) const;
   static const char * state_name(MissionState state);
 
 private:
+  std::optional<JointAperturePlan> joint_pending_,joint_active_;
+  std::size_t joint_gate_index_{0};
+  std::uint64_t joint_generation_{0};
+  std::optional<racing_planning::TrajectoryState> joint_splice_tracking_reference_;
+  bool joint_frame_invalid_{false};
+  bool try_joint_plan(double now_s,const Telemetry&);
+  void select_joint_gate();
+  bool joint_gate_cleared(const Telemetry&) const;
+  std::optional<FirstGateCrossingRequest> first_gate_request_;
+  std::optional<PlannerCrossingResult> first_gate_result_;
+  std::uint64_t first_gate_request_id_{0};
+  double first_gate_last_request_s_{-1.};
+  std::optional<std::uint32_t> preview_current_epoch() const;
+  std::optional<PlannerObservation> first_gate_evidence_anchor_;
+  std::deque<double> first_gate_evidence_times_;
+  std::optional<std::array<double,3>> first_gate_guidance_center_;
+  double first_gate_guidance_source_s_{-1.};
+  bool first_gate_confirmed_{false};
+  bool first_gate_fallback_approach_{false};
+  // A stopping restriction, not an authorization to cross using stale vision.
+  std::optional<double> first_gate_stop_ceiling_m_;
+  std::optional<PlannerObservation> first_gate_height_anchor_;
+  std::uint64_t first_gate_guidance_sequence_{0};
+  bool first_gate_approach_frame_invalid_{false};
+  void clear_first_gate_evidence();
+  void update_first_gate_evidence(double now, const Telemetry& telemetry, bool legacy_confirmed);
+  bool first_gate_preview_state() const;
+  bool try_first_gate_handoff(double now_s, const Telemetry& telemetry);
+  ForwardGatePreviewTracker forward_gate_tracker_;
+  std::optional<RememberedHandoffRequest> remembered_request_;
+  std::optional<StoppingTailPreview> remembered_result_;
+  std::uint64_t remembered_request_id_{0};
+  double remembered_last_source_s_{-1.};
+  unsigned remembered_recovery_requests_{0};
+  bool candidate_approach_active_{false};
+  std::string candidate_approach_evidence_{"none"};
+  bool try_remembered_handoff(double now_s, const Telemetry& telemetry);
+  void commit_planner_handoff(racing_planning::GlobalSplineContinuousWitness witness,
+    const ControllerCrossingEnvelope& reference, const racing_planning::CanonicalTrajectorySample& seam,
+    double elapsed_s, double now_s,const ApertureCrossingSelection* selection=nullptr);
+  NextGateSearchHint next_gate_hint_{};
+  double next_gate_hint_not_before_s_{-1.};
+  bool use_next_gate_hint(double now_s, const Telemetry & telemetry);
+  bool begin_planner_crossing(double now_s, const Telemetry & telemetry);
+  bool planner_gate_cleared(const Telemetry & telemetry) const;
+  bool try_planner_handoff(double now_s, const Telemetry & telemetry);
+  std::optional<PlannerObservation> planner_observation_;
+  std::optional<racing_planning::GlobalSplineContinuousWitness> planner_witness_;
+  double planner_elapsed_s_{0.}, planner_last_update_s_{0.};
+  double planner_speed_scale_{1.};
+  std::array<double,3> planner_feedback_velocity_{}, planner_feedback_acceleration_{};
+  std::string planner_status_{"disabled"};
   bool position_is_fresh(const Telemetry & telemetry) const;
   bool target_reached(const Telemetry & telemetry, double x, double y, double z) const;
   bool gate_approach_reached(const Telemetry & telemetry) const;
   bool gate_cross_reached(const Telemetry & telemetry) const;
   bool gate_cross_is_ready(const Telemetry & telemetry) const;
   void begin_takeoff_trajectory(const Telemetry & telemetry, double now_s);
+  bool begin_first_gate_capture(const Telemetry & telemetry, double now_s);
+  std::optional<double> observe_first_gate_height(const Telemetry & telemetry, double now_s);
+  const char * update_takeoff_tracking(const Telemetry & telemetry, double now_s);
   void apply_takeoff_trajectory(
     double now_s, const Telemetry & telemetry, MissionOutput & output);
   bool gate_trajectory_can_start(const Telemetry & telemetry) const;
@@ -297,14 +442,24 @@ private:
   void update_gate_cross_visual_target(const Telemetry & telemetry);
   void update_gate_approach_visual_target(const Telemetry & telemetry, double dt_s);
   void update_active_gate_heading(
-    const Telemetry & telemetry, double maximum_yaw_delta_rad);
+    const Telemetry & telemetry, double maximum_yaw_delta_rad, double now_s);
   double vio_search_rate_scale(const Telemetry & telemetry) const;
-  bool gate_normal_is_fresh(const Telemetry & telemetry) const;
+  bool gate_normal_is_fresh(const Telemetry & telemetry, double now_s) const;
   bool gate_vertical_error_within_search_band(const Telemetry & telemetry) const;
   void update_gate_search_horizontal_target(
     const Telemetry & telemetry, double dt_s);
   void update_gate_search_vertical_target(const Telemetry & telemetry);
   void update_search_heading(double now_s, const Telemetry & telemetry);
+  bool row_target_is_tracked(const Telemetry & telemetry) const;
+  const char * row_transfer_fault(const Telemetry & telemetry) const;
+  const char * row_reference_fault(const Telemetry & telemetry, double x, double y, double z) const;
+  bool row_crossing() const;
+  MissionOutput row_cross_output(double now_s, const Telemetry & telemetry, MissionOutput output);
+  bool row_is_settled(const Telemetry & telemetry, double now_s);
+  bool row_shift_within_boundary() const;
+  bool prepare_compact_u_turn();
+  void finish_row_transfer(const Telemetry & telemetry, double now_s);
+  double effective_gate_cross_clearance() const;
   bool flight_boundary_exceeded(const Telemetry & telemetry) const;
   bool target_within_flight_boundary(double x, double y, double z) const;
   double landing_target_x() const;
@@ -341,6 +496,21 @@ private:
   double home_y_{0.0};
   double home_z_{0.0};
   double home_heading_{0.0};
+  // Unlike home_heading_, this may reverse once for the optional second row.
+  double gate_reference_heading_{0.0};
+  double row_start_x_{0.0};
+  double row_start_y_{0.0};
+  double row_progress_m_{0.0};
+  double row_turn_progress_rad_{0.0};
+  double row_turn_elapsed_s_{0.0};
+  std::optional<CompactUTurn> row_u_turn_{};
+  double row_u_turn_start_forward_m_{0.0};
+  double row_updated_s_{0.0};
+  double row_settled_since_s_{-1.0};
+  std::optional<racing_planning::QuinticSegment> row_cross_trajectory_{};
+  double row_cross_elapsed_s_{0.0};
+  double row_cross_updated_s_{0.0};
+  double gate_guidance_not_before_s_{-1.0};
   double active_gate_heading_{0.0};
   bool active_gate_normal_valid_{false};
   double active_gate_direction_x_{1.0};
@@ -351,6 +521,9 @@ private:
   double search_progress_rad_{0.0};
   double search_last_update_s_{0.0};
   double search_vertical_direction_{1.0};
+  double search_lateral_anchor_x_{0.0};
+  double search_lateral_anchor_y_{0.0};
+  double search_lateral_direction_{-1.0};
   bool search_is_reacquisition_{false};
   double search_vertical_min_altitude_m_{0.0};
   double search_vertical_max_altitude_m_{0.0};
@@ -364,6 +537,8 @@ private:
   bool gate_acquire_anchor_valid_{false};
   double gate_acquire_last_observation_s_{-1.0};
   std::uint64_t last_gate_guidance_observation_sequence_{0};
+  // Receipt of another gate's guidance must not renew this target's lifetime.
+  double last_accepted_gate_guidance_s_{-1.0};
   std::deque<double> gate_acquire_observation_times_s_{};
   bool preserve_gate_lock_during_acquisition_{false};
   bool preflight_stability_started_{false};
@@ -391,6 +566,15 @@ private:
   double gate_cross_start_z_{0.0};
   double gate_cross_distance_m_{0.0};
   bool takeoff_trajectory_active_{false};
+  bool first_gate_capture_active_{false};
+  bool takeoff_tracking_brake_active_{false};
+  std::array<double, 3> takeoff_tracking_resume_target_{};
+  std::deque<std::pair<double, double>> first_gate_height_samples_{};
+  double first_gate_height_observation_s_{-1.0};
+  double first_gate_height_acquire_started_s_{-1.0};
+  std::uint64_t first_gate_height_sequence_{0};
+  bool takeoff_gate_hold_active_{false};
+  double takeoff_gate_hold_z_{0.0};
   double takeoff_trajectory_elapsed_s_{0.0};
   double takeoff_trajectory_last_update_s_{0.0};
   std::optional<racing_planning::QuinticSegment> takeoff_trajectory_{};
@@ -402,6 +586,12 @@ private:
   std::optional<racing_planning::QuinticSegment> gate_exit_trajectory_{};
   GateWorldCenter active_gate_center_{};
   double active_gate_center_z_{0.0};
+  std::array<double,3> active_gate_route_point_{};
+  double active_gate_body_clearance_m_{0.};
+  double planner_gate_clearance() const {
+    return config_.planner_policy.aperture_body_envelope && active_gate_body_clearance_m_>config_.planner_handoff_clearance_m?
+      active_gate_body_clearance_m_:config_.planner_handoff_clearance_m;
+  }
   GateWorldCenter active_gate_lock_center_{};
   bool active_gate_lock_valid_{false};
   GateTargetMemory target_memory_{};

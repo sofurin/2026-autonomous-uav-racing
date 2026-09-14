@@ -1,0 +1,130 @@
+{
+  "offline_only": true,
+  "registration_verified": false,
+  "parent_cpp_tests_passed": 14,
+  "sample_count": 30,
+  "same_source_pair_max_delta_ns": 0,
+  "conditional_results": {
+    "conditional": {
+      "frames": 30,
+      "rejects": 0,
+      "proposal_frames": 30,
+      "roi_attempts": 117,
+      "median_adapter_ms": 6.373485499999999,
+      "median_baseline_ms": 4.5032119999999995,
+      "any_fit": {
+        "baseline_frames": 30,
+        "roi_frames": 24,
+        "roi_only_ids": [],
+        "baseline_only_ids": [
+          180,
+          190,
+          210,
+          220,
+          230,
+          240
+        ]
+      },
+      "complete_geometry": {
+        "baseline_frames": 8,
+        "roi_frames": 3,
+        "roi_only_ids": [],
+        "baseline_only_ids": [
+          120,
+          150,
+          270,
+          280,
+          290
+        ]
+      },
+      "front_horizontal_20deg": {
+        "baseline_frames": 22,
+        "roi_frames": 20,
+        "roi_only_ids": [
+          250,
+          260
+        ],
+        "baseline_only_ids": [
+          80,
+          180,
+          190,
+          210
+        ]
+      },
+      "complete_front_20deg": {
+        "baseline_frames": 7,
+        "roi_frames": 3,
+        "roi_only_ids": [],
+        "baseline_only_ids": [
+          150,
+          270,
+          280,
+          290
+        ]
+      }
+    },
+    "arbitrated": {
+      "frames": 30,
+      "proposal_frames": 30,
+      "roi_attempts": 117,
+      "median_adapter_ms": 6.3418105,
+      "median_baseline_ms": 4.394451999999999,
+      "any_fit": {
+        "baseline_frames": 30,
+        "roi_frames": 24,
+        "roi_only_ids": [],
+        "baseline_only_ids": [
+          180,
+          190,
+          210,
+          220,
+          230,
+          240
+        ]
+      },
+      "complete_geometry": {
+        "baseline_frames": 8,
+        "roi_frames": 8,
+        "roi_only_ids": [
+          20,
+          260
+        ],
+        "baseline_only_ids": [
+          120,
+          150
+        ]
+      },
+      "front_horizontal_20deg": {
+        "baseline_frames": 22,
+        "roi_frames": 20,
+        "roi_only_ids": [
+          250,
+          260
+        ],
+        "baseline_only_ids": [
+          80,
+          180,
+          190,
+          210
+        ]
+      },
+      "complete_front_20deg": {
+        "baseline_frames": 7,
+        "roi_frames": 8,
+        "roi_only_ids": [
+          20,
+          260
+        ],
+        "baseline_only_ids": [
+          150
+        ]
+      }
+    }
+  },
+  "output_sha256": {
+    "parent_test.log": "6756cf1c3a5a4b09028dfe39fa861dafe078c06561cf63c82e96d282eed1d174",
+    "replay_verified.json": "45533926c63bf474767b78608cd780e73f81d1e1e262f3578a6c7e7a17661e7d",
+    "replay_conditional.json": "e6ff9deabd893b8fa8485de2d28d00669380a6084030e572f5fd8f3379a03b47",
+    "replay_arbitrated.json": "7913ec5c0586d94a794afdd11aa04644b96210cc897bf025cd0c5042321da170"
+  }
+}

@@ -1,0 +1,242 @@
+{
+  "scope": "controlled MissionController reference-follower comparison; not flight replay",
+  "base_commit": "4f708fa",
+  "mission_period_s": 0.02,
+  "worker_delay_s": 0.08,
+  "tracking_lags_m": [
+    0.02,
+    0.025,
+    0.03,
+    0.035,
+    0.04,
+    0.045,
+    0.05,
+    0.055,
+    0.06,
+    0.065,
+    0.07,
+    0.075,
+    0.08
+  ],
+  "results": {
+    "red": [
+      {
+        "lag": 0.02,
+        "clear": 3.42,
+        "adopt": 3.46,
+        "delay": 0.04,
+        "requests": 1.0,
+        "missed": 0.0
+      },
+      {
+        "lag": 0.025,
+        "clear": 3.44,
+        "adopt": 3.46,
+        "delay": 0.02,
+        "requests": 1.0,
+        "missed": 0.0
+      },
+      {
+        "lag": 0.03,
+        "clear": 3.44,
+        "adopt": 3.46,
+        "delay": 0.02,
+        "requests": 1.0,
+        "missed": 0.0
+      },
+      {
+        "lag": 0.035,
+        "clear": 3.44,
+        "adopt": 3.46,
+        "delay": 0.02,
+        "requests": 1.0,
+        "missed": 0.0
+      },
+      {
+        "lag": 0.04,
+        "clear": 3.46,
+        "adopt": 3.6,
+        "delay": 0.14,
+        "requests": 2.0,
+        "missed": 1.0
+      },
+      {
+        "lag": 0.045,
+        "clear": 3.46,
+        "adopt": 3.6,
+        "delay": 0.14,
+        "requests": 2.0,
+        "missed": 1.0
+      },
+      {
+        "lag": 0.05,
+        "clear": 3.48,
+        "adopt": 3.62,
+        "delay": 0.14,
+        "requests": 2.0,
+        "missed": 1.0
+      },
+      {
+        "lag": 0.055,
+        "clear": 3.48,
+        "adopt": 3.62,
+        "delay": 0.14,
+        "requests": 2.0,
+        "missed": 1.0
+      },
+      {
+        "lag": 0.06,
+        "clear": 3.48,
+        "adopt": 3.62,
+        "delay": 0.14,
+        "requests": 2.0,
+        "missed": 1.0
+      },
+      {
+        "lag": 0.065,
+        "clear": 3.5,
+        "adopt": 3.64,
+        "delay": 0.14,
+        "requests": 2.0,
+        "missed": 1.0
+      },
+      {
+        "lag": 0.07,
+        "clear": 3.5,
+        "adopt": 3.64,
+        "delay": 0.14,
+        "requests": 2.0,
+        "missed": 1.0
+      },
+      {
+        "lag": 0.075,
+        "clear": 3.52,
+        "adopt": 3.66,
+        "delay": 0.14,
+        "requests": 2.0,
+        "missed": 1.0
+      },
+      {
+        "lag": 0.08,
+        "clear": 3.52,
+        "adopt": 3.66,
+        "delay": 0.14,
+        "requests": 2.0,
+        "missed": 1.0
+      }
+    ],
+    "green": [
+      {
+        "lag": 0.02,
+        "clear": 3.42,
+        "adopt": 3.46,
+        "delay": 0.04,
+        "requests": 1.0,
+        "missed": 0.0
+      },
+      {
+        "lag": 0.025,
+        "clear": 3.44,
+        "adopt": 3.46,
+        "delay": 0.02,
+        "requests": 1.0,
+        "missed": 0.0
+      },
+      {
+        "lag": 0.03,
+        "clear": 3.44,
+        "adopt": 3.46,
+        "delay": 0.02,
+        "requests": 1.0,
+        "missed": 0.0
+      },
+      {
+        "lag": 0.035,
+        "clear": 3.44,
+        "adopt": 3.46,
+        "delay": 0.02,
+        "requests": 1.0,
+        "missed": 0.0
+      },
+      {
+        "lag": 0.04,
+        "clear": 3.46,
+        "adopt": 3.46,
+        "delay": 0.0,
+        "requests": 1.0,
+        "missed": 0.0
+      },
+      {
+        "lag": 0.045,
+        "clear": 3.46,
+        "adopt": 3.46,
+        "delay": 0.0,
+        "requests": 1.0,
+        "missed": 0.0
+      },
+      {
+        "lag": 0.05,
+        "clear": 3.48,
+        "adopt": 3.6,
+        "delay": 0.12,
+        "requests": 2.0,
+        "missed": 1.0
+      },
+      {
+        "lag": 0.055,
+        "clear": 3.48,
+        "adopt": 3.6,
+        "delay": 0.12,
+        "requests": 2.0,
+        "missed": 1.0
+      },
+      {
+        "lag": 0.06,
+        "clear": 3.48,
+        "adopt": 3.6,
+        "delay": 0.12,
+        "requests": 2.0,
+        "missed": 1.0
+      },
+      {
+        "lag": 0.065,
+        "clear": 3.5,
+        "adopt": 3.62,
+        "delay": 0.12,
+        "requests": 2.0,
+        "missed": 1.0
+      },
+      {
+        "lag": 0.07,
+        "clear": 3.5,
+        "adopt": 3.62,
+        "delay": 0.12,
+        "requests": 2.0,
+        "missed": 1.0
+      },
+      {
+        "lag": 0.075,
+        "clear": 3.52,
+        "adopt": 3.64,
+        "delay": 0.12,
+        "requests": 2.0,
+        "missed": 1.0
+      },
+      {
+        "lag": 0.08,
+        "clear": 3.52,
+        "adopt": 3.64,
+        "delay": 0.12,
+        "requests": 2.0,
+        "missed": 1.0
+      }
+    ]
+  },
+  "observation_policy_changed": false,
+  "dynamic_limits_changed": false,
+  "flight_deployed": false,
+  "fresh_build_cpp_tests_passed": 349,
+  "ctest_executables_passed": 11,
+  "ros_executable_built": true,
+  "controller_source_sha256": "fa43d9a72324b5019dde3a6aee67139464bb563a271a016be7a2029888d261f0"
+}

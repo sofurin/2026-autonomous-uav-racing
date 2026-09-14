@@ -1,0 +1,167 @@
+{
+  "baseline": "e59c0ff",
+  "unit_tests": 374,
+  "ctest_suites": 13,
+  "ros_three_gate": {
+    "adopted": true,
+    "candidate_approached": false,
+    "completed_gates": 3,
+    "state": "soft_descent",
+    "planner_status": "planner_crossing_completed",
+    "handoff_metrics": {
+      "clear_to_handoff_s": 0.1617288589477539,
+      "minimum_speed_m_s": 0.5520638823509216,
+      "maximum_position_step_m": 0.013008594512939453,
+      "maximum_velocity_step_m_s": 0.007753312587738037
+    },
+    "brief_view_sources": [],
+    "partial_source_count": 0,
+    "source_frame_queue": [],
+    "automatic_arm_command_seen": false,
+    "events": [
+      {
+        "t": 1789222853.9524574,
+        "state": "wait_for_arm"
+      },
+      {
+        "t": 1789222853.9949803,
+        "state": "wait_for_offboard"
+      },
+      {
+        "t": 1789222854.012493,
+        "state": "takeoff"
+      },
+      {
+        "t": 1789222854.01254,
+        "planner": "waiting_for_verified_observation"
+      },
+      {
+        "t": 1789222854.0299778,
+        "state": "gate_search_hold"
+      },
+      {
+        "t": 1789222854.0300186,
+        "planner": "first_gate_plan_waiting_for_activation"
+      },
+      {
+        "t": 1789222854.0473814,
+        "state": "gate_align"
+      },
+      {
+        "t": 1789222854.2577717,
+        "state": "gate_cross"
+      },
+      {
+        "t": 1789222854.2578094,
+        "planner": "first_gate_planned_crossing_executing"
+      },
+      {
+        "t": 1789222857.1173599,
+        "state": "post_gate_acquire"
+      },
+      {
+        "t": 1789222857.1174085,
+        "planner": "acquiring_next_gate_on_stopping_tail"
+      },
+      {
+        "t": 1789222857.279048,
+        "state": "gate_cross"
+      },
+      {
+        "t": 1789222857.2790887,
+        "planner": "continuous_handoff_executing_gate_2"
+      },
+      {
+        "t": 1789222860.357495,
+        "state": "post_gate_acquire"
+      },
+      {
+        "t": 1789222860.3575532,
+        "planner": "acquiring_next_gate_on_stopping_tail"
+      },
+      {
+        "t": 1789222860.498743,
+        "state": "gate_cross"
+      },
+      {
+        "t": 1789222860.498782,
+        "planner": "continuous_handoff_executing_gate_3"
+      },
+      {
+        "t": 1789222865.0555627,
+        "state": "soft_descent"
+      },
+      {
+        "t": 1789222865.0556002,
+        "planner": "planner_crossing_completed"
+      }
+    ],
+    "setpoint_count": 556
+  },
+  "seams": [
+    {
+      "gate": 2,
+      "delay_s": 0.1617288589477539,
+      "minimum_speed_m_s": 0.5520638823509216
+    },
+    {
+      "gate": 3,
+      "delay_s": 0.14128684997558594,
+      "minimum_speed_m_s": 0.6232901811599731
+    }
+  ],
+  "maximum_absolute_lateral_setpoint_m": 0.02699289284646511,
+  "unknown_region": {
+    "adopted": false,
+    "candidate_approached": false,
+    "completed_gates": 0,
+    "state": "gate_align",
+    "planner_status": "first_gate_plan_rejected:aperture_geometry_or_error_budget_unproven",
+    "handoff_metrics": null,
+    "brief_view_sources": [],
+    "partial_source_count": 0,
+    "source_frame_queue": [],
+    "automatic_arm_command_seen": false,
+    "events": [
+      {
+        "t": 1789222900.776493,
+        "state": "wait_for_arm"
+      },
+      {
+        "t": 1789222900.776537,
+        "planner": "waiting_for_verified_observation"
+      },
+      {
+        "t": 1789222900.7933977,
+        "state": "warmup"
+      },
+      {
+        "t": 1789222900.8492327,
+        "state": "wait_for_offboard"
+      },
+      {
+        "t": 1789222900.849272,
+        "planner": "first_gate_plan_rejected:aperture_geometry_or_error_budget_unproven"
+      },
+      {
+        "t": 1789222900.8663833,
+        "state": "takeoff"
+      },
+      {
+        "t": 1789222900.8843138,
+        "state": "gate_search_hold"
+      },
+      {
+        "t": 1789222900.9028833,
+        "state": "gate_align"
+      }
+    ],
+    "setpoint_count": 299
+  },
+  "real_input": {
+    "full_candidates": 79,
+    "error_region_nonempty": 0,
+    "known_angular_bounds": 0
+  },
+  "deployed": false
+}
